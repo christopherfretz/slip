@@ -1,0 +1,2635 @@
+From ca0f49b97fc7197d54f85dda66aac33c6e502835 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:45 -0500
+Subject: [PATCH] VectorType is called VectorType_clang: the places that Slip's
+ map found
+
+---
+ .../include/clang/AST/AbstractTypeWriter.inc  |  4 +-
+ src/clang/include/clang/AST/ASTContext.h      |  2 +-
+ .../include/clang/AST/ASTNodeTraverser.h      |  2 +-
+ src/clang/include/clang/AST/CanonicalType.h   |  2 +-
+ src/clang/include/clang/AST/JSONNodeDumper.h  |  2 +-
+ src/clang/include/clang/AST/TextNodeDumper.h  |  2 +-
+ src/clang/include/clang/AST/Type.h            | 14 ++--
+ src/clang/include/clang/AST/TypeLoc.h         |  2 +-
+ src/clang/include/clang/Sema/Sema.h           |  2 +-
+ src/clang/lib/AST/APValue.cpp                 |  2 +-
+ src/clang/lib/AST/ASTContext.cpp              | 44 +++++-----
+ src/clang/lib/AST/ASTDiagnostic.cpp           |  4 +-
+ src/clang/lib/AST/ASTImporter.cpp             |  2 +-
+ .../lib/AST/ASTStructuralEquivalence.cpp      |  4 +-
+ src/clang/lib/AST/DeclPrinter.cpp             |  2 +-
+ src/clang/lib/AST/Expr.cpp                    |  2 +-
+ src/clang/lib/AST/ExprConstant.cpp            | 24 +++---
+ src/clang/lib/AST/Interp/Compiler.cpp         | 22 ++---
+ src/clang/lib/AST/Interp/Descriptor.cpp       |  2 +-
+ src/clang/lib/AST/Interp/Pointer.cpp          |  2 +-
+ src/clang/lib/AST/Interp/Pointer.h            |  2 +-
+ src/clang/lib/AST/Interp/Program.cpp          |  2 +-
+ src/clang/lib/AST/ItaniumMangle.cpp           | 24 +++---
+ src/clang/lib/AST/JSONNodeDumper.cpp          |  2 +-
+ src/clang/lib/AST/MicrosoftMangle.cpp         |  6 +-
+ src/clang/lib/AST/ODRHash.cpp                 |  2 +-
+ src/clang/lib/AST/PrintfFormatString.cpp      |  2 +-
+ src/clang/lib/AST/TextNodeDumper.cpp          |  2 +-
+ src/clang/lib/AST/Type.cpp                    | 24 +++---
+ src/clang/lib/AST/TypePrinter.cpp             |  4 +-
+ src/clang/lib/CodeGen/ABIInfo.cpp             |  2 +-
+ src/clang/lib/CodeGen/ABIInfoImpl.cpp         |  2 +-
+ src/clang/lib/CodeGen/CGAtomic.cpp            |  2 +-
+ src/clang/lib/CodeGen/CGBuiltin.cpp           | 20 ++---
+ src/clang/lib/CodeGen/CGCall.cpp              |  2 +-
+ src/clang/lib/CodeGen/CGDebugInfo.cpp         |  8 +-
+ src/clang/lib/CodeGen/CGDebugInfo.h           |  2 +-
+ src/clang/lib/CodeGen/CGExpr.cpp              | 14 ++--
+ src/clang/lib/CodeGen/CGExprConstant.cpp      |  2 +-
+ src/clang/lib/CodeGen/CGExprScalar.cpp        | 22 ++---
+ src/clang/lib/CodeGen/CGHLSLRuntime.cpp       |  2 +-
+ src/clang/lib/CodeGen/CodeGenTypes.cpp        |  2 +-
+ src/clang/lib/CodeGen/MicrosoftCXXABI.cpp     |  2 +-
+ src/clang/lib/CodeGen/SwiftCallingConv.cpp    |  2 +-
+ src/clang/lib/CodeGen/Targets/AArch64.cpp     |  8 +-
+ src/clang/lib/CodeGen/Targets/AMDGPU.cpp      |  2 +-
+ src/clang/lib/CodeGen/Targets/ARM.cpp         | 10 +--
+ src/clang/lib/CodeGen/Targets/Hexagon.cpp     |  2 +-
+ src/clang/lib/CodeGen/Targets/PPC.cpp         |  2 +-
+ src/clang/lib/CodeGen/Targets/RISCV.cpp       |  4 +-
+ src/clang/lib/CodeGen/Targets/X86.cpp         | 12 +--
+ src/clang/lib/Index/USRGeneration.cpp         |  2 +-
+ src/clang/lib/Sema/SemaCast.cpp               |  6 +-
+ src/clang/lib/Sema/SemaChecking.cpp           | 46 +++++------
+ src/clang/lib/Sema/SemaDeclAttr.cpp           |  4 +-
+ src/clang/lib/Sema/SemaDeclCXX.cpp            |  4 +-
+ src/clang/lib/Sema/SemaDeclObjC.cpp           |  4 +-
+ src/clang/lib/Sema/SemaExpr.cpp               | 80 +++++++++----------
+ src/clang/lib/Sema/SemaExprCXX.cpp            | 20 ++---
+ src/clang/lib/Sema/SemaHLSL.cpp               | 18 ++---
+ src/clang/lib/Sema/SemaInit.cpp               | 14 ++--
+ src/clang/lib/Sema/SemaRISCV.cpp              |  2 +-
+ src/clang/lib/Sema/SemaTemplate.cpp           |  4 +-
+ src/clang/lib/Sema/SemaTemplateDeduction.cpp  |  4 +-
+ .../lib/Sema/SemaTemplateInstantiate.cpp      |  2 +-
+ src/clang/lib/Sema/SemaType.cpp               |  2 +-
+ src/clang/lib/Sema/TreeTransform.h            |  4 +-
+ .../lib/StaticAnalyzer/Core/RegionStore.cpp   |  2 +-
+ src/clang/tools/libclang/CXType.cpp           |  4 +-
+ src/clang/unittests/AST/ASTImporterTest.cpp   |  2 +-
+ 70 files changed, 280 insertions(+), 280 deletions(-)
+
+diff --git a/build/tools/clang/include/clang/AST/AbstractTypeWriter.inc b/build/tools/clang/include/clang/AST/AbstractTypeWriter.inc
+index 326c624..59b5be5 100644
+--- a/build/tools/clang/include/clang/AST/AbstractTypeWriter.inc
++++ b/build/tools/clang/include/clang/AST/AbstractTypeWriter.inc
+@@ -127,7 +127,7 @@ public:
+     case Type::Using:
+       return writeUsingType(static_cast<const UsingType *>(node));
+     case Type::Vector:
+-      return writeVectorType(static_cast<const VectorType *>(node));
++      return writeVectorType(static_cast<const VectorType_clang *>(node));
+     case Type::ExtVector:
+       return writeExtVectorType(static_cast<const ExtVectorType *>(node));
+     }
+@@ -657,7 +657,7 @@ public:
+     W.find("underlyingType").writeQualType(underlyingType);
+   }
+ 
+-  void writeVectorType(const VectorType *node) {
++  void writeVectorType(const VectorType_clang *node) {
+     QualType elementType = ( node->getElementType() );
+     W.find("elementType").writeQualType(elementType);
+     uint32_t numElements = ( node->getNumElements() );
+diff --git a/src/clang/include/clang/AST/ASTContext.h b/src/clang/include/clang/AST/ASTContext.h
+index 0cfe6f6..7c07614 100644
+--- a/src/clang/include/clang/AST/ASTContext.h
++++ b/src/clang/include/clang/AST/ASTContext.h
+@@ -205,7 +205,7 @@ class ASTContext : public RefCountedBase<ASTContext> {
+       DependentSizedExtVectorTypes;
+   mutable llvm::ContextualFoldingSet<DependentAddressSpaceType, ASTContext &>
+       DependentAddressSpaceTypes;
+-  mutable llvm::FoldingSet<VectorType> VectorTypes;
++  mutable llvm::FoldingSet<VectorType_clang> VectorTypes;
+   mutable llvm::ContextualFoldingSet<DependentVectorType, ASTContext &>
+       DependentVectorTypes;
+   mutable llvm::FoldingSet<ConstantMatrixType> MatrixTypes;
+diff --git a/src/clang/include/clang/AST/ASTNodeTraverser.h b/src/clang/include/clang/AST/ASTNodeTraverser.h
+index b4cd357..bbedbe4 100644
+--- a/src/clang/include/clang/AST/ASTNodeTraverser.h
++++ b/src/clang/include/clang/AST/ASTNodeTraverser.h
+@@ -409,7 +409,7 @@ public:
+     Visit(T->getElementType());
+     Visit(T->getSizeExpr());
+   }
+-  void VisitVectorType(const VectorType *T) { Visit(T->getElementType()); }
++  void VisitVectorType(const VectorType_clang *T) { Visit(T->getElementType()); }
+   void VisitFunctionType(const FunctionType_clang *T) { Visit(T->getReturnType()); }
+   void VisitFunctionProtoType(const FunctionProtoType *T) {
+     VisitFunctionType(T);
+diff --git a/src/clang/include/clang/AST/CanonicalType.h b/src/clang/include/clang/AST/CanonicalType.h
+index 56c1a89..037137b 100644
+--- a/src/clang/include/clang/AST/CanonicalType.h
++++ b/src/clang/include/clang/AST/CanonicalType.h
+@@ -471,7 +471,7 @@ struct CanProxyAdaptor<DependentSizedExtVectorType>
+ };
+ 
+ template<>
+-struct CanProxyAdaptor<VectorType> : public CanProxyBase<VectorType> {
++struct CanProxyAdaptor<VectorType_clang> : public CanProxyBase<VectorType_clang> {
+   LLVM_CLANG_CANPROXY_TYPE_ACCESSOR(getElementType)
+   LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(unsigned, getNumElements)
+ };
+diff --git a/src/clang/include/clang/AST/JSONNodeDumper.h b/src/clang/include/clang/AST/JSONNodeDumper.h
+index 2272569..3eb22f8 100644
+--- a/src/clang/include/clang/AST/JSONNodeDumper.h
++++ b/src/clang/include/clang/AST/JSONNodeDumper.h
+@@ -227,7 +227,7 @@ public:
+   void VisitArrayType(const ArrayType_clang *AT);
+   void VisitConstantArrayType(const ConstantArrayType *CAT);
+   void VisitDependentSizedExtVectorType(const DependentSizedExtVectorType *VT);
+-  void VisitVectorType(const VectorType *VT);
++  void VisitVectorType(const VectorType_clang *VT);
+   void VisitUnresolvedUsingType(const UnresolvedUsingType *UUT);
+   void VisitUnaryTransformType(const UnaryTransformType *UTT);
+   void VisitTagType(const TagType *TT);
+diff --git a/src/clang/include/clang/AST/TextNodeDumper.h b/src/clang/include/clang/AST/TextNodeDumper.h
+index 6b7113c..1fd1a5c 100644
+--- a/src/clang/include/clang/AST/TextNodeDumper.h
++++ b/src/clang/include/clang/AST/TextNodeDumper.h
+@@ -328,7 +328,7 @@ public:
+   void VisitVariableArrayType(const VariableArrayType *T);
+   void VisitDependentSizedArrayType(const DependentSizedArrayType *T);
+   void VisitDependentSizedExtVectorType(const DependentSizedExtVectorType *T);
+-  void VisitVectorType(const VectorType *T);
++  void VisitVectorType(const VectorType_clang *T);
+   void VisitFunctionType(const FunctionType_clang *T);
+   void VisitFunctionProtoType(const FunctionProtoType *T);
+   void VisitUnresolvedUsingType(const UnresolvedUsingType *T);
+diff --git a/src/clang/include/clang/AST/Type.h b/src/clang/include/clang/AST/Type.h
+index 35a0ae8..fa059eb 100644
+--- a/src/clang/include/clang/AST/Type.h
++++ b/src/clang/include/clang/AST/Type.h
+@@ -2058,7 +2058,7 @@ protected:
+   };
+ 
+   class VectorTypeBitfields {
+-    friend class VectorType;
++    friend class VectorType_clang;
+     friend class DependentVectorType;
+ 
+     LLVM_PREFERRED_TYPE(TypeBitfields)
+@@ -3989,17 +3989,17 @@ enum class VectorKind {
+ /// bytes; or from an Altivec __vector or vector declaration.
+ /// Since the constructor takes the number of vector elements, the
+ /// client is responsible for converting the size into the number of elements.
+-class VectorType : public Type, public llvm::FoldingSetNode {
++class VectorType_clang : public Type, public llvm::FoldingSetNode {
+ protected:
+   friend class ASTContext; // ASTContext creates these.
+ 
+   /// The element type of the vector.
+   QualType ElementType;
+ 
+-  VectorType(QualType vecType, unsigned nElements, QualType canonType,
++  VectorType_clang(QualType vecType, unsigned nElements, QualType canonType,
+              VectorKind vecKind);
+ 
+-  VectorType(TypeClass tc, QualType vecType, unsigned nElements,
++  VectorType_clang(TypeClass tc, QualType vecType, unsigned nElements,
+              QualType canonType, VectorKind vecKind);
+ 
+ public:
+@@ -4081,11 +4081,11 @@ public:
+ /// class enables syntactic extensions, like Vector Components for accessing
+ /// points (as .xyzw), colors (as .rgba), and textures (modeled after OpenGL
+ /// Shading Language).
+-class ExtVectorType : public VectorType {
++class ExtVectorType : public VectorType_clang {
+   friend class ASTContext; // ASTContext creates these.
+ 
+   ExtVectorType(QualType vecType, unsigned nElements, QualType canonType)
+-      : VectorType(ExtVector, vecType, nElements, canonType,
++      : VectorType_clang(ExtVector, vecType, nElements, canonType,
+                    VectorKind::Generic) {}
+ 
+ public:
+@@ -8106,7 +8106,7 @@ inline bool Type::isAnyComplexType() const {
+ }
+ 
+ inline bool Type::isVectorType() const {
+-  return isa<VectorType>(CanonicalType);
++  return isa<VectorType_clang>(CanonicalType);
+ }
+ 
+ inline bool Type::isExtVectorType() const {
+diff --git a/src/clang/include/clang/AST/TypeLoc.h b/src/clang/include/clang/AST/TypeLoc.h
+index d715fe5..02818d0 100644
+--- a/src/clang/include/clang/AST/TypeLoc.h
++++ b/src/clang/include/clang/AST/TypeLoc.h
+@@ -1834,7 +1834,7 @@ struct VectorTypeLocInfo {
+ };
+ 
+ class VectorTypeLoc : public ConcreteTypeLoc<UnqualTypeLoc, VectorTypeLoc,
+-                                             VectorType, VectorTypeLocInfo> {
++                                             VectorType_clang, VectorTypeLocInfo> {
+ public:
+   SourceLocation getNameLoc() const { return this->getLocalData()->NameLoc; }
+ 
+diff --git a/src/clang/include/clang/Sema/Sema.h b/src/clang/include/clang/Sema/Sema.h
+index b2a37d3..321fcb2 100644
+--- a/src/clang/include/clang/Sema/Sema.h
++++ b/src/clang/include/clang/Sema/Sema.h
+@@ -2133,7 +2133,7 @@ public:
+   // by splatting the value rather than populating a single element.
+   // This is the case for AltiVecVector types as well as with
+   // AltiVecPixel and AltiVecBool when -faltivec-src-compat=xl is specified.
+-  bool ShouldSplatAltivecScalarInCast(const VectorType *VecTy);
++  bool ShouldSplatAltivecScalarInCast(const VectorType_clang *VecTy);
+ 
+   // Checks if the -faltivec-src-compat=gcc option is specified.
+   // If so, AltiVecVector, AltiVecBool and AltiVecPixel types are
+diff --git a/src/clang/lib/AST/APValue.cpp b/src/clang/lib/AST/APValue.cpp
+index 498eefc..a2bca23 100644
+--- a/src/clang/lib/AST/APValue.cpp
++++ b/src/clang/lib/AST/APValue.cpp
+@@ -728,7 +728,7 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
+     return;
+   case APValue::Vector: {
+     Out << '{';
+-    QualType ElemTy = Ty->castAs<VectorType>()->getElementType();
++    QualType ElemTy = Ty->castAs<VectorType_clang>()->getElementType();
+     getVectorElt(0).printPretty(Out, Policy, ElemTy, Ctx);
+     for (unsigned i = 1; i != getVectorLength(); ++i) {
+       Out << ", ";
+diff --git a/src/clang/lib/AST/ASTContext.cpp b/src/clang/lib/AST/ASTContext.cpp
+index fc312fd..c40a90b 100644
+--- a/src/clang/lib/AST/ASTContext.cpp
++++ b/src/clang/lib/AST/ASTContext.cpp
+@@ -1957,7 +1957,7 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
+ 
+   case Type::ExtVector:
+   case Type::Vector: {
+-    const auto *VT = cast<VectorType>(T);
++    const auto *VT = cast<VectorType_clang>(T);
+     TypeInfo EltInfo = getTypeInfo(VT->getElementType());
+     Width = VT->isExtVectorBoolType() ? VT->getNumElements()
+                                       : EltInfo.Width * VT->getNumElements();
+@@ -4437,10 +4437,10 @@ QualType ASTContext::getVectorType(QualType vecType, unsigned NumElts,
+ 
+   // Check if we've already instantiated a vector of this type.
+   llvm::FoldingSetNodeID ID;
+-  VectorType::Profile(ID, vecType, NumElts, Type::Vector, VecKind);
++  VectorType_clang::Profile(ID, vecType, NumElts, Type::Vector, VecKind);
+ 
+   void *InsertPos = nullptr;
+-  if (VectorType *VTP = VectorTypes.FindNodeOrInsertPos(ID, InsertPos))
++  if (VectorType_clang *VTP = VectorTypes.FindNodeOrInsertPos(ID, InsertPos))
+     return QualType(VTP, 0);
+ 
+   // If the element type isn't canonical, this won't be a canonical type either,
+@@ -4450,11 +4450,11 @@ QualType ASTContext::getVectorType(QualType vecType, unsigned NumElts,
+     Canonical = getVectorType(getCanonicalType(vecType), NumElts, VecKind);
+ 
+     // Get the new insert position for the node we care about.
+-    VectorType *NewIP = VectorTypes.FindNodeOrInsertPos(ID, InsertPos);
++    VectorType_clang *NewIP = VectorTypes.FindNodeOrInsertPos(ID, InsertPos);
+     assert(!NewIP && "Shouldn't be in the map!"); (void)NewIP;
+   }
+-  auto *New = new (*this, alignof(VectorType))
+-      VectorType(vecType, NumElts, Canonical, VecKind);
++  auto *New = new (*this, alignof(VectorType_clang))
++      VectorType_clang(vecType, NumElts, Canonical, VecKind);
+   VectorTypes.InsertNode(New, InsertPos);
+   Types.push_back(New);
+   return QualType(New, 0);
+@@ -4510,10 +4510,10 @@ QualType ASTContext::getExtVectorType(QualType vecType,
+ 
+   // Check if we've already instantiated a vector of this type.
+   llvm::FoldingSetNodeID ID;
+-  VectorType::Profile(ID, vecType, NumElts, Type::ExtVector,
++  VectorType_clang::Profile(ID, vecType, NumElts, Type::ExtVector,
+                       VectorKind::Generic);
+   void *InsertPos = nullptr;
+-  if (VectorType *VTP = VectorTypes.FindNodeOrInsertPos(ID, InsertPos))
++  if (VectorType_clang *VTP = VectorTypes.FindNodeOrInsertPos(ID, InsertPos))
+     return QualType(VTP, 0);
+ 
+   // If the element type isn't canonical, this won't be a canonical type either,
+@@ -4523,7 +4523,7 @@ QualType ASTContext::getExtVectorType(QualType vecType,
+     Canonical = getExtVectorType(getCanonicalType(vecType), NumElts);
+ 
+     // Get the new insert position for the node we care about.
+-    VectorType *NewIP = VectorTypes.FindNodeOrInsertPos(ID, InsertPos);
++    VectorType_clang *NewIP = VectorTypes.FindNodeOrInsertPos(ID, InsertPos);
+     assert(!NewIP && "Shouldn't be in the map!"); (void)NewIP;
+   }
+   auto *New = new (*this, alignof(ExtVectorType))
+@@ -9841,8 +9841,8 @@ Qualifiers::GC ASTContext::getObjCGCAttrKind(QualType Ty) const {
+ 
+ /// areCompatVectorTypes - Return true if the two specified vector types are
+ /// compatible.
+-static bool areCompatVectorTypes(const VectorType *LHS,
+-                                 const VectorType *RHS) {
++static bool areCompatVectorTypes(const VectorType_clang *LHS,
++                                 const VectorType_clang *RHS) {
+   assert(LHS->isCanonicalUnqualified() && RHS->isCanonicalUnqualified());
+   return LHS->getElementType() == RHS->getElementType() &&
+          LHS->getNumElements() == RHS->getNumElements();
+@@ -9868,8 +9868,8 @@ bool ASTContext::areCompatibleVectorTypes(QualType FirstVec,
+ 
+   // Treat Neon vector types and most AltiVec vector types as if they are the
+   // equivalent GCC vector types.
+-  const auto *First = FirstVec->castAs<VectorType>();
+-  const auto *Second = SecondVec->castAs<VectorType>();
++  const auto *First = FirstVec->castAs<VectorType_clang>();
++  const auto *Second = SecondVec->castAs<VectorType_clang>();
+   if (First->getNumElements() == Second->getNumElements() &&
+       hasSameType(First->getElementType(), Second->getElementType()) &&
+       First->getVectorKind() != VectorKind::AltiVecPixel &&
+@@ -9902,7 +9902,7 @@ bool ASTContext::areCompatibleSveTypes(QualType FirstType,
+                                        QualType SecondType) {
+   auto IsValidCast = [this](QualType FirstType, QualType SecondType) {
+     if (const auto *BT = FirstType->getAs<BuiltinType>()) {
+-      if (const auto *VT = SecondType->getAs<VectorType>()) {
++      if (const auto *VT = SecondType->getAs<VectorType_clang>()) {
+         // Predicates have the same representation as uint8 so we also have to
+         // check the kind to make these types incompatible.
+         if (VT->getVectorKind() == VectorKind::SveFixedLengthPredicate)
+@@ -9930,7 +9930,7 @@ bool ASTContext::areLaxCompatibleSveTypes(QualType FirstType,
+     if (!BT)
+       return false;
+ 
+-    const auto *VecTy = SecondType->getAs<VectorType>();
++    const auto *VecTy = SecondType->getAs<VectorType_clang>();
+     if (VecTy && (VecTy->getVectorKind() == VectorKind::SveFixedLengthData ||
+                   VecTy->getVectorKind() == VectorKind::Generic)) {
+       const LangOptions::LaxVectorConversionKind LVCKind =
+@@ -9996,7 +9996,7 @@ bool ASTContext::areCompatibleRVVTypes(QualType FirstType,
+ 
+   auto IsValidCast = [this](QualType FirstType, QualType SecondType) {
+     if (const auto *BT = FirstType->getAs<BuiltinType>()) {
+-      if (const auto *VT = SecondType->getAs<VectorType>()) {
++      if (const auto *VT = SecondType->getAs<VectorType_clang>()) {
+         if (VT->getVectorKind() == VectorKind::RVVFixedLengthMask) {
+           BuiltinVectorTypeInfo Info = getBuiltinVectorTypeInfo(BT);
+           return FirstType->isRVVVLSBuiltinType() &&
+@@ -10033,7 +10033,7 @@ bool ASTContext::areLaxCompatibleRVVTypes(QualType FirstType,
+     if (!BT->isRVVVLSBuiltinType())
+       return false;
+ 
+-    const auto *VecTy = SecondType->getAs<VectorType>();
++    const auto *VecTy = SecondType->getAs<VectorType_clang>();
+     if (VecTy && VecTy->getVectorKind() == VectorKind::Generic) {
+       const LangOptions::LaxVectorConversionKind LVCKind =
+           getLangOpts().getLaxVectorConversions();
+@@ -11296,8 +11296,8 @@ QualType ASTContext::mergeTypes(QualType LHS, QualType RHS, bool OfBlockPointer,
+     return {};
+   case Type::Vector:
+     // FIXME: The merged type should be an ExtVector!
+-    if (areCompatVectorTypes(LHSCan->castAs<VectorType>(),
+-                             RHSCan->castAs<VectorType>()))
++    if (areCompatVectorTypes(LHSCan->castAs<VectorType_clang>(),
++                             RHSCan->castAs<VectorType_clang>()))
+       return LHS;
+     return {};
+   case Type::ConstantMatrix:
+@@ -11501,7 +11501,7 @@ QualType ASTContext::getCorrespondingUnsignedType(QualType T) const {
+          "Unexpected type");
+ 
+   // Turn <4 x signed int> -> <4 x unsigned int>
+-  if (const auto *VTy = T->getAs<VectorType>())
++  if (const auto *VTy = T->getAs<VectorType_clang>())
+     return getVectorType(getCorrespondingUnsignedType(VTy->getElementType()),
+                          VTy->getNumElements(), VTy->getVectorKind());
+ 
+@@ -11575,7 +11575,7 @@ QualType ASTContext::getCorrespondingSignedType(QualType T) const {
+          "Unexpected type");
+ 
+   // Turn <4 x unsigned int> -> <4 x signed int>
+-  if (const auto *VTy = T->getAs<VectorType>())
++  if (const auto *VTy = T->getAs<VectorType_clang>())
+     return getVectorType(getCorrespondingSignedType(VTy->getElementType()),
+                          VTy->getNumElements(), VTy->getVectorKind());
+ 
+@@ -13371,7 +13371,7 @@ static QualType getCommonNonSugarTypeNode(ASTContext &Ctx, const Type *X,
+         MX->getColumnExpr(), getCommonAttrLoc(MX, MY));
+   }
+   case Type::Vector: {
+-    const auto *VX = cast<VectorType>(X), *VY = cast<VectorType>(Y);
++    const auto *VX = cast<VectorType_clang>(X), *VY = cast<VectorType_clang>(Y);
+     assert(VX->getNumElements() == VY->getNumElements());
+     assert(VX->getVectorKind() == VY->getVectorKind());
+     return Ctx.getVectorType(getCommonElementType(Ctx, VX, VY),
+diff --git a/src/clang/lib/AST/ASTDiagnostic.cpp b/src/clang/lib/AST/ASTDiagnostic.cpp
+index 2320a9d..8e389c6 100644
+--- a/src/clang/lib/AST/ASTDiagnostic.cpp
++++ b/src/clang/lib/AST/ASTDiagnostic.cpp
+@@ -194,7 +194,7 @@ break; \
+ 
+     // If the desugared type is a vector type, we don't want to expand
+     // it, it will turn into an attribute mess. People want their "vec4".
+-    if (isa<VectorType>(Underlying))
++    if (isa<VectorType_clang>(Underlying))
+       break;
+ 
+     // Don't desugar through the primary typedef of an anonymous type.
+@@ -333,7 +333,7 @@ ConvertTypeToDiagnosticString(ASTContext &Context, QualType Ty,
+     // Give some additional info on vector types. These are either not desugared
+     // or displaying complex __attribute__ expressions so add details of the
+     // type and element count.
+-    if (const auto *VTy = Ty->getAs<VectorType>()) {
++    if (const auto *VTy = Ty->getAs<VectorType_clang>()) {
+       std::string DecoratedString;
+       llvm::raw_string_ostream OS(DecoratedString);
+       const char *Values = VTy->getNumElements() > 1 ? "values" : "value";
+diff --git a/src/clang/lib/AST/ASTImporter.cpp b/src/clang/lib/AST/ASTImporter.cpp
+index 70d0a1e..77badde 100644
+--- a/src/clang/lib/AST/ASTImporter.cpp
++++ b/src/clang/lib/AST/ASTImporter.cpp
+@@ -1284,7 +1284,7 @@ ExpectedType ASTNodeImporter::VisitDependentSizedExtVectorType(
+       ToElementType, ToSizeExpr, ToAttrLoc);
+ }
+ 
+-ExpectedType ASTNodeImporter::VisitVectorType(const VectorType *T) {
++ExpectedType ASTNodeImporter::VisitVectorType(const VectorType_clang *T) {
+   ExpectedType ToElementTypeOrErr = import(T->getElementType());
+   if (!ToElementTypeOrErr)
+     return ToElementTypeOrErr.takeError();
+diff --git a/src/clang/lib/AST/ASTStructuralEquivalence.cpp b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+index c0e882c..e01097e 100644
+--- a/src/clang/lib/AST/ASTStructuralEquivalence.cpp
++++ b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+@@ -980,8 +980,8 @@ static bool IsStructurallyEquivalent(StructuralEquivalenceContext &Context,
+ 
+   case Type::Vector:
+   case Type::ExtVector: {
+-    const auto *Vec1 = cast<VectorType>(T1);
+-    const auto *Vec2 = cast<VectorType>(T2);
++    const auto *Vec1 = cast<VectorType_clang>(T1);
++    const auto *Vec2 = cast<VectorType_clang>(T2);
+     if (!IsStructurallyEquivalent(Context, Vec1->getElementType(),
+                                   Vec2->getElementType()))
+       return false;
+diff --git a/src/clang/lib/AST/DeclPrinter.cpp b/src/clang/lib/AST/DeclPrinter.cpp
+index 9d45716..58f136e 100644
+--- a/src/clang/lib/AST/DeclPrinter.cpp
++++ b/src/clang/lib/AST/DeclPrinter.cpp
+@@ -166,7 +166,7 @@ static QualType GetBaseType(QualType T) {
+       BaseType = ATy->getElementType();
+     else if (const FunctionType_clang *FTy = BaseType->getAs<FunctionType_clang>())
+       BaseType = FTy->getReturnType();
+-    else if (const VectorType *VTy = BaseType->getAs<VectorType>())
++    else if (const VectorType_clang *VTy = BaseType->getAs<VectorType_clang>())
+       BaseType = VTy->getElementType();
+     else if (const ReferenceType *RTy = BaseType->getAs<ReferenceType>())
+       BaseType = RTy->getPointeeType();
+diff --git a/src/clang/lib/AST/Expr.cpp b/src/clang/lib/AST/Expr.cpp
+index b09f617..7882287 100644
+--- a/src/clang/lib/AST/Expr.cpp
++++ b/src/clang/lib/AST/Expr.cpp
+@@ -4303,7 +4303,7 @@ bool ExtVectorElementExpr::isArrow() const {
+ }
+ 
+ unsigned ExtVectorElementExpr::getNumElements() const {
+-  if (const VectorType *VT = getType()->getAs<VectorType>())
++  if (const VectorType_clang *VT = getType()->getAs<VectorType_clang>())
+     return VT->getNumElements();
+   return 1;
+ }
+diff --git a/src/clang/lib/AST/ExprConstant.cpp b/src/clang/lib/AST/ExprConstant.cpp
+index 003a217..7514206 100644
+--- a/src/clang/lib/AST/ExprConstant.cpp
++++ b/src/clang/lib/AST/ExprConstant.cpp
+@@ -3044,7 +3044,7 @@ static bool handleVectorVectorBinOp(EvalInfo &Info, const BinaryOperator_clang *
+   assert(Opcode != BO_PtrMemD && Opcode != BO_PtrMemI &&
+          "Operation not supported on vector types");
+ 
+-  const auto *VT = E->getType()->castAs<VectorType>();
++  const auto *VT = E->getType()->castAs<VectorType_clang>();
+   unsigned NumElements = VT->getNumElements();
+   QualType EltTy = VT->getElementType();
+ 
+@@ -7162,7 +7162,7 @@ class APValueToBufferConverter {
+   }
+ 
+   bool visitVector(const APValue &Val, QualType Ty, CharUnits Offset) {
+-    const VectorType *VTy = Ty->castAs<VectorType>();
++    const VectorType_clang *VTy = Ty->castAs<VectorType_clang>();
+     QualType EltTy = VTy->getElementType();
+     unsigned NElts = VTy->getNumElements();
+     unsigned EltSize =
+@@ -7433,7 +7433,7 @@ class BufferToAPValueConverter {
+     return ArrayValue;
+   }
+ 
+-  std::optional<APValue> visit(const VectorType *VTy, CharUnits Offset) {
++  std::optional<APValue> visit(const VectorType_clang *VTy, CharUnits Offset) {
+     QualType EltTy = VTy->getElementType();
+     unsigned NElts = VTy->getNumElements();
+     unsigned EltSize =
+@@ -10753,7 +10753,7 @@ static bool EvaluateVector(const Expr* E, APValue& Result, EvalInfo &Info) {
+ }
+ 
+ bool VectorExprEvaluator::VisitCastExpr(const CastExpr *E) {
+-  const VectorType *VTy = E->getType()->castAs<VectorType>();
++  const VectorType_clang *VTy = E->getType()->castAs<VectorType_clang>();
+   unsigned NElts = VTy->getNumElements();
+ 
+   const Expr *SE = E->getSubExpr();
+@@ -10805,7 +10805,7 @@ bool VectorExprEvaluator::VisitCastExpr(const CastExpr *E) {
+ 
+ bool
+ VectorExprEvaluator::VisitInitListExpr(const InitListExpr *E) {
+-  const VectorType *VT = E->getType()->castAs<VectorType>();
++  const VectorType_clang *VT = E->getType()->castAs<VectorType_clang>();
+   unsigned NumInits = E->getNumInits();
+   unsigned NumElements = VT->getNumElements();
+ 
+@@ -10854,7 +10854,7 @@ VectorExprEvaluator::VisitInitListExpr(const InitListExpr *E) {
+ 
+ bool
+ VectorExprEvaluator::ZeroInitialization(const Expr *E) {
+-  const auto *VT = E->getType()->castAs<VectorType>();
++  const auto *VT = E->getType()->castAs<VectorType_clang>();
+   QualType EltTy = VT->getElementType();
+   APValue ZeroElement;
+   if (EltTy->isIntegerType())
+@@ -10959,7 +10959,7 @@ static std::optional<APValue> handleVectorUnaryOperator(ASTContext &Ctx,
+ 
+ bool VectorExprEvaluator::VisitUnaryOperator(const UnaryOperator_clang *E) {
+   Expr *SubExpr = E->getSubExpr();
+-  const auto *VD = SubExpr->getType()->castAs<VectorType>();
++  const auto *VD = SubExpr->getType()->castAs<VectorType_clang>();
+   // This result element type differs in the case of negating a floating point
+   // vector, since the result type is the a vector of the equivilant sized
+   // integer.
+@@ -11032,8 +11032,8 @@ bool VectorExprEvaluator::VisitConvertVectorExpr(const ConvertVectorExpr *E) {
+   if (!EvaluateAsRValue(Info, E->getSrcExpr(), Source))
+     return false;
+ 
+-  QualType DestTy = E->getType()->castAs<VectorType>()->getElementType();
+-  QualType SourceTy = SourceVecType->castAs<VectorType>()->getElementType();
++  QualType DestTy = E->getType()->castAs<VectorType_clang>()->getElementType();
++  QualType SourceTy = SourceVecType->castAs<VectorType_clang>()->getElementType();
+ 
+   const FPOptions FPO = E->getFPFeaturesInEffect(Info.Ctx.getLangOpts());
+ 
+@@ -11092,7 +11092,7 @@ bool VectorExprEvaluator::VisitShuffleVectorExpr(const ShuffleVectorExpr *E) {
+   if (!EvaluateAsRValue(Info, Vec2, VecVal2))
+     return false;
+ 
+-  VectorType const *DestVecTy = E->getType()->castAs<VectorType>();
++  VectorType_clang const *DestVecTy = E->getType()->castAs<VectorType_clang>();
+   QualType DestElTy = DestVecTy->getElementType();
+ 
+   auto TotalElementsInOutputVector = DestVecTy->getNumElements();
+@@ -14072,7 +14072,7 @@ bool IntExprEvaluator::VisitUnaryExprOrTypeTraitExpr(
+     QualType Ty = E->getTypeOfArgument();
+ 
+     if (Ty->isVectorType()) {
+-      unsigned n = Ty->castAs<VectorType>()->getNumElements();
++      unsigned n = Ty->castAs<VectorType_clang>()->getNumElements();
+ 
+       // The vec_step built-in functions that take a 3-component
+       // vector return 4. (OpenCL 1.1 spec 6.11.12)
+@@ -14111,7 +14111,7 @@ bool IntExprEvaluator::VisitUnaryExprOrTypeTraitExpr(
+     QualType Ty = E->getTypeOfArgument();
+     // If the vector has a fixed size, we can determine the number of elements
+     // at compile time.
+-    if (const auto *VT = Ty->getAs<VectorType>())
++    if (const auto *VT = Ty->getAs<VectorType_clang>())
+       return Success(VT->getNumElements(), E);
+ 
+     assert(Ty->isSizelessVectorType());
+diff --git a/src/clang/lib/AST/Interp/Compiler.cpp b/src/clang/lib/AST/Interp/Compiler.cpp
+index 7658f58..b2e8e3f 100644
+--- a/src/clang/lib/AST/Interp/Compiler.cpp
++++ b/src/clang/lib/AST/Interp/Compiler.cpp
+@@ -605,7 +605,7 @@ bool Compiler<Emitter>::VisitCastExpr(const CastExpr *CE) {
+         return false;
+     }
+ 
+-    const auto *VT = CE->getType()->getAs<VectorType>();
++    const auto *VT = CE->getType()->getAs<VectorType_clang>();
+     PrimType ElemT = classifyPrim(SubExpr->getType());
+     unsigned ElemOffset = allocateLocalPrimitive(
+         SubExpr, ElemT, /*IsConst=*/true, /*IsExtended=*/false);
+@@ -1259,7 +1259,7 @@ bool Compiler<Emitter>::VisitImplicitValueInitExpr(
+     return true;
+   }
+ 
+-  if (const auto *VecT = E->getType()->getAs<VectorType>()) {
++  if (const auto *VecT = E->getType()->getAs<VectorType_clang>()) {
+     unsigned NumVecElements = VecT->getNumElements();
+     QualType ElemQT = VecT->getElementType();
+     PrimType ElemT = classifyPrim(ElemQT);
+@@ -1502,7 +1502,7 @@ bool Compiler<Emitter>::visitInitList(ArrayRef<const Expr *> Inits,
+     return true;
+   }
+ 
+-  if (const auto *VecT = QT->getAs<VectorType>()) {
++  if (const auto *VecT = QT->getAs<VectorType_clang>()) {
+     unsigned NumVecElements = VecT->getNumElements();
+     assert(NumVecElements >= Inits.size());
+ 
+@@ -1517,7 +1517,7 @@ bool Compiler<Emitter>::visitInitList(ArrayRef<const Expr *> Inits,
+ 
+       // If the initializer is of vector type itself, we have to deconstruct
+       // that and initialize all the target fields from the initializer fields.
+-      if (const auto *InitVecT = Init->getType()->getAs<VectorType>()) {
++      if (const auto *InitVecT = Init->getType()->getAs<VectorType_clang>()) {
+         if (!this->emitCopyArray(ElemT, 0, InitIndex,
+                                  InitVecT->getNumElements(), E))
+           return false;
+@@ -1696,14 +1696,14 @@ bool Compiler<Emitter>::VisitUnaryExprOrTypeTraitExpr(
+   }
+ 
+   if (Kind == UETT_VectorElements) {
+-    if (const auto *VT = E->getTypeOfArgument()->getAs<VectorType>())
++    if (const auto *VT = E->getTypeOfArgument()->getAs<VectorType_clang>())
+       return this->emitConst(VT->getNumElements(), E);
+     assert(E->getTypeOfArgument()->isSizelessVectorType());
+     return this->emitSizelessVectorElementSize(E);
+   }
+ 
+   if (Kind == UETT_VecStep) {
+-    if (const auto *VT = E->getTypeOfArgument()->getAs<VectorType>()) {
++    if (const auto *VT = E->getTypeOfArgument()->getAs<VectorType_clang>()) {
+       unsigned N = VT->getNumElements();
+ 
+       // The vec_step built-in functions that take a 3-component
+@@ -2700,7 +2700,7 @@ bool Compiler<Emitter>::VisitCXXScalarValueInitExpr(
+     return true;
+   }
+ 
+-  if (const auto *VT = Ty->getAs<VectorType>()) {
++  if (const auto *VT = Ty->getAs<VectorType_clang>()) {
+     // FIXME: Code duplication with the _Complex case above.
+     if (!Initializing) {
+       std::optional<unsigned> LocalIndex = allocateLocal(E);
+@@ -3005,12 +3005,12 @@ bool Compiler<Emitter>::VisitAddrLabelExpr(const AddrLabelExpr *E) {
+ template <class Emitter>
+ bool Compiler<Emitter>::VisitConvertVectorExpr(const ConvertVectorExpr *E) {
+   assert(Initializing);
+-  const auto *VT = E->getType()->castAs<VectorType>();
++  const auto *VT = E->getType()->castAs<VectorType_clang>();
+   QualType ElemType = VT->getElementType();
+   PrimType ElemT = classifyPrim(ElemType);
+   const Expr *Src = E->getSrcExpr();
+   PrimType SrcElemT =
+-      classifyPrim(Src->getType()->castAs<VectorType>()->getElementType());
++      classifyPrim(Src->getType()->castAs<VectorType_clang>()->getElementType());
+ 
+   unsigned SrcOffset = this->allocateLocalPrimitive(Src, PT_Ptr, true, false);
+   if (!this->visit(Src))
+@@ -3040,7 +3040,7 @@ bool Compiler<Emitter>::VisitShuffleVectorExpr(const ShuffleVectorExpr *E) {
+   assert(E->getNumSubExprs() > 2);
+ 
+   const Expr *Vecs[] = {E->getExpr(0), E->getExpr(1)};
+-  const VectorType *VT = Vecs[0]->getType()->castAs<VectorType>();
++  const VectorType_clang *VT = Vecs[0]->getType()->castAs<VectorType_clang>();
+   PrimType ElemT = classifyPrim(VT->getElementType());
+   unsigned NumInputElems = VT->getNumElements();
+   unsigned NumOutputElems = E->getNumSubExprs() - 2;
+@@ -3121,7 +3121,7 @@ bool Compiler<Emitter>::VisitExtVectorElementExpr(
+   assert(Indices.size() == E->getType()->getAs<VectorType>()->getNumElements());
+ 
+   PrimType ElemT =
+-      classifyPrim(E->getType()->getAs<VectorType>()->getElementType());
++      classifyPrim(E->getType()->getAs<VectorType_clang>()->getElementType());
+   uint32_t DstIndex = 0;
+   for (uint32_t I : Indices) {
+     if (!this->emitGetLocal(PT_Ptr, BaseOffset, E))
+diff --git a/src/clang/lib/AST/Interp/Descriptor.cpp b/src/clang/lib/AST/Interp/Descriptor.cpp
+index 4f7e9ea..6678516 100644
+--- a/src/clang/lib/AST/Interp/Descriptor.cpp
++++ b/src/clang/lib/AST/Interp/Descriptor.cpp
+@@ -380,7 +380,7 @@ QualType Descriptor::getElemQualType() const {
+     return AT->getElementType();
+   if (const auto *CT = T->getAs<ComplexType>())
+     return CT->getElementType();
+-  if (const auto *CT = T->getAs<VectorType>())
++  if (const auto *CT = T->getAs<VectorType_clang>())
+     return CT->getElementType();
+   llvm_unreachable("Array that's not an array/complex/vector type?");
+ }
+diff --git a/src/clang/lib/AST/Interp/Pointer.cpp b/src/clang/lib/AST/Interp/Pointer.cpp
+index 29579f5..012d211 100644
+--- a/src/clang/lib/AST/Interp/Pointer.cpp
++++ b/src/clang/lib/AST/Interp/Pointer.cpp
+@@ -507,7 +507,7 @@ std::optional<APValue> Pointer::toRValue(const Context &Ctx,
+     }
+ 
+     // Vector types.
+-    if (const auto *VT = Ty->getAs<VectorType>()) {
++    if (const auto *VT = Ty->getAs<VectorType_clang>()) {
+       assert(Ptr.getFieldDesc()->isPrimitiveArray());
+       QualType ElemTy = VT->getElementType();
+       PrimType ElemT = *Ctx.classify(ElemTy);
+diff --git a/src/clang/lib/AST/Interp/Pointer.h b/src/clang/lib/AST/Interp/Pointer.h
+index e351699..0e6d96f 100644
+--- a/src/clang/lib/AST/Interp/Pointer.h
++++ b/src/clang/lib/AST/Interp/Pointer.h
+@@ -323,7 +323,7 @@ public:
+         return AT->getElementType();
+       if (const auto *CT = getFieldDesc()->getType()->getAs<ComplexType>())
+         return CT->getElementType();
+-      if (const auto *CT = getFieldDesc()->getType()->getAs<VectorType>())
++      if (const auto *CT = getFieldDesc()->getType()->getAs<VectorType_clang>())
+         return CT->getElementType();
+     }
+     return getFieldDesc()->getType();
+diff --git a/src/clang/lib/AST/Interp/Program.cpp b/src/clang/lib/AST/Interp/Program.cpp
+index 2ab58f1..2218007 100644
+--- a/src/clang/lib/AST/Interp/Program.cpp
++++ b/src/clang/lib/AST/Interp/Program.cpp
+@@ -435,7 +435,7 @@ Descriptor *Program::createDescriptor(const DeclTy &D, const Type *Ty,
+   }
+ 
+   // Same with vector types.
+-  if (const auto *VT = Ty->getAs<VectorType>()) {
++  if (const auto *VT = Ty->getAs<VectorType_clang>()) {
+     PrimType ElemTy = *Ctx.classify(VT->getElementType());
+     return allocateDescriptor(D, ElemTy, MDSize, VT->getNumElements(), IsConst,
+                               IsTemporary, IsMutable);
+diff --git a/src/clang/lib/AST/ItaniumMangle.cpp b/src/clang/lib/AST/ItaniumMangle.cpp
+index 4984f83..27503bf 100644
+--- a/src/clang/lib/AST/ItaniumMangle.cpp
++++ b/src/clang/lib/AST/ItaniumMangle.cpp
+@@ -577,13 +577,13 @@ private:
+   void mangleExtFunctionInfo(const FunctionType_clang *T);
+   void mangleBareFunctionType(const FunctionProtoType *T, bool MangleReturnType,
+                               const FunctionDecl *FD = nullptr);
+-  void mangleNeonVectorType(const VectorType *T);
++  void mangleNeonVectorType(const VectorType_clang *T);
+   void mangleNeonVectorType(const DependentVectorType *T);
+-  void mangleAArch64NeonVectorType(const VectorType *T);
++  void mangleAArch64NeonVectorType(const VectorType_clang *T);
+   void mangleAArch64NeonVectorType(const DependentVectorType *T);
+-  void mangleAArch64FixedSveVectorType(const VectorType *T);
++  void mangleAArch64FixedSveVectorType(const VectorType_clang *T);
+   void mangleAArch64FixedSveVectorType(const DependentVectorType *T);
+-  void mangleRISCVFixedRVVVectorType(const VectorType *T);
++  void mangleRISCVFixedRVVVectorType(const VectorType_clang *T);
+   void mangleRISCVFixedRVVVectorType(const DependentVectorType *T);
+ 
+   void mangleIntegerLiteral(QualType T, const llvm::APSInt &Value);
+@@ -3770,7 +3770,7 @@ void CXXNameMangler::mangleType(const ComplexType *T) {
+ // ARM's ABI for Neon vector types specifies that they should be mangled as
+ // if they are structs (to match ARM's initial implementation).  The
+ // vector type must be one of the special types predefined by ARM.
+-void CXXNameMangler::mangleNeonVectorType(const VectorType *T) {
++void CXXNameMangler::mangleNeonVectorType(const VectorType_clang *T) {
+   QualType EltType = T->getElementType();
+   assert(EltType->isBuiltinType() && "Neon vector element not a BuiltinType");
+   const char *EltName = nullptr;
+@@ -3865,7 +3865,7 @@ static StringRef mangleAArch64VectorBase(const BuiltinType *EltType) {
+ // AArch64's ABI for Neon vector types specifies that they should be mangled as
+ // the equivalent internal name. The vector type must be one of the special
+ // types predefined by ARM.
+-void CXXNameMangler::mangleAArch64NeonVectorType(const VectorType *T) {
++void CXXNameMangler::mangleAArch64NeonVectorType(const VectorType_clang *T) {
+   QualType EltType = T->getElementType();
+   assert(EltType->isBuiltinType() && "Neon vector element not a BuiltinType");
+   unsigned BitSize =
+@@ -3930,7 +3930,7 @@ void CXXNameMangler::mangleAArch64NeonVectorType(const DependentVectorType *T) {
+ // scheme is otherwise defined in the appendices to the Procedure Call Standard
+ // for the Arm Architecture, see
+ // https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst#appendix-c-mangling
+-void CXXNameMangler::mangleAArch64FixedSveVectorType(const VectorType *T) {
++void CXXNameMangler::mangleAArch64FixedSveVectorType(const VectorType_clang *T) {
+   assert((T->getVectorKind() == VectorKind::SveFixedLengthData ||
+           T->getVectorKind() == VectorKind::SveFixedLengthPredicate) &&
+          "expected fixed-length SVE vector!");
+@@ -4003,7 +4003,7 @@ void CXXNameMangler::mangleAArch64FixedSveVectorType(
+   Diags.Report(T->getAttributeLoc(), DiagID);
+ }
+ 
+-void CXXNameMangler::mangleRISCVFixedRVVVectorType(const VectorType *T) {
++void CXXNameMangler::mangleRISCVFixedRVVVectorType(const VectorType_clang *T) {
+   assert((T->getVectorKind() == VectorKind::RVVFixedLengthData ||
+           T->getVectorKind() == VectorKind::RVVFixedLengthMask) &&
+          "expected fixed-length RVV vector!");
+@@ -4095,7 +4095,7 @@ void CXXNameMangler::mangleRISCVFixedRVVVectorType(
+ // <extended element type> ::= <element type>
+ //                         ::= p # AltiVec vector pixel
+ //                         ::= b # Altivec vector bool
+-void CXXNameMangler::mangleType(const VectorType *T) {
++void CXXNameMangler::mangleType(const VectorType_clang *T) {
+   if ((T->getVectorKind() == VectorKind::Neon ||
+        T->getVectorKind() == VectorKind::NeonPoly)) {
+     llvm::Triple Target = getASTContext().getTargetInfo().getTriple();
+@@ -4158,7 +4158,7 @@ void CXXNameMangler::mangleType(const DependentVectorType *T) {
+ }
+ 
+ void CXXNameMangler::mangleType(const ExtVectorType *T) {
+-  mangleType(static_cast<const VectorType*>(T));
++  mangleType(static_cast<const VectorType_clang*>(T));
+ }
+ void CXXNameMangler::mangleType(const DependentSizedExtVectorType *T) {
+   Out << "Dv";
+@@ -6221,7 +6221,7 @@ static bool isZeroInitialized(QualType T, const APValue &V) {
+   }
+ 
+   case APValue::Vector: {
+-    const VectorType *VT = T->castAs<VectorType>();
++    const VectorType_clang *VT = T->castAs<VectorType_clang>();
+     for (unsigned I = 0, N = V.getVectorLength(); I != N; ++I)
+       if (!isZeroInitialized(VT->getElementType(), V.getVectorElt(I)))
+         return false;
+@@ -6428,7 +6428,7 @@ void CXXNameMangler::mangleValueInTemplateArg(QualType T, const APValue &V,
+   }
+ 
+   case APValue::Vector: {
+-    const VectorType *VT = T->castAs<VectorType>();
++    const VectorType_clang *VT = T->castAs<VectorType_clang>();
+ 
+     NotPrimaryExpr();
+     Out << "tl";
+diff --git a/src/clang/lib/AST/JSONNodeDumper.cpp b/src/clang/lib/AST/JSONNodeDumper.cpp
+index 608c2dc..cbdda4a 100644
+--- a/src/clang/lib/AST/JSONNodeDumper.cpp
++++ b/src/clang/lib/AST/JSONNodeDumper.cpp
+@@ -707,7 +707,7 @@ void JSONNodeDumper::VisitDependentSizedExtVectorType(
+       "attrLoc", [VT, this] { writeSourceLocation(VT->getAttributeLoc()); });
+ }
+ 
+-void JSONNodeDumper::VisitVectorType(const VectorType *VT) {
++void JSONNodeDumper::VisitVectorType(const VectorType_clang *VT) {
+   JOS.attribute("numElements", VT->getNumElements());
+   switch (VT->getVectorKind()) {
+   case VectorKind::Generic:
+diff --git a/src/clang/lib/AST/MicrosoftMangle.cpp b/src/clang/lib/AST/MicrosoftMangle.cpp
+index 468dc10..ddc3637 100644
+--- a/src/clang/lib/AST/MicrosoftMangle.cpp
++++ b/src/clang/lib/AST/MicrosoftMangle.cpp
+@@ -2094,7 +2094,7 @@ void MicrosoftCXXNameMangler::mangleTemplateArgValue(QualType T,
+     Out << '2';
+     mangleType(T, SourceRange(), QMM_Escape);
+     Out << '3';
+-    QualType ElemT = T->castAs<VectorType>()->getElementType();
++    QualType ElemT = T->castAs<VectorType_clang>()->getElementType();
+     mangleType(ElemT, SourceRange(), QMM_Escape);
+     for (unsigned I = 0, N = V.getVectorLength(); I != N; ++I) {
+       const APValue &ElemV = V.getVectorElt(I);
+@@ -3350,7 +3350,7 @@ bool MicrosoftCXXNameMangler::isArtificialTagType(QualType T) const {
+   }
+ }
+ 
+-void MicrosoftCXXNameMangler::mangleType(const VectorType *T, Qualifiers Quals,
++void MicrosoftCXXNameMangler::mangleType(const VectorType_clang *T, Qualifiers Quals,
+                                          SourceRange Range) {
+   QualType EltTy = T->getElementType();
+   const BuiltinType *ET = EltTy->getAs<BuiltinType>();
+@@ -3400,7 +3400,7 @@ void MicrosoftCXXNameMangler::mangleType(const VectorType *T, Qualifiers Quals,
+ 
+ void MicrosoftCXXNameMangler::mangleType(const ExtVectorType *T,
+                                          Qualifiers Quals, SourceRange Range) {
+-  mangleType(static_cast<const VectorType *>(T), Quals, Range);
++  mangleType(static_cast<const VectorType_clang *>(T), Quals, Range);
+ }
+ 
+ void MicrosoftCXXNameMangler::mangleType(const DependentVectorType *T,
+diff --git a/src/clang/lib/AST/ODRHash.cpp b/src/clang/lib/AST/ODRHash.cpp
+index ed9ec3e..56ccea3 100644
+--- a/src/clang/lib/AST/ODRHash.cpp
++++ b/src/clang/lib/AST/ODRHash.cpp
+@@ -1240,7 +1240,7 @@ public:
+     VisitType(T);
+   }
+ 
+-  void VisitVectorType(const VectorType *T) {
++  void VisitVectorType(const VectorType_clang *T) {
+     AddQualType(T->getElementType());
+     ID.AddInteger(T->getNumElements());
+     ID.AddInteger(llvm::to_underlying(T->getVectorKind()));
+diff --git a/src/clang/lib/AST/PrintfFormatString.cpp b/src/clang/lib/AST/PrintfFormatString.cpp
+index 3031d76..223c113 100644
+--- a/src/clang/lib/AST/PrintfFormatString.cpp
++++ b/src/clang/lib/AST/PrintfFormatString.cpp
+@@ -795,7 +795,7 @@ bool PrintfSpecifier::fixType(QualType QT, const LangOptions &LangOpt,
+ 
+   const BuiltinType *BT = QT->getAs<BuiltinType>();
+   if (!BT) {
+-    const VectorType *VT = QT->getAs<VectorType>();
++    const VectorType_clang *VT = QT->getAs<VectorType_clang>();
+     if (VT) {
+       QT = VT->getElementType();
+       BT = QT->getAs<BuiltinType>();
+diff --git a/src/clang/lib/AST/TextNodeDumper.cpp b/src/clang/lib/AST/TextNodeDumper.cpp
+index af3d6f4..0ec6a92 100644
+--- a/src/clang/lib/AST/TextNodeDumper.cpp
++++ b/src/clang/lib/AST/TextNodeDumper.cpp
+@@ -1830,7 +1830,7 @@ void TextNodeDumper::VisitDependentSizedExtVectorType(
+   dumpLocation(T->getAttributeLoc());
+ }
+ 
+-void TextNodeDumper::VisitVectorType(const VectorType *T) {
++void TextNodeDumper::VisitVectorType(const VectorType_clang *T) {
+   switch (T->getVectorKind()) {
+   case VectorKind::Generic:
+     break;
+diff --git a/src/clang/lib/AST/Type.cpp b/src/clang/lib/AST/Type.cpp
+index 5133587..9838750 100644
+--- a/src/clang/lib/AST/Type.cpp
++++ b/src/clang/lib/AST/Type.cpp
+@@ -366,11 +366,11 @@ void DependentSizedMatrixType::Profile(llvm::FoldingSetNodeID &ID,
+   ColumnExpr->Profile(ID, CTX, true);
+ }
+ 
+-VectorType::VectorType(QualType vecType, unsigned nElements, QualType canonType,
++VectorType_clang::VectorType_clang(QualType vecType, unsigned nElements, QualType canonType,
+                        VectorKind vecKind)
+-    : VectorType(Vector, vecType, nElements, canonType, vecKind) {}
++    : VectorType_clang(Vector, vecType, nElements, canonType, vecKind) {}
+ 
+-VectorType::VectorType(TypeClass tc, QualType vecType, unsigned nElements,
++VectorType_clang::VectorType_clang(TypeClass tc, QualType vecType, unsigned nElements,
+                        QualType canonType, VectorKind vecKind)
+     : Type(tc, canonType, vecType->getDependence()), ElementType(vecType) {
+   VectorTypeBits.VecKind = llvm::to_underlying(vecKind);
+@@ -1071,7 +1071,7 @@ public:
+                                       T->getIndexTypeCVRQualifiers());
+   }
+ 
+-  QualType VisitVectorType(const VectorType *T) {
++  QualType VisitVectorType(const VectorType_clang *T) {
+     QualType elementType = recurse(T->getElementType());
+     if (elementType.isNull())
+       return {};
+@@ -1571,7 +1571,7 @@ struct StripObjCKindOfTypeVisitor
+ bool QualType::UseExcessPrecision(const ASTContext &Ctx) {
+   const BuiltinType *BT = getTypePtr()->getAs<BuiltinType>();
+   if (!BT) {
+-    const VectorType *VT = getTypePtr()->getAs<VectorType>();
++    const VectorType_clang *VT = getTypePtr()->getAs<VectorType_clang>();
+     if (VT) {
+       QualType ElementType = VT->getElementType();
+       return ElementType.UseExcessPrecision(Ctx);
+@@ -1963,7 +1963,7 @@ namespace {
+       return Visit(T->getElementType());
+     }
+ 
+-    Type *VisitVectorType(const VectorType *T) {
++    Type *VisitVectorType(const VectorType_clang *T) {
+       return Visit(T->getElementType());
+     }
+ 
+@@ -2019,7 +2019,7 @@ bool Type::hasAutoForTrailingReturnType() const {
+ }
+ 
+ bool Type::hasIntegerRepresentation() const {
+-  if (const auto *VT = dyn_cast<VectorType>(CanonicalType))
++  if (const auto *VT = dyn_cast<VectorType_clang>(CanonicalType))
+     return VT->getElementType()->isIntegerType();
+   if (CanonicalType->isSveVLSBuiltinType()) {
+     const auto *VT = cast<BuiltinType>(CanonicalType);
+@@ -2184,7 +2184,7 @@ bool Type::isSignedIntegerOrEnumerationType() const {
+ }
+ 
+ bool Type::hasSignedIntegerRepresentation() const {
+-  if (const auto *VT = dyn_cast<VectorType>(CanonicalType))
++  if (const auto *VT = dyn_cast<VectorType_clang>(CanonicalType))
+     return VT->getElementType()->isSignedIntegerOrEnumerationType();
+   else
+     return isSignedIntegerOrEnumerationType();
+@@ -2234,7 +2234,7 @@ bool Type::isUnsignedIntegerOrEnumerationType() const {
+ }
+ 
+ bool Type::hasUnsignedIntegerRepresentation() const {
+-  if (const auto *VT = dyn_cast<VectorType>(CanonicalType))
++  if (const auto *VT = dyn_cast<VectorType_clang>(CanonicalType))
+     return VT->getElementType()->isUnsignedIntegerOrEnumerationType();
+   if (const auto *VT = dyn_cast<MatrixType>(CanonicalType))
+     return VT->getElementType()->isUnsignedIntegerOrEnumerationType();
+@@ -2256,7 +2256,7 @@ bool Type::isFloatingType() const {
+ }
+ 
+ bool Type::hasFloatingRepresentation() const {
+-  if (const auto *VT = dyn_cast<VectorType>(CanonicalType))
++  if (const auto *VT = dyn_cast<VectorType_clang>(CanonicalType))
+     return VT->getElementType()->isFloatingType();
+   if (const auto *MT = dyn_cast<MatrixType>(CanonicalType))
+     return MT->getElementType()->isFloatingType();
+@@ -4542,7 +4542,7 @@ static CachedProperties computeCachedProperties(const Type *T) {
+     return Cache::get(cast<ArrayType_clang>(T)->getElementType());
+   case Type::Vector:
+   case Type::ExtVector:
+-    return Cache::get(cast<VectorType>(T)->getElementType());
++    return Cache::get(cast<VectorType_clang>(T)->getElementType());
+   case Type::ConstantMatrix:
+     return Cache::get(cast<ConstantMatrixType>(T)->getElementType());
+   case Type::FunctionNoProto:
+@@ -4631,7 +4631,7 @@ LinkageInfo LinkageComputer::computeTypeLinkageInfo(const Type *T) {
+     return computeTypeLinkageInfo(cast<ArrayType_clang>(T)->getElementType());
+   case Type::Vector:
+   case Type::ExtVector:
+-    return computeTypeLinkageInfo(cast<VectorType>(T)->getElementType());
++    return computeTypeLinkageInfo(cast<VectorType_clang>(T)->getElementType());
+   case Type::ConstantMatrix:
+     return computeTypeLinkageInfo(
+         cast<ConstantMatrixType>(T)->getElementType());
+diff --git a/src/clang/lib/AST/TypePrinter.cpp b/src/clang/lib/AST/TypePrinter.cpp
+index 69978a0..35576b9 100644
+--- a/src/clang/lib/AST/TypePrinter.cpp
++++ b/src/clang/lib/AST/TypePrinter.cpp
+@@ -666,7 +666,7 @@ void TypePrinter::printDependentSizedExtVectorAfter(
+   printAfter(T->getElementType(), OS);
+ }
+ 
+-void TypePrinter::printVectorBefore(const VectorType *T, raw_ostream &OS) {
++void TypePrinter::printVectorBefore(const VectorType_clang *T, raw_ostream &OS) {
+   switch (T->getVectorKind()) {
+   case VectorKind::AltiVecPixel:
+     OS << "__vector __pixel ";
+@@ -736,7 +736,7 @@ void TypePrinter::printVectorBefore(const VectorType *T, raw_ostream &OS) {
+   }
+ }
+ 
+-void TypePrinter::printVectorAfter(const VectorType *T, raw_ostream &OS) {
++void TypePrinter::printVectorAfter(const VectorType_clang *T, raw_ostream &OS) {
+   printAfter(T->getElementType(), OS);
+ }
+ 
+diff --git a/src/clang/lib/CodeGen/ABIInfo.cpp b/src/clang/lib/CodeGen/ABIInfo.cpp
+index edd7146..6f1dcf3 100644
+--- a/src/clang/lib/CodeGen/ABIInfo.cpp
++++ b/src/clang/lib/CodeGen/ABIInfo.cpp
+@@ -143,7 +143,7 @@ bool ABIInfo::isHomogeneousAggregate(QualType Ty, const Type *&Base,
+       Base = TyPtr;
+       // If it's a non-power-of-2 vector, its size is already a power-of-2,
+       // so make sure to widen it explicitly.
+-      if (const VectorType *VT = Base->getAs<VectorType>()) {
++      if (const VectorType_clang *VT = Base->getAs<VectorType_clang>()) {
+         QualType EltTy = VT->getElementType();
+         unsigned NumElements =
+             getContext().getTypeSize(VT) / getContext().getTypeSize(EltTy);
+diff --git a/src/clang/lib/CodeGen/ABIInfoImpl.cpp b/src/clang/lib/CodeGen/ABIInfoImpl.cpp
+index 35e8f79..3ba50b3 100644
+--- a/src/clang/lib/CodeGen/ABIInfoImpl.cpp
++++ b/src/clang/lib/CodeGen/ABIInfoImpl.cpp
+@@ -462,7 +462,7 @@ Address CodeGen::EmitVAArgInstr(CodeGenFunction &CGF, Address VAListAddr,
+ }
+ 
+ bool CodeGen::isSIMDVectorType(ASTContext &Context, QualType Ty) {
+-  return Ty->getAs<VectorType>() && Context.getTypeSize(Ty) == 128;
++  return Ty->getAs<VectorType_clang>() && Context.getTypeSize(Ty) == 128;
+ }
+ 
+ bool CodeGen::isRecordWithSIMDVectorType(ASTContext &Context, QualType Ty) {
+diff --git a/src/clang/lib/CodeGen/CGAtomic.cpp b/src/clang/lib/CodeGen/CGAtomic.cpp
+index fee59e9..009ad01 100644
+--- a/src/clang/lib/CodeGen/CGAtomic.cpp
++++ b/src/clang/lib/CodeGen/CGAtomic.cpp
+@@ -107,7 +107,7 @@ namespace {
+         }
+         AtomicAlign = ValueAlign = lvalue.getAlignment();
+       } else if (lvalue.isVectorElt()) {
+-        ValueTy = lvalue.getType()->castAs<VectorType>()->getElementType();
++        ValueTy = lvalue.getType()->castAs<VectorType_clang>()->getElementType();
+         ValueSizeInBits = C.getTypeSize(ValueTy);
+         AtomicTy = lvalue.getType();
+         AtomicSizeInBits = C.getTypeSize(AtomicTy);
+diff --git a/src/clang/lib/CodeGen/CGBuiltin.cpp b/src/clang/lib/CodeGen/CGBuiltin.cpp
+index 403fc9b..40f9b85 100644
+--- a/src/clang/lib/CodeGen/CGBuiltin.cpp
++++ b/src/clang/lib/CodeGen/CGBuiltin.cpp
+@@ -3779,7 +3779,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
+     Value *Result;
+     QualType QT = E->getArg(0)->getType();
+ 
+-    if (auto *VecTy = QT->getAs<VectorType>())
++    if (auto *VecTy = QT->getAs<VectorType_clang>())
+       QT = VecTy->getElementType();
+     if (QT->isIntegerType())
+       Result = Builder.CreateBinaryIntrinsic(
+@@ -3877,7 +3877,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
+     Value *Result;
+     assert(Op0->getType()->isIntOrIntVectorTy() && "integer type expected");
+     QualType Ty = E->getArg(0)->getType();
+-    if (auto *VecTy = Ty->getAs<VectorType>())
++    if (auto *VecTy = Ty->getAs<VectorType_clang>())
+       Ty = VecTy->getElementType();
+     bool IsSigned = Ty->isSignedIntegerType();
+     unsigned Opc;
+@@ -3895,7 +3895,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
+     Value *Result;
+     if (Op0->getType()->isIntOrIntVectorTy()) {
+       QualType Ty = E->getArg(0)->getType();
+-      if (auto *VecTy = Ty->getAs<VectorType>())
++      if (auto *VecTy = Ty->getAs<VectorType_clang>())
+         Ty = VecTy->getElementType();
+       Result = Builder.CreateBinaryIntrinsic(Ty->isSignedIntegerType()
+                                                  ? llvm::Intrinsic::smax
+@@ -3911,7 +3911,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
+     Value *Result;
+     if (Op0->getType()->isIntOrIntVectorTy()) {
+       QualType Ty = E->getArg(0)->getType();
+-      if (auto *VecTy = Ty->getAs<VectorType>())
++      if (auto *VecTy = Ty->getAs<VectorType_clang>())
+         Ty = VecTy->getElementType();
+       Result = Builder.CreateBinaryIntrinsic(Ty->isSignedIntegerType()
+                                                  ? llvm::Intrinsic::smin
+@@ -3924,7 +3924,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
+ 
+   case Builtin::BI__builtin_reduce_max: {
+     auto GetIntrinsicID = [this](QualType QT) {
+-      if (auto *VecTy = QT->getAs<VectorType>())
++      if (auto *VecTy = QT->getAs<VectorType_clang>())
+         QT = VecTy->getElementType();
+       else if (QT->isSizelessVectorType())
+         QT = QT->getSizelessVectorEltType(CGM.getContext());
+@@ -3942,7 +3942,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
+ 
+   case Builtin::BI__builtin_reduce_min: {
+     auto GetIntrinsicID = [this](QualType QT) {
+-      if (auto *VecTy = QT->getAs<VectorType>())
++      if (auto *VecTy = QT->getAs<VectorType_clang>())
+         QT = VecTy->getElementType();
+       else if (QT->isSizelessVectorType())
+         QT = QT->getSizelessVectorEltType(CGM.getContext());
+@@ -18359,7 +18359,7 @@ Value *CodeGenFunction::EmitHLSLBuiltinExpr(unsigned BuiltinID,
+ 
+     QualType Ty = E->getArg(0)->getType();
+     bool IsUnsigned = false;
+-    if (auto *VecTy = Ty->getAs<VectorType>())
++    if (auto *VecTy = Ty->getAs<VectorType_clang>())
+       Ty = VecTy->getElementType();
+     IsUnsigned = Ty->isUnsignedIntegerType();
+     return Builder.CreateIntrinsic(
+@@ -18391,9 +18391,9 @@ Value *CodeGenFunction::EmitHLSLBuiltinExpr(unsigned BuiltinID,
+     assert(T0->getScalarType() == T1->getScalarType() &&
+            "Dot product of vectors need the same element types.");
+ 
+-    auto *VecTy0 = E->getArg(0)->getType()->getAs<VectorType>();
++    auto *VecTy0 = E->getArg(0)->getType()->getAs<VectorType_clang>();
+     [[maybe_unused]] auto *VecTy1 =
+-        E->getArg(1)->getType()->getAs<VectorType>();
++        E->getArg(1)->getType()->getAs<VectorType_clang>();
+     // A HLSLVectorTruncation should have happend
+     assert(VecTy0->getNumElements() == VecTy1->getNumElements() &&
+            "Dot product requires vectors to be of the same size.");
+@@ -18427,7 +18427,7 @@ Value *CodeGenFunction::EmitHLSLBuiltinExpr(unsigned BuiltinID,
+     llvm::Type *Xty = Op0->getType();
+     llvm::Type *retType = llvm::Type::getInt1Ty(this->getLLVMContext());
+     if (Xty->isVectorTy()) {
+-      auto *XVecTy = E->getArg(0)->getType()->getAs<VectorType>();
++      auto *XVecTy = E->getArg(0)->getType()->getAs<VectorType_clang>();
+       retType = llvm::VectorType::get(
+           retType, ElementCount::getFixed(XVecTy->getNumElements()));
+     }
+diff --git a/src/clang/lib/CodeGen/CGCall.cpp b/src/clang/lib/CodeGen/CGCall.cpp
+index d57cb76..aa9e409 100644
+--- a/src/clang/lib/CodeGen/CGCall.cpp
++++ b/src/clang/lib/CodeGen/CGCall.cpp
+@@ -2211,7 +2211,7 @@ static bool DetermineNoUndef(QualType QTy, CodeGenTypes &Types,
+       return DetermineNoUndef(Complex->getElementType(), Types, DL, AI, false);
+     return true;
+   }
+-  if (const VectorType *Vector = dyn_cast<VectorType>(QTy))
++  if (const VectorType_clang *Vector = dyn_cast<VectorType_clang>(QTy))
+     return DetermineNoUndef(Vector->getElementType(), Types, DL, AI, false);
+   if (const MatrixType *Matrix = dyn_cast<MatrixType>(QTy))
+     return DetermineNoUndef(Matrix->getElementType(), Types, DL, AI, false);
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.cpp b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+index e73c5da..9a66292 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.cpp
++++ b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+@@ -3252,7 +3252,7 @@ llvm::DIType *CGDebugInfo::CreateTypeDefinition(const ObjCInterfaceType *Ty,
+   return RealDecl;
+ }
+ 
+-llvm::DIType *CGDebugInfo::CreateType(const VectorType *Ty,
++llvm::DIType *CGDebugInfo::CreateType(const VectorType_clang *Ty,
+                                       llvm::DIFile *Unit) {
+   if (Ty->isExtVectorBoolType()) {
+     // Boolean ext_vector_type(N) are special because their real element type
+@@ -3268,7 +3268,7 @@ llvm::DIType *CGDebugInfo::CreateType(const VectorType *Ty,
+     // Construct the vector of 'char' type.
+     QualType CharVecTy =
+         Ctx.getVectorType(Ctx.CharTy, NumVectorBytes, VectorKind::Generic);
+-    return CreateType(CharVecTy->getAs<VectorType>(), Unit);
++    return CreateType(CharVecTy->getAs<VectorType_clang>(), Unit);
+   }
+ 
+   llvm::DIType *ElementTy = getOrCreateType(Ty->getElementType(), Unit);
+@@ -3750,7 +3750,7 @@ llvm::DIType *CGDebugInfo::CreateTypeNode(QualType Ty, llvm::DIFile *Unit) {
+ 
+   case Type::ExtVector:
+   case Type::Vector:
+-    return CreateType(cast<VectorType>(Ty), Unit);
++    return CreateType(cast<VectorType_clang>(Ty), Unit);
+   case Type::ConstantMatrix:
+     return CreateType(cast<ConstantMatrixType>(Ty), Unit);
+   case Type::ObjCObjectPointer:
+@@ -5430,7 +5430,7 @@ static bool ReferencesAnonymousEntity(ArrayRef<TemplateArgument> Args) {
+ namespace {
+ struct ReconstitutableType : public RecursiveASTVisitor<ReconstitutableType> {
+   bool Reconstitutable = true;
+-  bool VisitVectorType(VectorType *FT) {
++  bool VisitVectorType(VectorType_clang *FT) {
+     Reconstitutable = false;
+     return false;
+   }
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.h b/src/clang/lib/CodeGen/CGDebugInfo.h
+index d1312e9..8e028ac 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.h
++++ b/src/clang/lib/CodeGen/CGDebugInfo.h
+@@ -214,7 +214,7 @@ class CGDebugInfo {
+   llvm::DIType *CreateType(const ObjCObjectType *Ty, llvm::DIFile *F);
+   llvm::DIType *CreateType(const ObjCTypeParamType *Ty, llvm::DIFile *Unit);
+ 
+-  llvm::DIType *CreateType(const VectorType *Ty, llvm::DIFile *F);
++  llvm::DIType *CreateType(const VectorType_clang *Ty, llvm::DIFile *F);
+   llvm::DIType *CreateType(const ConstantMatrixType *Ty, llvm::DIFile *F);
+   llvm::DIType *CreateType(const ArrayType_clang *Ty, llvm::DIFile *F);
+   llvm::DIType *CreateType(const LValueReferenceType *Ty, llvm::DIFile *F);
+diff --git a/src/clang/lib/CodeGen/CGExpr.cpp b/src/clang/lib/CodeGen/CGExpr.cpp
+index bc9ed82..ac324bb 100644
+--- a/src/clang/lib/CodeGen/CGExpr.cpp
++++ b/src/clang/lib/CodeGen/CGExpr.cpp
+@@ -927,7 +927,7 @@ static llvm::Value *getArrayIndexingBound(CodeGenFunction &CGF,
+                                           LangOptions::StrictFlexArraysLevelKind
+                                           StrictFlexArraysLevel) {
+   // For the vector indexing extension, the bound is the number of elements.
+-  if (const VectorType *VT = Base->getType()->getAs<VectorType>()) {
++  if (const VectorType_clang *VT = Base->getType()->getAs<VectorType_clang>()) {
+     IndexedType = Base->getType();
+     return CGF.Builder.getInt32(VT->getNumElements());
+   }
+@@ -1945,7 +1945,7 @@ llvm::Value *CodeGenFunction::EmitLoadOfScalar(Address Addr, bool Volatile,
+       Addr = Addr.withPointer(Builder.CreateThreadLocalAddress(GV),
+                               NotKnownNonNull);
+ 
+-  if (const auto *ClangVecTy = Ty->getAs<VectorType>()) {
++  if (const auto *ClangVecTy = Ty->getAs<VectorType_clang>()) {
+     // Boolean vectors use `iN` as storage type.
+     if (ClangVecTy->isExtVectorBoolType()) {
+       llvm::Type *ValTy = ConvertType(Ty);
+@@ -2109,7 +2109,7 @@ void CodeGenFunction::EmitStoreOfScalar(llvm::Value *Value, Address Addr,
+                               NotKnownNonNull);
+ 
+   llvm::Type *SrcTy = Value->getType();
+-  if (const auto *ClangVecTy = Ty->getAs<VectorType>()) {
++  if (const auto *ClangVecTy = Ty->getAs<VectorType_clang>()) {
+     auto *VecTy = dyn_cast<llvm::FixedVectorType>(SrcTy);
+     if (!CGM.getCodeGenOpts().PreserveVec3Type) {
+       // Handle vec3 special.
+@@ -2302,7 +2302,7 @@ RValue CodeGenFunction::EmitLoadOfExtVectorElementLValue(LValue LV) {
+ 
+   // If the result of the expression is a non-vector type, we must be extracting
+   // a single element.  Just codegen as an extractelement.
+-  const VectorType *ExprVT = LV.getType()->getAs<VectorType>();
++  const VectorType_clang *ExprVT = LV.getType()->getAs<VectorType_clang>();
+   if (!ExprVT) {
+     unsigned InIdx = getAccessedFieldNo(0, Elts);
+     llvm::Value *Elt = llvm::ConstantInt::get(SizeTy, InIdx);
+@@ -2323,7 +2323,7 @@ RValue CodeGenFunction::EmitLoadOfExtVectorElementLValue(LValue LV) {
+ /// Generates lvalue for partial ext_vector access.
+ Address CodeGenFunction::EmitExtVectorElementLValue(LValue LV) {
+   Address VectorAddress = LV.getExtVectorAddress();
+-  QualType EQT = LV.getType()->castAs<VectorType>()->getElementType();
++  QualType EQT = LV.getType()->castAs<VectorType_clang>()->getElementType();
+   llvm::Type *VectorElementTy = CGM.getTypes().ConvertType(EQT);
+ 
+   Address CastToPointerElement = VectorAddress.withElementType(VectorElementTy);
+@@ -2583,7 +2583,7 @@ void CodeGenFunction::EmitStoreThroughExtVectorComponentLValue(RValue Src,
+ 
+   llvm::Value *SrcVal = Src.getScalarVal();
+ 
+-  if (const VectorType *VTy = Dst.getType()->getAs<VectorType>()) {
++  if (const VectorType_clang *VTy = Dst.getType()->getAs<VectorType_clang>()) {
+     unsigned NumSrcElts = VTy->getNumElements();
+     unsigned NumDstElts =
+         cast<llvm::FixedVectorType>(Vec->getType())->getNumElements();
+@@ -4208,7 +4208,7 @@ LValue CodeGenFunction::EmitArraySubscriptExpr(const ArraySubscriptExpr *E,
+     auto *Idx = EmitIdxAfterBase(/*Promote*/true);
+     Address Addr = EmitExtVectorElementLValue(LV);
+ 
+-    QualType EltType = LV.getType()->castAs<VectorType>()->getElementType();
++    QualType EltType = LV.getType()->castAs<VectorType_clang>()->getElementType();
+     Addr = emitArraySubscriptGEP(*this, Addr, Idx, EltType, /*inbounds*/ true,
+                                  SignedIndices, E->getExprLoc());
+     return MakeAddrLValue(Addr, EltType, LV.getBaseInfo(),
+diff --git a/src/clang/lib/CodeGen/CGExprConstant.cpp b/src/clang/lib/CodeGen/CGExprConstant.cpp
+index f49ff77..1c592a3 100644
+--- a/src/clang/lib/CodeGen/CGExprConstant.cpp
++++ b/src/clang/lib/CodeGen/CGExprConstant.cpp
+@@ -2386,7 +2386,7 @@ ConstantEmitter::tryEmitPrivate(const APValue &Value, QualType DestType,
+         Inits[I] = llvm::ConstantFP::get(CGM.getLLVMContext(), Elt.getFloat());
+       else if (Elt.isIndeterminate())
+         Inits[I] = llvm::UndefValue::get(CGM.getTypes().ConvertType(
+-            DestType->castAs<VectorType>()->getElementType()));
++            DestType->castAs<VectorType_clang>()->getElementType()));
+       else
+         llvm_unreachable("unsupported vector element type");
+     }
+diff --git a/src/clang/lib/CodeGen/CGExprScalar.cpp b/src/clang/lib/CodeGen/CGExprScalar.cpp
+index 60168ba..93c5484 100644
+--- a/src/clang/lib/CodeGen/CGExprScalar.cpp
++++ b/src/clang/lib/CodeGen/CGExprScalar.cpp
+@@ -841,7 +841,7 @@ public:
+     }
+ 
+     if (Ty.UseExcessPrecision(Ctx)) {
+-      if (auto *VT = Ty->getAs<VectorType>()) {
++      if (auto *VT = Ty->getAs<VectorType_clang>()) {
+         unsigned NumElements = VT->getNumElements();
+         return Ctx.getVectorType(Ctx.FloatTy, NumElements, VT->getVectorKind());
+       }
+@@ -1880,8 +1880,8 @@ Value *ScalarExprEmitter::VisitConvertVectorExpr(ConvertVectorExpr *E) {
+   if (SrcTy == DstTy)
+     return Src;
+ 
+-  QualType SrcEltType = SrcType->castAs<VectorType>()->getElementType(),
+-           DstEltType = DstType->castAs<VectorType>()->getElementType();
++  QualType SrcEltType = SrcType->castAs<VectorType_clang>()->getElementType(),
++           DstEltType = DstType->castAs<VectorType_clang>()->getElementType();
+ 
+   assert(SrcTy->isVectorTy() &&
+          "ConvertVector source IR type must be a vector");
+@@ -2591,7 +2591,7 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
+ 
+   case CK_IntegralCast: {
+     if (E->getType()->isExtVectorType() && DestTy->isExtVectorType()) {
+-      QualType SrcElTy = E->getType()->castAs<VectorType>()->getElementType();
++      QualType SrcElTy = E->getType()->castAs<VectorType_clang>()->getElementType();
+       return Builder.CreateIntCast(Visit(E), ConvertType(DestTy),
+                                    SrcElTy->isSignedIntegerOrEnumerationType(),
+                                    "conv");
+@@ -2607,7 +2607,7 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
+   case CK_IntegralToFloating: {
+     if (E->getType()->isVectorType() && DestTy->isVectorType()) {
+       // TODO: Support constrained FP intrinsics.
+-      QualType SrcElTy = E->getType()->castAs<VectorType>()->getElementType();
++      QualType SrcElTy = E->getType()->castAs<VectorType_clang>()->getElementType();
+       if (SrcElTy->isSignedIntegerOrEnumerationType())
+         return Builder.CreateSIToFP(Visit(E), ConvertType(DestTy), "conv");
+       return Builder.CreateUIToFP(Visit(E), ConvertType(DestTy), "conv");
+@@ -2619,7 +2619,7 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
+   case CK_FloatingToIntegral: {
+     if (E->getType()->isVectorType() && DestTy->isVectorType()) {
+       // TODO: Support constrained FP intrinsics.
+-      QualType DstElTy = DestTy->castAs<VectorType>()->getElementType();
++      QualType DstElTy = DestTy->castAs<VectorType_clang>()->getElementType();
+       if (DstElTy->isSignedIntegerOrEnumerationType())
+         return Builder.CreateFPToSI(Visit(E), ConvertType(DestTy), "conv");
+       return Builder.CreateFPToUI(Visit(E), ConvertType(DestTy), "conv");
+@@ -2631,8 +2631,8 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
+   case CK_FloatingCast: {
+     if (E->getType()->isVectorType() && DestTy->isVectorType()) {
+       // TODO: Support constrained FP intrinsics.
+-      QualType SrcElTy = E->getType()->castAs<VectorType>()->getElementType();
+-      QualType DstElTy = DestTy->castAs<VectorType>()->getElementType();
++      QualType SrcElTy = E->getType()->castAs<VectorType_clang>()->getElementType();
++      QualType DstElTy = DestTy->castAs<VectorType_clang>()->getElementType();
+       if (DstElTy->castAs<BuiltinType>()->getKind() <
+           SrcElTy->castAs<BuiltinType>()->getKind())
+         return Builder.CreateFPTrunc(Visit(E), ConvertType(DestTy), "conv");
+@@ -2695,7 +2695,7 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
+     assert(DestTy->isVectorType() && "Expected dest type to be vector type");
+     Value *Vec = Visit(const_cast<Expr *>(E));
+     SmallVector<int, 16> Mask;
+-    unsigned NumElts = DestTy->castAs<VectorType>()->getNumElements();
++    unsigned NumElts = DestTy->castAs<VectorType_clang>()->getNumElements();
+     for (unsigned I = 0; I != NumElts; ++I)
+       Mask.push_back(I);
+ 
+@@ -3194,7 +3194,7 @@ Value *ScalarExprEmitter::VisitUnaryNot(const UnaryOperator_clang *E) {
+ Value *ScalarExprEmitter::VisitUnaryLNot(const UnaryOperator_clang *E) {
+   // Perform vector logical not on comparison with zero vector.
+   if (E->getType()->isVectorType() &&
+-      E->getType()->castAs<VectorType>()->getVectorKind() ==
++      E->getType()->castAs<VectorType_clang>()->getVectorKind() ==
+           VectorKind::Generic) {
+     Value *Oper = Visit(E->getSubExpr());
+     Value *Zero = llvm::Constant::getNullValue(Oper->getType());
+@@ -4627,7 +4627,7 @@ Value *ScalarExprEmitter::EmitCompare(const BinaryOperator_clang *E,
+       Value *FirstVecArg = LHS,
+             *SecondVecArg = RHS;
+ 
+-      QualType ElTy = LHSTy->castAs<VectorType>()->getElementType();
++      QualType ElTy = LHSTy->castAs<VectorType_clang>()->getElementType();
+       BuiltinType::Kind ElementKind = ElTy->castAs<BuiltinType>()->getKind();
+ 
+       switch(E->getOpcode()) {
+diff --git a/src/clang/lib/CodeGen/CGHLSLRuntime.cpp b/src/clang/lib/CodeGen/CGHLSLRuntime.cpp
+index 6a6aff5..aacea46 100644
+--- a/src/clang/lib/CodeGen/CGHLSLRuntime.cpp
++++ b/src/clang/lib/CodeGen/CGHLSLRuntime.cpp
+@@ -241,7 +241,7 @@ calculateElementType(const ASTContext &Context, const clang::Type *ResourceTy) {
+   QualType ElTy = Args[0].getAsType();
+ 
+   // We should either have a basic type or a vector of a basic type.
+-  if (const auto *VecTy = ElTy->getAs<clang::VectorType>())
++  if (const auto *VecTy = ElTy->getAs<clang::VectorType_clang>())
+     ElTy = VecTy->getElementType();
+ 
+   if (ElTy->isSignedIntegerType()) {
+diff --git a/src/clang/lib/CodeGen/CodeGenTypes.cpp b/src/clang/lib/CodeGen/CodeGenTypes.cpp
+index 87e8d55..9e2d54a 100644
+--- a/src/clang/lib/CodeGen/CodeGenTypes.cpp
++++ b/src/clang/lib/CodeGen/CodeGenTypes.cpp
+@@ -667,7 +667,7 @@ llvm::Type *CodeGenTypes::ConvertType(QualType T) {
+   }
+   case Type::ExtVector:
+   case Type::Vector: {
+-    const auto *VT = cast<VectorType>(Ty);
++    const auto *VT = cast<VectorType_clang>(Ty);
+     // An ext_vector_type of Bool is really a vector of bits.
+     llvm::Type *IRElemTy = VT->isExtVectorBoolType()
+                                ? llvm::Type::getInt1Ty(getLLVMContext())
+diff --git a/src/clang/lib/CodeGen/MicrosoftCXXABI.cpp b/src/clang/lib/CodeGen/MicrosoftCXXABI.cpp
+index 65bfe65..aac580d 100644
+--- a/src/clang/lib/CodeGen/MicrosoftCXXABI.cpp
++++ b/src/clang/lib/CodeGen/MicrosoftCXXABI.cpp
+@@ -1112,7 +1112,7 @@ static bool isTrivialForMSVC(const CXXRecordDecl *RD, QualType Ty,
+   uint64_t NumElts = 0;
+   if (CGM.getTarget().getTriple().isAArch64() &&
+       CGM.getABIInfo().isHomogeneousAggregate(Ty, Base, NumElts) &&
+-      isa<VectorType>(Base)) {
++      isa<VectorType_clang>(Base)) {
+     return true;
+   }
+ 
+diff --git a/src/clang/lib/CodeGen/SwiftCallingConv.cpp b/src/clang/lib/CodeGen/SwiftCallingConv.cpp
+index ab2e2bd..94d9e58 100644
+--- a/src/clang/lib/CodeGen/SwiftCallingConv.cpp
++++ b/src/clang/lib/CodeGen/SwiftCallingConv.cpp
+@@ -831,7 +831,7 @@ static ABIArgInfo classifyType(CodeGenModule &CGM, CanQualType type,
+   }
+ 
+   // Vector types may need to be legalized.
+-  if (isa<VectorType>(type)) {
++  if (isa<VectorType_clang>(type)) {
+     SwiftAggLowering lowering(CGM);
+     lowering.addTypedData(type, CharUnits::Zero());
+     lowering.finish();
+diff --git a/src/clang/lib/CodeGen/Targets/AArch64.cpp b/src/clang/lib/CodeGen/Targets/AArch64.cpp
+index 89e1d01..ea9179c 100644
+--- a/src/clang/lib/CodeGen/Targets/AArch64.cpp
++++ b/src/clang/lib/CodeGen/Targets/AArch64.cpp
+@@ -204,7 +204,7 @@ void WindowsAArch64TargetCodeGenInfo::setTargetAttributes(
+ ABIArgInfo AArch64ABIInfo::coerceIllegalVector(QualType Ty) const {
+   assert(Ty->isVectorType() && "expected vector type!");
+ 
+-  const auto *VT = Ty->castAs<VectorType>();
++  const auto *VT = Ty->castAs<VectorType_clang>();
+   if (VT->getVectorKind() == VectorKind::SveFixedLengthPredicate) {
+     assert(VT->getElementType()->isBuiltinType() && "expected builtin type!");
+     assert(VT->getElementType()->castAs<BuiltinType>()->getKind() ==
+@@ -387,7 +387,7 @@ ABIArgInfo AArch64ABIInfo::classifyReturnType(QualType RetTy,
+   if (RetTy->isVoidType())
+     return ABIArgInfo::getIgnore();
+ 
+-  if (const auto *VT = RetTy->getAs<VectorType>()) {
++  if (const auto *VT = RetTy->getAs<VectorType_clang>()) {
+     if (VT->getVectorKind() == VectorKind::SveFixedLengthData ||
+         VT->getVectorKind() == VectorKind::SveFixedLengthPredicate)
+       return coerceIllegalVector(RetTy);
+@@ -459,7 +459,7 @@ ABIArgInfo AArch64ABIInfo::classifyReturnType(QualType RetTy,
+ 
+ /// isIllegalVectorType - check whether the vector type is legal for AArch64.
+ bool AArch64ABIInfo::isIllegalVectorType(QualType Ty) const {
+-  if (const VectorType *VT = Ty->getAs<VectorType>()) {
++  if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>()) {
+     // Check whether VT is a fixed-length SVE vector. These types are
+     // represented as scalable vectors in function args/return and must be
+     // coerced from fixed vectors.
+@@ -510,7 +510,7 @@ bool AArch64ABIInfo::isHomogeneousAggregateBaseType(QualType Ty) const {
+   if (const BuiltinType *BT = Ty->getAs<BuiltinType>()) {
+     if (BT->isFloatingPoint())
+       return true;
+-  } else if (const VectorType *VT = Ty->getAs<VectorType>()) {
++  } else if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>()) {
+     unsigned VecSize = getContext().getTypeSize(VT);
+     if (VecSize == 64 || VecSize == 128)
+       return true;
+diff --git a/src/clang/lib/CodeGen/Targets/AMDGPU.cpp b/src/clang/lib/CodeGen/Targets/AMDGPU.cpp
+index b068cb4..d434512 100644
+--- a/src/clang/lib/CodeGen/Targets/AMDGPU.cpp
++++ b/src/clang/lib/CodeGen/Targets/AMDGPU.cpp
+@@ -69,7 +69,7 @@ bool AMDGPUABIInfo::isHomogeneousAggregateSmallEnough(
+ unsigned AMDGPUABIInfo::numRegsForType(QualType Ty) const {
+   unsigned NumRegs = 0;
+ 
+-  if (const VectorType *VT = Ty->getAs<VectorType>()) {
++  if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>()) {
+     // Compute from the number of elements. The reported size is based on the
+     // in-memory size, which includes the padding 4th element for 3-vectors.
+     QualType EltTy = VT->getElementType();
+diff --git a/src/clang/lib/CodeGen/Targets/ARM.cpp b/src/clang/lib/CodeGen/Targets/ARM.cpp
+index 457d761..87598e9 100644
+--- a/src/clang/lib/CodeGen/Targets/ARM.cpp
++++ b/src/clang/lib/CodeGen/Targets/ARM.cpp
+@@ -306,7 +306,7 @@ ABIArgInfo ARMABIInfo::classifyHomogeneousAggregate(QualType Ty,
+                                                     uint64_t Members) const {
+   assert(Base && "Base class should be set for homogeneous aggregate");
+   // Base can be a floating-point or a vector.
+-  if (const VectorType *VT = Base->getAs<VectorType>()) {
++  if (const VectorType_clang *VT = Base->getAs<VectorType_clang>()) {
+     // FP16 vectors should be converted to integer vectors
+     if (!getTarget().hasLegalHalfType() && containsAnyFP16Vectors(Ty)) {
+       uint64_t Size = getContext().getTypeSize(VT);
+@@ -536,7 +536,7 @@ ABIArgInfo ARMABIInfo::classifyReturnType(QualType RetTy, bool isVariadic,
+   if (RetTy->isVoidType())
+     return ABIArgInfo::getIgnore();
+ 
+-  if (const VectorType *VT = RetTy->getAs<VectorType>()) {
++  if (const VectorType_clang *VT = RetTy->getAs<VectorType_clang>()) {
+     // Large vector types should be returned via memory.
+     if (getContext().getTypeSize(RetTy) > 128)
+       return getNaturalAlignIndirect(RetTy);
+@@ -635,7 +635,7 @@ ABIArgInfo ARMABIInfo::classifyReturnType(QualType RetTy, bool isVariadic,
+ 
+ /// isIllegalVector - check whether Ty is an illegal vector type.
+ bool ARMABIInfo::isIllegalVectorType(QualType Ty) const {
+-  if (const VectorType *VT = Ty->getAs<VectorType> ()) {
++  if (const VectorType_clang *VT = Ty->getAs<VectorType_clang> ()) {
+     // On targets that don't support half, fp16 or bfloat, they are expanded
+     // into float, and we don't want the ABI to depend on whether or not they
+     // are supported in hardware. Thus return false to coerce vectors of these
+@@ -696,7 +696,7 @@ bool ARMABIInfo::containsAnyFP16Vectors(QualType Ty) const {
+ 
+     return false;
+   } else {
+-    if (const VectorType *VT = Ty->getAs<VectorType>())
++    if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>())
+       return (VT->getElementType()->isFloat16Type() ||
+               VT->getElementType()->isBFloat16Type() ||
+               VT->getElementType()->isHalfType());
+@@ -725,7 +725,7 @@ bool ARMABIInfo::isHomogeneousAggregateBaseType(QualType Ty) const {
+         BT->getKind() == BuiltinType::Double ||
+         BT->getKind() == BuiltinType::LongDouble)
+       return true;
+-  } else if (const VectorType *VT = Ty->getAs<VectorType>()) {
++  } else if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>()) {
+     unsigned VecSize = getContext().getTypeSize(VT);
+     if (VecSize == 64 || VecSize == 128)
+       return true;
+diff --git a/src/clang/lib/CodeGen/Targets/Hexagon.cpp b/src/clang/lib/CodeGen/Targets/Hexagon.cpp
+index 8fd2a81..901684e 100644
+--- a/src/clang/lib/CodeGen/Targets/Hexagon.cpp
++++ b/src/clang/lib/CodeGen/Targets/Hexagon.cpp
+@@ -141,7 +141,7 @@ ABIArgInfo HexagonABIInfo::classifyReturnType(QualType RetTy) const {
+   const TargetInfo &T = CGT.getTarget();
+   uint64_t Size = getContext().getTypeSize(RetTy);
+ 
+-  if (RetTy->getAs<VectorType>()) {
++  if (RetTy->getAs<VectorType_clang>()) {
+     // HVX vectors are returned in vector registers or register pairs.
+     if (T.hasFeature("hvx")) {
+       assert(T.hasFeature("hvx-length64b") || T.hasFeature("hvx-length128b"));
+diff --git a/src/clang/lib/CodeGen/Targets/PPC.cpp b/src/clang/lib/CodeGen/Targets/PPC.cpp
+index e415581..3b86352 100644
+--- a/src/clang/lib/CodeGen/Targets/PPC.cpp
++++ b/src/clang/lib/CodeGen/Targets/PPC.cpp
+@@ -799,7 +799,7 @@ bool PPC64_SVR4_ABIInfo::isHomogeneousAggregateBaseType(QualType Ty) const {
+       return true;
+     }
+   }
+-  if (const VectorType *VT = Ty->getAs<VectorType>()) {
++  if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>()) {
+     if (getContext().getTypeSize(VT) == 128)
+       return true;
+   }
+diff --git a/src/clang/lib/CodeGen/Targets/RISCV.cpp b/src/clang/lib/CodeGen/Targets/RISCV.cpp
+index f2add93..30415a1 100644
+--- a/src/clang/lib/CodeGen/Targets/RISCV.cpp
++++ b/src/clang/lib/CodeGen/Targets/RISCV.cpp
+@@ -320,7 +320,7 @@ ABIArgInfo RISCVABIInfo::coerceAndExpandFPCCEligibleStruct(
+ ABIArgInfo RISCVABIInfo::coerceVLSVector(QualType Ty) const {
+   assert(Ty->isVectorType() && "expected vector type!");
+ 
+-  const auto *VT = Ty->castAs<VectorType>();
++  const auto *VT = Ty->castAs<VectorType_clang>();
+   assert(VT->getElementType()->isBuiltinType() && "expected builtin type!");
+ 
+   auto VScale =
+@@ -451,7 +451,7 @@ ABIArgInfo RISCVABIInfo::classifyArgumentType(QualType Ty, bool IsFixed,
+     return Info;
+   }
+ 
+-  if (const VectorType *VT = Ty->getAs<VectorType>())
++  if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>())
+     if (VT->getVectorKind() == VectorKind::RVVFixedLengthData ||
+         VT->getVectorKind() == VectorKind::RVVFixedLengthMask)
+       return coerceVLSVector(Ty);
+diff --git a/src/clang/lib/CodeGen/Targets/X86.cpp b/src/clang/lib/CodeGen/Targets/X86.cpp
+index 1cb33e3..b533fb6 100644
+--- a/src/clang/lib/CodeGen/Targets/X86.cpp
++++ b/src/clang/lib/CodeGen/Targets/X86.cpp
+@@ -61,7 +61,7 @@ static bool isX86VectorTypeForVectorCall(ASTContext &Context, QualType Ty) {
+       }
+       return true;
+     }
+-  } else if (const VectorType *VT = Ty->getAs<VectorType>()) {
++  } else if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>()) {
+     // vectorcall can pass XMM, YMM, and ZMM vectors. We don't pass SSE1 MMX
+     // registers specially.
+     unsigned VecSize = Context.getTypeSize(VT);
+@@ -492,7 +492,7 @@ ABIArgInfo X86_32ABIInfo::classifyReturnType(QualType RetTy,
+     return ABIArgInfo::getDirect();
+   }
+ 
+-  if (const VectorType *VT = RetTy->getAs<VectorType>()) {
++  if (const VectorType_clang *VT = RetTy->getAs<VectorType_clang>()) {
+     // On Darwin, some vectors are returned in registers.
+     if (IsDarwinVectorABI) {
+       uint64_t Size = getContext().getTypeSize(RetTy);
+@@ -855,7 +855,7 @@ ABIArgInfo X86_32ABIInfo::classifyArgumentType(QualType Ty, CCState &State,
+     return getIndirectResult(Ty, true, State);
+   }
+ 
+-  if (const VectorType *VT = Ty->getAs<VectorType>()) {
++  if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>()) {
+     // On Windows, vectors are passed directly if registers are available, or
+     // indirectly if not. This avoids the need to align argument memory. Pass
+     // user-defined vector types larger than 512 bits indirectly for simplicity.
+@@ -1872,7 +1872,7 @@ void X86_64ABIInfo::classify(QualType Ty, uint64_t OffsetBase, Class &Lo,
+     return;
+   }
+ 
+-  if (const VectorType *VT = Ty->getAs<VectorType>()) {
++  if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>()) {
+     uint64_t Size = getContext().getTypeSize(VT);
+     if (Size == 1 || Size == 8 || Size == 16 || Size == 32) {
+       // gcc passes the following as integer:
+@@ -2183,7 +2183,7 @@ ABIArgInfo X86_64ABIInfo::getIndirectReturnResult(QualType Ty) const {
+ }
+ 
+ bool X86_64ABIInfo::IsIllegalVectorType(QualType Ty) const {
+-  if (const VectorType *VecTy = Ty->getAs<VectorType>()) {
++  if (const VectorType_clang *VecTy = Ty->getAs<VectorType_clang>()) {
+     uint64_t Size = getContext().getTypeSize(VecTy);
+     unsigned LargestVector = getNativeVectorSizeForAVXABI(AVXLevel);
+     if (Size <= 64 || Size > LargestVector)
+@@ -2877,7 +2877,7 @@ X86_64ABIInfo::classifyRegCallStructTypeImpl(QualType Ty, unsigned &NeededInt,
+       }
+       if (const auto *AT = getContext().getAsConstantArrayType(MTy))
+         MTy = AT->getElementType();
+-      if (const auto *VT = MTy->getAs<VectorType>())
++      if (const auto *VT = MTy->getAs<VectorType_clang>())
+         if (getContext().getTypeSize(VT) > MaxVectorWidth)
+           MaxVectorWidth = getContext().getTypeSize(VT);
+       NeededInt += LocalNeededInt;
+diff --git a/src/clang/lib/Index/USRGeneration.cpp b/src/clang/lib/Index/USRGeneration.cpp
+index 65f72f6..6cbea4f 100644
+--- a/src/clang/lib/Index/USRGeneration.cpp
++++ b/src/clang/lib/Index/USRGeneration.cpp
+@@ -951,7 +951,7 @@ void USRGenerator::VisitType(QualType T) {
+       T = InjT->getInjectedSpecializationType();
+       continue;
+     }
+-    if (const auto *VT = T->getAs<VectorType>()) {
++    if (const auto *VT = T->getAs<VectorType_clang>()) {
+       Out << (T->isExtVectorType() ? ']' : '[');
+       Out << VT->getNumElements();
+       T = VT->getElementType();
+diff --git a/src/clang/lib/Sema/SemaCast.cpp b/src/clang/lib/Sema/SemaCast.cpp
+index c075fee..77f426d 100644
+--- a/src/clang/lib/Sema/SemaCast.cpp
++++ b/src/clang/lib/Sema/SemaCast.cpp
+@@ -2688,7 +2688,7 @@ void CastOperation::checkAddressSpaceCast(QualType SrcType, QualType DestType) {
+   }
+ }
+ 
+-bool Sema::ShouldSplatAltivecScalarInCast(const VectorType *VecTy) {
++bool Sema::ShouldSplatAltivecScalarInCast(const VectorType_clang *VecTy) {
+   bool SrcCompatXL = this->getLangOpts().getAltivecSrcCompat() ==
+                      LangOptions::AltivecSrcCompatKind::XL;
+   VectorKind VKind = VecTy->getVectorKind();
+@@ -2767,7 +2767,7 @@ void CastOperation::CheckCXXCStyleCast(bool FunctionalStyle,
+   }
+ 
+   // AltiVec vector initialization with a single literal.
+-  if (const VectorType *vecTy = DestType->getAs<VectorType>()) {
++  if (const VectorType_clang *vecTy = DestType->getAs<VectorType_clang>()) {
+     if (Self.CheckAltivecInitFromScalar(OpRange, DestType,
+                                         SrcExpr.get()->getType())) {
+       SrcExpr = ExprError();
+@@ -3113,7 +3113,7 @@ void CastOperation::CheckCStyleCast() {
+     return;
+   }
+ 
+-  if (const VectorType *DestVecTy = DestType->getAs<VectorType>()) {
++  if (const VectorType_clang *DestVecTy = DestType->getAs<VectorType_clang>()) {
+     if (Self.CheckAltivecInitFromScalar(OpRange, DestType, SrcType)) {
+       SrcExpr = ExprError();
+       return;
+diff --git a/src/clang/lib/Sema/SemaChecking.cpp b/src/clang/lib/Sema/SemaChecking.cpp
+index 1dd4f12..8c1c771 100644
+--- a/src/clang/lib/Sema/SemaChecking.cpp
++++ b/src/clang/lib/Sema/SemaChecking.cpp
+@@ -1923,7 +1923,7 @@ bool Sema::CheckTSBuiltinFunctionCall(const TargetInfo &TI, unsigned BuiltinID,
+ // false.
+ static bool checkMathBuiltinElementType(Sema &S, SourceLocation Loc,
+                                         QualType ArgTy, int ArgIndex) {
+-  if (!ArgTy->getAs<VectorType>() &&
++  if (!ArgTy->getAs<VectorType_clang>() &&
+       !ConstantMatrixType::isValidElementType(ArgTy)) {
+     return S.Diag(Loc, diag::err_builtin_invalid_arg_type)
+            << ArgIndex << /* vector, integer or float ty*/ 0 << ArgTy;
+@@ -1935,7 +1935,7 @@ static bool checkMathBuiltinElementType(Sema &S, SourceLocation Loc,
+ static bool checkFPMathBuiltinElementType(Sema &S, SourceLocation Loc,
+                                           QualType ArgTy, int ArgIndex) {
+   QualType EltTy = ArgTy;
+-  if (auto *VecTy = EltTy->getAs<VectorType>())
++  if (auto *VecTy = EltTy->getAs<VectorType_clang>())
+     EltTy = VecTy->getElementType();
+ 
+   if (!EltTy->isRealFloatingType()) {
+@@ -2647,7 +2647,7 @@ Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
+     QualType ArgTy = TheCall->getArg(0)->getType();
+     QualType EltTy = ArgTy;
+ 
+-    if (auto *VecTy = EltTy->getAs<VectorType>())
++    if (auto *VecTy = EltTy->getAs<VectorType_clang>())
+       EltTy = VecTy->getElementType();
+     if (EltTy->isUnsignedIntegerType()) {
+       Diag(TheCall->getArg(0)->getBeginLoc(),
+@@ -2724,7 +2724,7 @@ Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
+     QualType ArgTy = Arg->getType();
+     QualType EltTy = ArgTy;
+ 
+-    if (auto *VecTy = EltTy->getAs<VectorType>())
++    if (auto *VecTy = EltTy->getAs<VectorType_clang>())
+       EltTy = VecTy->getElementType();
+ 
+     if (!EltTy->isIntegerType()) {
+@@ -2749,7 +2749,7 @@ Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
+     QualType ArgTy = Arg->getType();
+     QualType EltTy = ArgTy;
+ 
+-    if (auto *VecTy = EltTy->getAs<VectorType>())
++    if (auto *VecTy = EltTy->getAs<VectorType_clang>())
+       EltTy = VecTy->getElementType();
+ 
+     if (!EltTy->isIntegerType()) {
+@@ -2795,7 +2795,7 @@ Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
+       return ExprError();
+ 
+     const Expr *Arg = TheCall->getArg(0);
+-    const auto *TyA = Arg->getType()->getAs<VectorType>();
++    const auto *TyA = Arg->getType()->getAs<VectorType_clang>();
+ 
+     QualType ElTy;
+     if (TyA)
+@@ -2824,7 +2824,7 @@ Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
+       return ExprError();
+ 
+     const Expr *Arg = TheCall->getArg(0);
+-    const auto *TyA = Arg->getType()->getAs<VectorType>();
++    const auto *TyA = Arg->getType()->getAs<VectorType_clang>();
+ 
+     QualType ElTy;
+     if (TyA)
+@@ -4892,7 +4892,7 @@ bool Sema::BuiltinFPClassification(CallExpr *TheCall, unsigned NumArgs,
+   // vector argument can be supported in all of them.
+   if (ElementTy->isVectorType() && IsFPClass) {
+     VectorResultTy = GetSignedVectorType(ElementTy);
+-    ElementTy = ElementTy->castAs<VectorType>()->getElementType();
++    ElementTy = ElementTy->castAs<VectorType_clang>()->getElementType();
+   }
+ 
+   // This operation requires a non-_Complex floating-point number.
+@@ -5001,7 +5001,7 @@ ExprResult Sema::BuiltinShuffleVector(CallExpr *TheCall) {
+           << SourceRange(TheCall->getArg(0)->getBeginLoc(),
+                          TheCall->getArg(1)->getEndLoc()));
+ 
+-    numElements = LHSType->castAs<VectorType>()->getNumElements();
++    numElements = LHSType->castAs<VectorType_clang>()->getNumElements();
+     unsigned numResElements = TheCall->getNumArgs() - 2;
+ 
+     // Check to see if we have a call with 2 vector arguments, the unary shuffle
+@@ -5009,7 +5009,7 @@ ExprResult Sema::BuiltinShuffleVector(CallExpr *TheCall) {
+     // same number of elts as lhs.
+     if (TheCall->getNumArgs() == 2) {
+       if (!RHSType->hasIntegerRepresentation() ||
+-          RHSType->castAs<VectorType>()->getNumElements() != numElements)
++          RHSType->castAs<VectorType_clang>()->getNumElements() != numElements)
+         return ExprError(Diag(TheCall->getBeginLoc(),
+                               diag::err_vec_builtin_incompatible_vector)
+                          << TheCall->getDirectCallee()
+@@ -5024,7 +5024,7 @@ ExprResult Sema::BuiltinShuffleVector(CallExpr *TheCall) {
+                        << SourceRange(TheCall->getArg(0)->getBeginLoc(),
+                                       TheCall->getArg(1)->getEndLoc()));
+     } else if (numElements != numResElements) {
+-      QualType eltType = LHSType->castAs<VectorType>()->getElementType();
++      QualType eltType = LHSType->castAs<VectorType_clang>()->getElementType();
+       resType =
+           Context.getVectorType(eltType, numResElements, VectorKind::Generic);
+     }
+@@ -5082,8 +5082,8 @@ ExprResult Sema::ConvertVectorExpr(Expr *E, TypeSourceInfo *TInfo,
+                      << "__builtin_convertvector");
+ 
+   if (!SrcTy->isDependentType() && !DstTy->isDependentType()) {
+-    unsigned SrcElts = SrcTy->castAs<VectorType>()->getNumElements();
+-    unsigned DstElts = DstTy->castAs<VectorType>()->getNumElements();
++    unsigned SrcElts = SrcTy->castAs<VectorType_clang>()->getNumElements();
++    unsigned DstElts = DstTy->castAs<VectorType_clang>()->getNumElements();
+     if (SrcElts != DstElts)
+       return ExprError(Diag(BuiltinLoc,
+                             diag::err_convertvector_incompatible_vector)
+@@ -9284,7 +9284,7 @@ struct IntRange {
+   static IntRange forValueOfCanonicalType(ASTContext &C, const Type *T) {
+     assert(T->isCanonicalUnqualified());
+ 
+-    if (const VectorType *VT = dyn_cast<VectorType>(T))
++    if (const VectorType_clang *VT = dyn_cast<VectorType_clang>(T))
+       T = VT->getElementType().getTypePtr();
+     if (const ComplexType *CT = dyn_cast<ComplexType>(T))
+       T = CT->getElementType().getTypePtr();
+@@ -9332,7 +9332,7 @@ struct IntRange {
+   static IntRange forTargetOfCanonicalType(ASTContext &C, const Type *T) {
+     assert(T->isCanonicalUnqualified());
+ 
+-    if (const VectorType *VT = dyn_cast<VectorType>(T))
++    if (const VectorType_clang *VT = dyn_cast<VectorType_clang>(T))
+       T = VT->getElementType().getTypePtr();
+     if (const ComplexType *CT = dyn_cast<ComplexType>(T))
+       T = CT->getElementType().getTypePtr();
+@@ -10796,7 +10796,7 @@ void Sema::CheckImplicitConversion(Expr *E, QualType T, SourceLocation CC,
+     ObjC().checkDictionaryLiteral(QualType(Target, 0), DictionaryLiteral);
+ 
+   // Strip vector types.
+-  if (isa<VectorType>(Source)) {
++  if (isa<VectorType_clang>(Source)) {
+     if (Target->isSveVLSBuiltinType() &&
+         (Context.areCompatibleSveTypes(QualType(Target, 0),
+                                        QualType(Source, 0)) ||
+@@ -10811,13 +10811,13 @@ void Sema::CheckImplicitConversion(Expr *E, QualType T, SourceLocation CC,
+                                           QualType(Source, 0))))
+       return;
+ 
+-    if (!isa<VectorType>(Target)) {
++    if (!isa<VectorType_clang>(Target)) {
+       if (SourceMgr.isInSystemMacro(CC))
+         return;
+       return DiagnoseImpCast(*this, E, T, CC, diag::warn_impcast_vector_scalar);
+     } else if (getLangOpts().HLSL &&
+-               Target->castAs<VectorType>()->getNumElements() <
+-                   Source->castAs<VectorType>()->getNumElements()) {
++               Target->castAs<VectorType_clang>()->getNumElements() <
++                   Source->castAs<VectorType_clang>()->getNumElements()) {
+       // Diagnose vector truncation but don't return. We may also want to
+       // diagnose an element conversion.
+       DiagnoseImpCast(*this, E, T, CC,
+@@ -10830,10 +10830,10 @@ void Sema::CheckImplicitConversion(Expr *E, QualType T, SourceLocation CC,
+         Context.getTypeSize(Source) == Context.getTypeSize(Target))
+       return;
+ 
+-    Source = cast<VectorType>(Source)->getElementType().getTypePtr();
+-    Target = cast<VectorType>(Target)->getElementType().getTypePtr();
++    Source = cast<VectorType_clang>(Source)->getElementType().getTypePtr();
++    Target = cast<VectorType_clang>(Target)->getElementType().getTypePtr();
+   }
+-  if (auto VecTy = dyn_cast<VectorType>(Target))
++  if (auto VecTy = dyn_cast<VectorType_clang>(Target))
+     Target = VecTy->getElementType().getTypePtr();
+ 
+   // Strip complex types.
+@@ -14287,7 +14287,7 @@ bool Sema::BuiltinVectorToScalarMath(CallExpr *TheCall) {
+   if (BuiltinVectorMath(TheCall, Res))
+     return true;
+ 
+-  if (auto *VecTy0 = Res->getAs<VectorType>())
++  if (auto *VecTy0 = Res->getAs<VectorType_clang>())
+     TheCall->setType(VecTy0->getElementType());
+   else
+     TheCall->setType(Res);
+diff --git a/src/clang/lib/Sema/SemaDeclAttr.cpp b/src/clang/lib/Sema/SemaDeclAttr.cpp
+index 5048db4..ee430a4 100644
+--- a/src/clang/lib/Sema/SemaDeclAttr.cpp
++++ b/src/clang/lib/Sema/SemaDeclAttr.cpp
+@@ -4356,7 +4356,7 @@ void Sema::AddModeAttr(Decl *D, const AttributeCommonInfo &CI,
+   // Base type can also be a vector type (see PR17453).
+   // Distinguish between base type and base element type.
+   QualType OldElemTy = OldTy;
+-  if (const auto *VT = OldTy->getAs<VectorType>())
++  if (const auto *VT = OldTy->getAs<VectorType_clang>())
+     OldElemTy = VT->getElementType();
+ 
+   // GCC allows 'mode' attribute on enumeration types (even incomplete), except
+@@ -4408,7 +4408,7 @@ void Sema::AddModeAttr(Decl *D, const AttributeCommonInfo &CI,
+   if (VectorSize.getBoolValue()) {
+     NewTy = Context.getVectorType(NewTy, VectorSize.getZExtValue(),
+                                   VectorKind::Generic);
+-  } else if (const auto *OldVT = OldTy->getAs<VectorType>()) {
++  } else if (const auto *OldVT = OldTy->getAs<VectorType_clang>()) {
+     // Complex machine mode does not support base vector types.
+     if (ComplexMode) {
+       Diag(AttrLoc, diag::err_complex_mode_vector_type);
+diff --git a/src/clang/lib/Sema/SemaDeclCXX.cpp b/src/clang/lib/Sema/SemaDeclCXX.cpp
+index affe105..d12bbee 100644
+--- a/src/clang/lib/Sema/SemaDeclCXX.cpp
++++ b/src/clang/lib/Sema/SemaDeclCXX.cpp
+@@ -1006,7 +1006,7 @@ static bool checkArrayDecomposition(Sema &S, ArrayRef<BindingDecl*> Bindings,
+ 
+ static bool checkVectorDecomposition(Sema &S, ArrayRef<BindingDecl*> Bindings,
+                                      ValueDecl *Src, QualType DecompType,
+-                                     const VectorType *VT) {
++                                     const VectorType_clang *VT) {
+   return checkArrayLikeDecomposition(
+       S, Bindings, Src, DecompType, llvm::APSInt::get(VT->getNumElements()),
+       S.Context.getQualifiedType(VT->getElementType(),
+@@ -1543,7 +1543,7 @@ void Sema::CheckCompleteDecompositionDeclaration(DecompositionDecl *DD) {
+       DD->setInvalidDecl();
+     return;
+   }
+-  if (auto *VT = DecompType->getAs<VectorType>()) {
++  if (auto *VT = DecompType->getAs<VectorType_clang>()) {
+     if (checkVectorDecomposition(*this, Bindings, DD, DecompType, VT))
+       DD->setInvalidDecl();
+     return;
+diff --git a/src/clang/lib/Sema/SemaDeclObjC.cpp b/src/clang/lib/Sema/SemaDeclObjC.cpp
+index f2c6255..2d92deb 100644
+--- a/src/clang/lib/Sema/SemaDeclObjC.cpp
++++ b/src/clang/lib/Sema/SemaDeclObjC.cpp
+@@ -3190,8 +3190,8 @@ static bool matchTypes(ASTContext &Context,
+   // - functions and arrays aren't possible as return and parameter types
+ 
+   // - vector types of equal size can be arbitrarily mixed
+-  if (isa<VectorType>(left)) return isa<VectorType>(right);
+-  if (isa<VectorType>(right)) return false;
++  if (isa<VectorType_clang>(left)) return isa<VectorType_clang>(right);
++  if (isa<VectorType_clang>(right)) return false;
+ 
+   // - references should only match references of identical type
+   // - structs, unions, and Objective-C objects must match more-or-less
+diff --git a/src/clang/lib/Sema/SemaExpr.cpp b/src/clang/lib/Sema/SemaExpr.cpp
+index 703694c..ec74c51 100644
+--- a/src/clang/lib/Sema/SemaExpr.cpp
++++ b/src/clang/lib/Sema/SemaExpr.cpp
+@@ -5172,7 +5172,7 @@ Sema::CreateBuiltinArraySubscriptExpr(Expr *Base, SourceLocation LLoc,
+                          << RHSExp->getSourceRange());
+       ResultType = BTy->getSveEltType(Context);
+     } else {
+-      const VectorType *VTy = LHSTy->getAs<VectorType>();
++      const VectorType_clang *VTy = LHSTy->getAs<VectorType_clang>();
+       ResultType = VTy->getElementType();
+     }
+     BaseExpr = LHSExp; // vectors: V[123]
+@@ -7425,7 +7425,7 @@ CastKind Sema::PrepareScalarCast(ExprResult &Src, QualType DestTy) {
+ static bool breakDownVectorType(QualType type, uint64_t &len,
+                                 QualType &eltType) {
+   // Vectors are simple.
+-  if (const VectorType *vecType = type->getAs<VectorType>()) {
++  if (const VectorType_clang *vecType = type->getAs<VectorType_clang>()) {
+     len = vecType->getNumElements();
+     eltType = vecType->getElementType();
+     assert(eltType->isScalarType());
+@@ -7448,7 +7448,7 @@ bool Sema::isValidSveBitcast(QualType srcTy, QualType destTy) {
+     if (!FirstType->isSVESizelessBuiltinType())
+       return false;
+ 
+-    const auto *VecTy = SecondType->getAs<VectorType>();
++    const auto *VecTy = SecondType->getAs<VectorType_clang>();
+     return VecTy && VecTy->getVectorKind() == VectorKind::SveFixedLengthData;
+   };
+ 
+@@ -7491,19 +7491,19 @@ bool Sema::anyAltivecTypes(QualType SrcTy, QualType DestTy) {
+          "expected at least one type to be a vector here");
+ 
+   bool IsSrcTyAltivec =
+-      SrcTy->isVectorType() && ((SrcTy->castAs<VectorType>()->getVectorKind() ==
++      SrcTy->isVectorType() && ((SrcTy->castAs<VectorType_clang>()->getVectorKind() ==
+                                  VectorKind::AltiVecVector) ||
+-                                (SrcTy->castAs<VectorType>()->getVectorKind() ==
++                                (SrcTy->castAs<VectorType_clang>()->getVectorKind() ==
+                                  VectorKind::AltiVecBool) ||
+-                                (SrcTy->castAs<VectorType>()->getVectorKind() ==
++                                (SrcTy->castAs<VectorType_clang>()->getVectorKind() ==
+                                  VectorKind::AltiVecPixel));
+ 
+   bool IsDestTyAltivec = DestTy->isVectorType() &&
+-                         ((DestTy->castAs<VectorType>()->getVectorKind() ==
++                         ((DestTy->castAs<VectorType_clang>()->getVectorKind() ==
+                            VectorKind::AltiVecVector) ||
+-                          (DestTy->castAs<VectorType>()->getVectorKind() ==
++                          (DestTy->castAs<VectorType_clang>()->getVectorKind() ==
+                            VectorKind::AltiVecBool) ||
+-                          (DestTy->castAs<VectorType>()->getVectorKind() ==
++                          (DestTy->castAs<VectorType_clang>()->getVectorKind() ==
+                            VectorKind::AltiVecPixel));
+ 
+   return (IsSrcTyAltivec || IsDestTyAltivec);
+@@ -7532,12 +7532,12 @@ bool Sema::isLaxVectorConversion(QualType srcTy, QualType destTy) {
+ 
+   case LangOptions::LaxVectorConversionKind::Integer:
+     if (!srcTy->isIntegralOrEnumerationType()) {
+-      auto *Vec = srcTy->getAs<VectorType>();
++      auto *Vec = srcTy->getAs<VectorType_clang>();
+       if (!Vec || !Vec->getElementType()->isIntegralOrEnumerationType())
+         return false;
+     }
+     if (!destTy->isIntegralOrEnumerationType()) {
+-      auto *Vec = destTy->getAs<VectorType>();
++      auto *Vec = destTy->getAs<VectorType_clang>();
+       if (!Vec || !Vec->getElementType()->isIntegralOrEnumerationType())
+         return false;
+     }
+@@ -7593,7 +7593,7 @@ bool Sema::CheckVectorCast(SourceRange R, QualType VectorTy, QualType Ty,
+ }
+ 
+ ExprResult Sema::prepareVectorSplat(QualType VectorTy, Expr *SplattedExpr) {
+-  QualType DestElemTy = VectorTy->castAs<VectorType>()->getElementType();
++  QualType DestElemTy = VectorTy->castAs<VectorType_clang>()->getElementType();
+ 
+   if (DestElemTy == SplattedExpr->getType())
+     return SplattedExpr;
+@@ -7760,7 +7760,7 @@ ExprResult Sema::BuildVectorLiteral(SourceLocation LParenLoc,
+   assert(Ty->isVectorType() && "Expected vector type");
+ 
+   SmallVector<Expr *, 8> initExprs;
+-  const VectorType *VTy = Ty->castAs<VectorType>();
++  const VectorType_clang *VTy = Ty->castAs<VectorType_clang>();
+   unsigned numElems = VTy->getNumElements();
+ 
+   // '(...)' form of vector initialization in AltiVec: the number of
+@@ -8197,7 +8197,7 @@ OpenCLConvertScalarsToVectors(Sema &S, ExprResult &LHS, ExprResult &RHS,
+   QualType ResTy = OpenCLArithmeticConversions(S, LHS, RHS, QuestionLoc);
+   if (ResTy.isNull()) return QualType();
+ 
+-  const VectorType *CV = CondTy->getAs<VectorType>();
++  const VectorType_clang *CV = CondTy->getAs<VectorType_clang>();
+   assert(CV);
+ 
+   // Determine the vector result type
+@@ -8230,7 +8230,7 @@ static bool checkOpenCLConditionVector(Sema &S, Expr *Cond,
+                                        SourceLocation QuestionLoc) {
+   // OpenCL v1.1 s6.11.6 says the elements of the vector must be of
+   // integral type.
+-  const VectorType *CondTy = Cond->getType()->getAs<VectorType>();
++  const VectorType_clang *CondTy = Cond->getType()->getAs<VectorType_clang>();
+   assert(CondTy);
+   QualType EleTy = CondTy->getElementType();
+   if (EleTy->isIntegerType()) return false;
+@@ -8248,8 +8248,8 @@ static bool checkOpenCLConditionVector(Sema &S, Expr *Cond,
+ /// of bits.
+ static bool checkVectorResult(Sema &S, QualType CondTy, QualType VecResTy,
+                               SourceLocation QuestionLoc) {
+-  const VectorType *CV = CondTy->getAs<VectorType>();
+-  const VectorType *RV = VecResTy->getAs<VectorType>();
++  const VectorType_clang *CV = CondTy->getAs<VectorType_clang>();
++  const VectorType_clang *RV = VecResTy->getAs<VectorType_clang>();
+   assert(CV && RV);
+ 
+   if (CV->getNumElements() != RV->getNumElements()) {
+@@ -9094,7 +9094,7 @@ Sema::CheckAssignmentConstraints(SourceLocation Loc,
+ /// This helper function returns true if QT is a vector type that has element
+ /// type ElementType.
+ static bool isVector(QualType QT, QualType ElementType) {
+-  if (const VectorType *VT = QT->getAs<VectorType>())
++  if (const VectorType_clang *VT = QT->getAs<VectorType_clang>())
+     return VT->getElementType().getCanonicalType() == ElementType;
+   return false;
+ }
+@@ -9216,7 +9216,7 @@ Sema::CheckAssignmentConstraints(QualType LHSType, ExprResult &RHS,
+     // LHS is also a vector, the lax is allowed by the condition above. Handle
+     // the case where LHS is a scalar.
+     if (LHSType->isScalarType()) {
+-      const VectorType *VecType = RHSType->getAs<VectorType>();
++      const VectorType_clang *VecType = RHSType->getAs<VectorType_clang>();
+       if (VecType && VecType->getNumElements() == 1 &&
+           isLaxVectorConversion(RHSType, LHSType)) {
+         if (Context.getTargetInfo().getTriple().isPPC() &&
+@@ -9865,7 +9865,7 @@ static bool tryVectorConvertAndSplat(Sema &S, ExprResult *scalar,
+ /// Convert vector E to a vector with the same number of elements but different
+ /// element type.
+ static ExprResult convertVector(Expr *E, QualType ElementType, Sema &S) {
+-  const auto *VecTy = E->getType()->getAs<VectorType>();
++  const auto *VecTy = E->getType()->getAs<VectorType_clang>();
+   assert(VecTy && "Expression E must be a vector");
+   QualType NewVecTy =
+       VecTy->isExtVectorType()
+@@ -9973,7 +9973,7 @@ static bool tryGCCVectorConvertAndSplat(Sema &S, ExprResult *Scalar,
+   QualType VectorTy = Vector->get()->getType().getUnqualifiedType();
+   QualType VectorEltTy;
+ 
+-  if (const auto *VT = VectorTy->getAs<VectorType>()) {
++  if (const auto *VT = VectorTy->getAs<VectorType_clang>()) {
+     assert(!isa<ExtVectorType>(VT) &&
+            "ExtVectorTypes should not be handled here!");
+     VectorEltTy = VT->getElementType();
+@@ -10079,8 +10079,8 @@ QualType Sema::CheckVectorOperands(ExprResult &LHS, ExprResult &RHS,
+   QualType LHSType = LHS.get()->getType().getUnqualifiedType();
+   QualType RHSType = RHS.get()->getType().getUnqualifiedType();
+ 
+-  const VectorType *LHSVecType = LHSType->getAs<VectorType>();
+-  const VectorType *RHSVecType = RHSType->getAs<VectorType>();
++  const VectorType_clang *LHSVecType = LHSType->getAs<VectorType_clang>();
++  const VectorType_clang *RHSVecType = RHSType->getAs<VectorType_clang>();
+   assert(LHSVecType || RHSVecType);
+ 
+   // AltiVec-style "vector bool op vector bool" combinations are allowed
+@@ -10138,7 +10138,7 @@ QualType Sema::CheckVectorOperands(ExprResult &LHS, ExprResult &RHS,
+   // invalid since the ambiguity can affect the ABI.
+   auto IsSveRVVConversion = [](QualType FirstType, QualType SecondType,
+                                unsigned &SVEorRVV) {
+-    const VectorType *VecType = SecondType->getAs<VectorType>();
++    const VectorType_clang *VecType = SecondType->getAs<VectorType_clang>();
+     SVEorRVV = 0;
+     if (FirstType->isSizelessBuiltinType() && VecType) {
+       if (VecType->getVectorKind() == VectorKind::SveFixedLengthData ||
+@@ -10166,8 +10166,8 @@ QualType Sema::CheckVectorOperands(ExprResult &LHS, ExprResult &RHS,
+   // invalid since the ambiguity can affect the ABI.
+   auto IsSveRVVGnuConversion = [](QualType FirstType, QualType SecondType,
+                                   unsigned &SVEorRVV) {
+-    const VectorType *FirstVecType = FirstType->getAs<VectorType>();
+-    const VectorType *SecondVecType = SecondType->getAs<VectorType>();
++    const VectorType_clang *FirstVecType = FirstType->getAs<VectorType_clang>();
++    const VectorType_clang *SecondVecType = SecondType->getAs<VectorType_clang>();
+ 
+     SVEorRVV = 0;
+     if (FirstVecType && SecondVecType) {
+@@ -10236,7 +10236,7 @@ QualType Sema::CheckVectorOperands(ExprResult &LHS, ExprResult &RHS,
+   // non-scalars, we should break this down into fine grained specific checks
+   // and emit proper diagnostics.
+   QualType VecType = LHSVecType ? LHSType : RHSType;
+-  const VectorType *VT = LHSVecType ? LHSVecType : RHSVecType;
++  const VectorType_clang *VT = LHSVecType ? LHSVecType : RHSVecType;
+   QualType OtherType = LHSVecType ? RHSType : LHSType;
+   ExprResult *OtherExpr = LHSVecType ? &RHS : &LHS;
+   if (isLaxVectorConversion(OtherType, VecType)) {
+@@ -11242,12 +11242,12 @@ static QualType checkVectorShift(Sema &S, ExprResult &LHS, ExprResult &RHS,
+   QualType LHSType = LHS.get()->getType();
+   // Note that LHS might be a scalar because the routine calls not only in
+   // OpenCL case.
+-  const VectorType *LHSVecTy = LHSType->getAs<VectorType>();
++  const VectorType_clang *LHSVecTy = LHSType->getAs<VectorType_clang>();
+   QualType LHSEleType = LHSVecTy ? LHSVecTy->getElementType() : LHSType;
+ 
+   // Note that RHS might not be a vector.
+   QualType RHSType = RHS.get()->getType();
+-  const VectorType *RHSVecTy = RHSType->getAs<VectorType>();
++  const VectorType_clang *RHSVecTy = RHSType->getAs<VectorType_clang>();
+   QualType RHSEleType = RHSVecTy ? RHSVecTy->getElementType() : RHSType;
+ 
+   // Do not allow shifts for boolean vectors.
+@@ -11418,10 +11418,10 @@ QualType Sema::CheckShiftOperands(ExprResult &LHS, ExprResult &RHS,
+       // The shift operators for the z vector extensions work basically
+       // like general shifts, except that neither the LHS nor the RHS is
+       // allowed to be a "vector bool".
+-      if (auto LHSVecType = LHS.get()->getType()->getAs<VectorType>())
++      if (auto LHSVecType = LHS.get()->getType()->getAs<VectorType_clang>())
+         if (LHSVecType->getVectorKind() == VectorKind::AltiVecBool)
+           return InvalidOperands(Loc, LHS, RHS);
+-      if (auto RHSVecType = RHS.get()->getType()->getAs<VectorType>())
++      if (auto RHSVecType = RHS.get()->getType()->getAs<VectorType_clang>())
+         if (RHSVecType->getVectorKind() == VectorKind::AltiVecBool)
+           return InvalidOperands(Loc, LHS, RHS);
+     }
+@@ -12525,7 +12525,7 @@ QualType Sema::CheckCompareOperands(ExprResult &LHS, ExprResult &RHS,
+ }
+ 
+ QualType Sema::GetSignedVectorType(QualType V) {
+-  const VectorType *VTy = V->castAs<VectorType>();
++  const VectorType_clang *VTy = V->castAs<VectorType_clang>();
+   unsigned TypeSize = Context.getTypeSize(VTy->getElementType());
+ 
+   if (isa<ExtVectorType>(VTy)) {
+@@ -12610,7 +12610,7 @@ QualType Sema::CheckVectorCompareOperands(ExprResult &LHS, ExprResult &RHS,
+     case LangOptions::AltivecSrcCompatKind::Mixed:
+       // If AltiVec, the comparison results in a numeric type, i.e.
+       // bool for C++, int for C
+-      if (vType->castAs<VectorType>()->getVectorKind() ==
++      if (vType->castAs<VectorType_clang>()->getVectorKind() ==
+           VectorKind::AltiVecVector)
+         return Context.getLogicalOperationType();
+       else
+@@ -12822,7 +12822,7 @@ QualType Sema::CheckVectorLogicalOperands(ExprResult &LHS, ExprResult &RHS,
+   //        usage of the logical operators && and || with vectors in C. This
+   //        check could be notionally dropped.
+   if (!getLangOpts().CPlusPlus &&
+-      !(isa<ExtVectorType>(vType->getAs<VectorType>())))
++      !(isa<ExtVectorType>(vType->getAs<VectorType_clang>())))
+     return InvalidLogicalVectorOperands(Loc, LHS, RHS);
+ 
+   return GetSignedVectorType(LHS.get()->getType());
+@@ -13835,11 +13835,11 @@ static QualType CheckIncrementDecrementOperand(Sema &S, Expr *Op,
+   } else if (S.getLangOpts().AltiVec && ResType->isVectorType()) {
+     // OK! ( C/C++ Language Extensions for CBEA(Version 2.6) 10.3 )
+   } else if (S.getLangOpts().ZVector && ResType->isVectorType() &&
+-             (ResType->castAs<VectorType>()->getVectorKind() !=
++             (ResType->castAs<VectorType_clang>()->getVectorKind() !=
+               VectorKind::AltiVecBool)) {
+     // The z vector extensions allow ++ and -- for non-bool vectors.
+   } else if (S.getLangOpts().OpenCL && ResType->isVectorType() &&
+-             ResType->castAs<VectorType>()->getElementType()->isIntegerType()) {
++             ResType->castAs<VectorType_clang>()->getElementType()->isIntegerType()) {
+     // OpenCL V1.2 6.3 says dec/inc ops operate on integer vector types.
+   } else {
+     S.Diag(OpLoc, diag::err_typecheck_illegal_increment_decrement)
+@@ -14535,7 +14535,7 @@ static ExprResult convertHalfVecBinOp(Sema &S, ExprResult LHS, ExprResult RHS,
+   LHS = convertVector(LHS.get(), Context.FloatTy, S);
+   auto *BO = BinaryOperator_clang::Create(Context, LHS.get(), RHS.get(), Opc,
+                                     BinOpResTy, VK, OK, OpLoc, FPFeatures);
+-  return convertVector(BO, ResultTy->castAs<VectorType>()->getElementType(), S);
++  return convertVector(BO, ResultTy->castAs<VectorType_clang>()->getElementType(), S);
+ }
+ 
+ static std::pair<ExprResult, ExprResult>
+@@ -14575,7 +14575,7 @@ static bool needsConversionOfHalfVec(bool OpRequiresConversion, ASTContext &Ctx,
+     // to vectors of floats. Although the element type of the vectors is __fp16,
+     // the vectors shouldn't be treated as storage-only types. See the
+     // discussion here: https://reviews.llvm.org/rG825235c140e7
+-    if (const VectorType *VT = Ty->getAs<VectorType>()) {
++    if (const VectorType_clang *VT = Ty->getAs<VectorType_clang>()) {
+       if (VT->getVectorKind() == VectorKind::Neon)
+         return false;
+       return VT->getElementType().getCanonicalType() == Ctx.HalfTy;
+@@ -15355,7 +15355,7 @@ ExprResult Sema::CreateBuiltinUnaryOp(SourceLocation OpLoc,
+       else if (resultType->isVectorType() &&
+                // The z vector extensions don't allow + or - with bool vectors.
+                (!Context.getLangOpts().ZVector ||
+-                resultType->castAs<VectorType>()->getVectorKind() !=
++                resultType->castAs<VectorType_clang>()->getVectorKind() !=
+                     VectorKind::AltiVecBool))
+         break;
+       else if (resultType->isSveVLSBuiltinType()) // SVE vectors allow + and -
+@@ -15443,7 +15443,7 @@ ExprResult Sema::CreateBuiltinUnaryOp(SourceLocation OpLoc,
+         break;
+       } else if (Context.getLangOpts().CPlusPlus &&
+                  resultType->isVectorType()) {
+-        const VectorType *VTy = resultType->castAs<VectorType>();
++        const VectorType_clang *VTy = resultType->castAs<VectorType_clang>();
+         if (VTy->getVectorKind() != VectorKind::Generic)
+           return ExprError(Diag(OpLoc, diag::err_typecheck_unary_expr)
+                            << resultType << Input.get()->getSourceRange());
+diff --git a/src/clang/lib/Sema/SemaExprCXX.cpp b/src/clang/lib/Sema/SemaExprCXX.cpp
+index b547d83..7f2e4e8 100644
+--- a/src/clang/lib/Sema/SemaExprCXX.cpp
++++ b/src/clang/lib/Sema/SemaExprCXX.cpp
+@@ -4298,13 +4298,13 @@ Sema::PerformImplicitConversion(Expr *From, QualType ToType,
+ // from type to the elements of the to type without resizing the vector.
+ static QualType adjustVectorType(ASTContext &Context, QualType FromTy,
+                                  QualType ToType, QualType *ElTy = nullptr) {
+-  auto *ToVec = ToType->castAs<VectorType>();
++  auto *ToVec = ToType->castAs<VectorType_clang>();
+   QualType ElType = ToVec->getElementType();
+   if (ElTy)
+     *ElTy = ElType;
+   if (!FromTy->isVectorType())
+     return ElType;
+-  auto *FromVec = FromTy->castAs<VectorType>();
++  auto *FromVec = FromTy->castAs<VectorType_clang>();
+   return Context.getExtVectorType(ElType, FromVec->getNumElements());
+ }
+ 
+@@ -4656,7 +4656,7 @@ Sema::PerformImplicitConversion(Expr *From, QualType ToType,
+     if (FromType->isVectorType()) {
+       if (getLangOpts().HLSL)
+         StepTy = adjustVectorType(Context, FromType, ToType);
+-      ElTy = FromType->castAs<VectorType>()->getElementType();
++      ElTy = FromType->castAs<VectorType_clang>()->getElementType();
+     }
+ 
+     From = ImpCastExprToType(From, StepTy, ScalarTypeToBooleanCastKind(ElTy),
+@@ -4829,8 +4829,8 @@ Sema::PerformImplicitConversion(Expr *From, QualType ToType,
+       // the source and destination types are ExtVectors.
+       assert(From->getType()->isExtVectorType() && ToType->isExtVectorType() &&
+              "HLSL vector truncation should only apply to ExtVectors");
+-      auto *FromVec = From->getType()->castAs<VectorType>();
+-      auto *ToVec = ToType->castAs<VectorType>();
++      auto *FromVec = From->getType()->castAs<VectorType_clang>();
++      auto *ToVec = ToType->castAs<VectorType_clang>();
+       QualType ElType = FromVec->getElementType();
+       QualType TruncTy =
+           Context.getExtVectorType(ElType, ToVec->getNumElements());
+@@ -6629,7 +6629,7 @@ static bool isValidVectorForConditionalCondition(ASTContext &Ctx,
+   if (!CondTy->isVectorType() && !CondTy->isExtVectorType())
+     return false;
+   const QualType EltTy =
+-      cast<VectorType>(CondTy.getCanonicalType())->getElementType();
++      cast<VectorType_clang>(CondTy.getCanonicalType())->getElementType();
+   assert(!EltTy->isEnumeralType() && "Vectors cant be enum types");
+   return EltTy->isIntegralType(Ctx);
+ }
+@@ -6651,13 +6651,13 @@ QualType Sema::CheckVectorConditionalTypes(ExprResult &Cond, ExprResult &LHS,
+   RHS = DefaultFunctionArrayLvalueConversion(RHS.get());
+ 
+   QualType CondType = Cond.get()->getType();
+-  const auto *CondVT = CondType->castAs<VectorType>();
++  const auto *CondVT = CondType->castAs<VectorType_clang>();
+   QualType CondElementTy = CondVT->getElementType();
+   unsigned CondElementCount = CondVT->getNumElements();
+   QualType LHSType = LHS.get()->getType();
+-  const auto *LHSVT = LHSType->getAs<VectorType>();
++  const auto *LHSVT = LHSType->getAs<VectorType_clang>();
+   QualType RHSType = RHS.get()->getType();
+-  const auto *RHSVT = RHSType->getAs<VectorType>();
++  const auto *RHSVT = RHSType->getAs<VectorType_clang>();
+ 
+   QualType ResultType;
+ 
+@@ -6713,7 +6713,7 @@ QualType Sema::CheckVectorConditionalTypes(ExprResult &Cond, ExprResult &LHS,
+   assert(!ResultType.isNull() && ResultType->isVectorType() &&
+          (!CondType->isExtVectorType() || ResultType->isExtVectorType()) &&
+          "Result should have been a vector type");
+-  auto *ResultVectorTy = ResultType->castAs<VectorType>();
++  auto *ResultVectorTy = ResultType->castAs<VectorType_clang>();
+   QualType ResultElementTy = ResultVectorTy->getElementType();
+   unsigned ResultElementCount = ResultVectorTy->getNumElements();
+ 
+diff --git a/src/clang/lib/Sema/SemaHLSL.cpp b/src/clang/lib/Sema/SemaHLSL.cpp
+index 9940bc5..9a1637a 100644
+--- a/src/clang/lib/Sema/SemaHLSL.cpp
++++ b/src/clang/lib/Sema/SemaHLSL.cpp
+@@ -68,7 +68,7 @@ static unsigned calculateLegacyCbufferSize(const ASTContext &Context,
+       unsigned AlignedElementSize = llvm::alignTo(ElementSize, CBufferAlign);
+       Size = AlignedElementSize * (ElementCount - 1) + ElementSize;
+     }
+-  } else if (const VectorType *VT = T->getAs<VectorType>()) {
++  } else if (const VectorType_clang *VT = T->getAs<VectorType_clang>()) {
+     unsigned ElementCount = VT->getNumElements();
+     unsigned ElementSize =
+         calculateLegacyCbufferSize(Context, VT->getElementType());
+@@ -351,7 +351,7 @@ void SemaHLSL::handleNumThreadsAttr(Decl *D, const ParsedAttr &AL) {
+ static bool isLegalTypeForHLSLSV_DispatchThreadID(QualType T) {
+   if (!T->hasUnsignedIntegerRepresentation())
+     return false;
+-  if (const auto *VT = T->getAs<VectorType>())
++  if (const auto *VT = T->getAs<VectorType_clang>())
+     return VT->getNumElements() <= 3;
+   return true;
+ }
+@@ -400,7 +400,7 @@ void SemaHLSL::handlePackOffsetAttr(Decl *D, const ParsedAttr &AL) {
+         return;
+       }
+       QualType EltTy = T;
+-      if (const auto *VT = T->getAs<VectorType>())
++      if (const auto *VT = T->getAs<VectorType_clang>())
+         EltTy = VT->getElementType();
+       unsigned Align = getASTContext().getTypeAlign(EltTy);
+       if (Align > 32 && Component == 1) {
+@@ -901,13 +901,13 @@ bool CheckVectorElementCallArgs(Sema *S, CallExpr *TheCall) {
+ 
+   QualType ArgTyA = A.get()->getType();
+ 
+-  auto *VecTyA = ArgTyA->getAs<VectorType>();
++  auto *VecTyA = ArgTyA->getAs<VectorType_clang>();
+   SourceLocation BuiltinLoc = TheCall->getBeginLoc();
+ 
+   for (unsigned i = 1; i < TheCall->getNumArgs(); ++i) {
+     ExprResult B = TheCall->getArg(i);
+     QualType ArgTyB = B.get()->getType();
+-    auto *VecTyB = ArgTyB->getAs<VectorType>();
++    auto *VecTyB = ArgTyB->getAs<VectorType_clang>();
+     if (VecTyA == nullptr && VecTyB == nullptr)
+       return false;
+ 
+@@ -951,7 +951,7 @@ bool CheckArgsTypesAreCorrect(
+   for (unsigned i = 0; i < TheCall->getNumArgs(); ++i) {
+     QualType PassedType = TheCall->getArg(i)->getType();
+     if (Check(PassedType)) {
+-      if (auto *VecTyA = PassedType->getAs<VectorType>())
++      if (auto *VecTyA = PassedType->getAs<VectorType_clang>())
+         ExpectedType = S->Context.getVectorType(
+             ExpectedType, VecTyA->getNumElements(), VecTyA->getVectorKind());
+       S->Diag(TheCall->getArg(0)->getBeginLoc(),
+@@ -975,7 +975,7 @@ bool CheckFloatOrHalfRepresentations(Sema *S, CallExpr *TheCall) {
+   auto checkFloatorHalf = [](clang::QualType PassedType) -> bool {
+     clang::QualType BaseType =
+         PassedType->isVectorType()
+-            ? PassedType->getAs<clang::VectorType>()->getElementType()
++            ? PassedType->getAs<clang::VectorType_clang>()->getElementType()
+             : PassedType;
+     return !BaseType->isHalfType() && !BaseType->isFloat32Type();
+   };
+@@ -985,7 +985,7 @@ bool CheckFloatOrHalfRepresentations(Sema *S, CallExpr *TheCall) {
+ 
+ bool CheckNoDoubleVectors(Sema *S, CallExpr *TheCall) {
+   auto checkDoubleVector = [](clang::QualType PassedType) -> bool {
+-    if (const auto *VecTy = PassedType->getAs<VectorType>())
++    if (const auto *VecTy = PassedType->getAs<VectorType_clang>())
+       return VecTy->getElementType()->isDoubleType();
+     return false;
+   };
+@@ -1003,7 +1003,7 @@ bool CheckUnsignedIntRepresentation(Sema *S, CallExpr *TheCall) {
+ 
+ void SetElementTypeAsReturnType(Sema *S, CallExpr *TheCall,
+                                 QualType ReturnType) {
+-  auto *VecTyA = TheCall->getArg(0)->getType()->getAs<VectorType>();
++  auto *VecTyA = TheCall->getArg(0)->getType()->getAs<VectorType_clang>();
+   if (VecTyA)
+     ReturnType = S->Context.getVectorType(ReturnType, VecTyA->getNumElements(),
+                                           VectorKind::Generic);
+diff --git a/src/clang/lib/Sema/SemaInit.cpp b/src/clang/lib/Sema/SemaInit.cpp
+index 39eba32..175ff62 100644
+--- a/src/clang/lib/Sema/SemaInit.cpp
++++ b/src/clang/lib/Sema/SemaInit.cpp
+@@ -920,7 +920,7 @@ InitListChecker::FillInEmptyInitializations(const InitializedEntity &Entity,
+       ++NumElements;
+     ElementEntity = InitializedEntity::InitializeElement(SemaRef.Context,
+                                                          0, Entity);
+-  } else if (const VectorType *VType = ILE->getType()->getAs<VectorType>()) {
++  } else if (const VectorType_clang *VType = ILE->getType()->getAs<VectorType_clang>()) {
+     ElementType = VType->getElementType();
+     NumElements = VType->getNumElements();
+     ElementEntity = InitializedEntity::InitializeElement(SemaRef.Context,
+@@ -1135,7 +1135,7 @@ void InitListChecker::CheckImplicitInitList(const InitializedEntity &Entity,
+   else if (T->isRecordType())
+     maxElements = numStructUnionElements(T);
+   else if (T->isVectorType())
+-    maxElements = T->castAs<VectorType>()->getNumElements();
++    maxElements = T->castAs<VectorType_clang>()->getNumElements();
+   else
+     llvm_unreachable("CheckImplicitInitList(): Illegal type");
+ 
+@@ -1821,7 +1821,7 @@ void InitListChecker::CheckVectorType(const InitializedEntity &Entity,
+                                       unsigned &Index,
+                                       InitListExpr *StructuredList,
+                                       unsigned &StructuredIndex) {
+-  const VectorType *VT = DeclType->castAs<VectorType>();
++  const VectorType_clang *VT = DeclType->castAs<VectorType_clang>();
+   unsigned maxElements = VT->getNumElements();
+   unsigned numEltsInit = 0;
+   QualType elementType = VT->getElementType();
+@@ -1889,7 +1889,7 @@ void InitListChecker::CheckVectorType(const InitializedEntity &Entity,
+       return;
+ 
+     bool isBigEndian = SemaRef.Context.getTargetInfo().isBigEndian();
+-    const VectorType *T = Entity.getType()->castAs<VectorType>();
++    const VectorType_clang *T = Entity.getType()->castAs<VectorType_clang>();
+     if (isBigEndian && (T->getVectorKind() == VectorKind::Neon ||
+                         T->getVectorKind() == VectorKind::NeonPoly)) {
+       // The ability to use vector initializer lists is a GNU vector extension
+@@ -1945,7 +1945,7 @@ void InitListChecker::CheckVectorType(const InitializedEntity &Entity,
+       ++numEltsInit;
+     } else {
+       QualType VecType;
+-      const VectorType *IVT = IType->castAs<VectorType>();
++      const VectorType_clang *IVT = IType->castAs<VectorType_clang>();
+       unsigned numIElts = IVT->getNumElements();
+ 
+       if (IType->isExtVectorType())
+@@ -3403,7 +3403,7 @@ InitListChecker::createInitListExpr(QualType CurrentObjectType,
+       if (NumElements > ExpectedNumInits)
+         NumElements = 0;
+     }
+-  } else if (const VectorType *VType = CurrentObjectType->getAs<VectorType>()) {
++  } else if (const VectorType_clang *VType = CurrentObjectType->getAs<VectorType_clang>()) {
+     NumElements = VType->getNumElements();
+   } else if (CurrentObjectType->isRecordType()) {
+     NumElements = numStructUnionElements(CurrentObjectType);
+@@ -3562,7 +3562,7 @@ InitializedEntity::InitializedEntity(ASTContext &Context, unsigned Index,
+   if (const ArrayType_clang *AT = Context.getAsArrayType(Parent.getType())) {
+     Kind = EK_ArrayElement;
+     Type = AT->getElementType();
+-  } else if (const VectorType *VT = Parent.getType()->getAs<VectorType>()) {
++  } else if (const VectorType_clang *VT = Parent.getType()->getAs<VectorType_clang>()) {
+     Kind = EK_VectorElement;
+     Type = VT->getElementType();
+   } else {
+diff --git a/src/clang/lib/Sema/SemaRISCV.cpp b/src/clang/lib/Sema/SemaRISCV.cpp
+index ef7996c..ce6d4e1 100644
+--- a/src/clang/lib/Sema/SemaRISCV.cpp
++++ b/src/clang/lib/Sema/SemaRISCV.cpp
+@@ -1415,7 +1415,7 @@ bool SemaRISCV::isValidRVVBitcast(QualType srcTy, QualType destTy) {
+     if (!FirstType->isRVVSizelessBuiltinType())
+       return false;
+ 
+-    const auto *VecTy = SecondType->getAs<VectorType>();
++    const auto *VecTy = SecondType->getAs<VectorType_clang>();
+     return VecTy && VecTy->getVectorKind() == VectorKind::RVVFixedLengthData;
+   };
+ 
+diff --git a/src/clang/lib/Sema/SemaTemplate.cpp b/src/clang/lib/Sema/SemaTemplate.cpp
+index a6c83c2..0b6669b 100644
+--- a/src/clang/lib/Sema/SemaTemplate.cpp
++++ b/src/clang/lib/Sema/SemaTemplate.cpp
+@@ -5695,7 +5695,7 @@ bool UnnamedLocalNoLinkageFinder::VisitDependentAddressSpaceType(
+   return Visit(T->getPointeeType());
+ }
+ 
+-bool UnnamedLocalNoLinkageFinder::VisitVectorType(const VectorType* T) {
++bool UnnamedLocalNoLinkageFinder::VisitVectorType(const VectorType_clang* T) {
+   return Visit(T->getElementType());
+ }
+ 
+@@ -7442,7 +7442,7 @@ static Expr *BuildExpressionFromNonTypeTemplateArgumentValue(
+   }
+ 
+   case APValue::Vector: {
+-    QualType ElemT = T->castAs<VectorType>()->getElementType();
++    QualType ElemT = T->castAs<VectorType_clang>()->getElementType();
+     llvm::SmallVector<Expr *, 8> Elts;
+     for (unsigned I = 0, N = Val.getVectorLength(); I != N; ++I)
+       Elts.push_back(BuildExpressionFromNonTypeTemplateArgumentValue(
+diff --git a/src/clang/lib/Sema/SemaTemplateDeduction.cpp b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+index 3520969..a9e0ea8 100644
+--- a/src/clang/lib/Sema/SemaTemplateDeduction.cpp
++++ b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+@@ -2118,7 +2118,7 @@ static TemplateDeductionResult DeduceTemplateArgumentsByTypeMatch(
+     case Type::DependentVector: {
+       const auto *VP = P->castAs<DependentVectorType>();
+ 
+-      if (const auto *VA = A->getAs<VectorType>()) {
++      if (const auto *VA = A->getAs<VectorType_clang>()) {
+         // Perform deduction on the element types.
+         if (auto Result = DeduceTemplateArgumentsByTypeMatch(
+                 S, TemplateParams, VP->getElementType(), VA->getElementType(),
+@@ -6413,7 +6413,7 @@ MarkUsedTemplateParameters(ASTContext &Ctx, QualType T,
+   case Type::Vector:
+   case Type::ExtVector:
+     MarkUsedTemplateParameters(Ctx,
+-                               cast<VectorType>(T)->getElementType(),
++                               cast<VectorType_clang>(T)->getElementType(),
+                                OnlyDeduced, Depth, Used);
+     break;
+ 
+diff --git a/src/clang/lib/Sema/SemaTemplateInstantiate.cpp b/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
+index feb1549..2e7fb78 100644
+--- a/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
++++ b/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
+@@ -2998,7 +2998,7 @@ namespace {
+       return Visit(T->getElementType());
+     }
+ 
+-    TemplateTypeParmDecl *VisitVectorType(const VectorType *T) {
++    TemplateTypeParmDecl *VisitVectorType(const VectorType_clang *T) {
+       return Visit(T->getElementType());
+     }
+ 
+diff --git a/src/clang/lib/Sema/SemaType.cpp b/src/clang/lib/Sema/SemaType.cpp
+index 08e252c..80e9a4f 100644
+--- a/src/clang/lib/Sema/SemaType.cpp
++++ b/src/clang/lib/Sema/SemaType.cpp
+@@ -8280,7 +8280,7 @@ static void HandleArmSveVectorBitsTypeAttr(QualType &CurType, ParsedAttr &Attr,
+ static void HandleArmMveStrictPolymorphismAttr(TypeProcessingState &State,
+                                                QualType &CurType,
+                                                ParsedAttr &Attr) {
+-  const VectorType *VT = dyn_cast<VectorType>(CurType);
++  const VectorType_clang *VT = dyn_cast<VectorType_clang>(CurType);
+   if (!VT || VT->getVectorKind() != VectorKind::Neon) {
+     State.getSema().Diag(Attr.getLoc(),
+                          diag::err_attribute_arm_mve_polymorphism);
+diff --git a/src/clang/lib/Sema/TreeTransform.h b/src/clang/lib/Sema/TreeTransform.h
+index 5908f44..c353fe3 100644
+--- a/src/clang/lib/Sema/TreeTransform.h
++++ b/src/clang/lib/Sema/TreeTransform.h
+@@ -5847,7 +5847,7 @@ QualType TreeTransform<Derived>::TransformDependentAddressSpaceType(
+ template <typename Derived>
+ QualType TreeTransform<Derived>::TransformVectorType(TypeLocBuilder &TLB,
+                                                      VectorTypeLoc TL) {
+-  const VectorType *T = TL.getTypePtr();
++  const VectorType_clang *T = TL.getTypePtr();
+   QualType ElementType = getDerived().TransformType(TLB, TL.getElementLoc());
+   if (ElementType.isNull())
+     return QualType();
+@@ -5870,7 +5870,7 @@ QualType TreeTransform<Derived>::TransformVectorType(TypeLocBuilder &TLB,
+ template<typename Derived>
+ QualType TreeTransform<Derived>::TransformExtVectorType(TypeLocBuilder &TLB,
+                                                         ExtVectorTypeLoc TL) {
+-  const VectorType *T = TL.getTypePtr();
++  const VectorType_clang *T = TL.getTypePtr();
+   QualType ElementType = getDerived().TransformType(TLB, TL.getElementLoc());
+   if (ElementType.isNull())
+     return QualType();
+diff --git a/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp b/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp
+index 42a2878..8cd6be1 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp
+@@ -2525,7 +2525,7 @@ RegionBindingsRef RegionStoreManager::bindVector(RegionBindingsConstRef B,
+                                                  const TypedValueRegion* R,
+                                                  SVal V) {
+   QualType T = R->getValueType();
+-  const VectorType *VT = T->castAs<VectorType>(); // Use castAs for typedefs.
++  const VectorType_clang *VT = T->castAs<VectorType_clang>(); // Use castAs for typedefs.
+ 
+   // Handle lazy compound values and symbolic values.
+   if (isa<nonloc::LazyCompoundVal, nonloc::SymbolVal>(V))
+diff --git a/src/clang/tools/libclang/CXType.cpp b/src/clang/tools/libclang/CXType.cpp
+index 22912e2..1c72488 100644
+--- a/src/clang/tools/libclang/CXType.cpp
++++ b/src/clang/tools/libclang/CXType.cpp
+@@ -825,7 +825,7 @@ CXType clang_getElementType(CXType CT) {
+       ET = cast<DependentSizedArrayType> (TP)->getElementType();
+       break;
+     case Type::Vector:
+-      ET = cast<VectorType> (TP)->getElementType();
++      ET = cast<VectorType_clang> (TP)->getElementType();
+       break;
+     case Type::ExtVector:
+       ET = cast<ExtVectorType>(TP)->getElementType();
+@@ -851,7 +851,7 @@ long long clang_getNumElements(CXType CT) {
+       result = cast<ConstantArrayType> (TP)->getSize().getSExtValue();
+       break;
+     case Type::Vector:
+-      result = cast<VectorType> (TP)->getNumElements();
++      result = cast<VectorType_clang> (TP)->getNumElements();
+       break;
+     case Type::ExtVector:
+       result = cast<ExtVectorType>(TP)->getNumElements();
+diff --git a/src/clang/unittests/AST/ASTImporterTest.cpp b/src/clang/unittests/AST/ASTImporterTest.cpp
+index c82e7a1..2eb1364 100644
+--- a/src/clang/unittests/AST/ASTImporterTest.cpp
++++ b/src/clang/unittests/AST/ASTImporterTest.cpp
+@@ -623,7 +623,7 @@ TEST_P(ImportType, ImportDependentAddressSpaceType) {
+ }
+ 
+ TEST_P(ImportType, ImportVectorType) {
+-  const AstTypeMatcher<VectorType> vectorType;
++  const AstTypeMatcher<VectorType_clang> vectorType;
+   MatchVerifier<Decl> Verifier;
+   testImport("typedef int __attribute__((vector_size(12))) declToImport;",
+              Lang_CXX11, "", Lang_CXX11, Verifier,

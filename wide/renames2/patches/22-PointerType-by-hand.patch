@@ -1,0 +1,21 @@
+From 7df6c7f38f2990e3dce2fe6e5432f21ddc48182a Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:44 -0500
+Subject: [PATCH] PointerType is called PointerType_clang: by hand, in macro
+ bodies
+
+---
+ src/clang/include/clang/Basic/NodeNames.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/clang/include/clang/Basic/NodeNames.h b/src/clang/include/clang/Basic/NodeNames.h
+index bce3883..b4c1bad 100644
+--- a/src/clang/include/clang/Basic/NodeNames.h
++++ b/src/clang/include/clang/Basic/NodeNames.h
+@@ -22,6 +22,7 @@
+ #define CLANG_NODE_IS_UnaryOperator ~, UnaryOperator_clang
+ #define CLANG_NODE_IS_ArrayType ~, ArrayType_clang
+ #define CLANG_NODE_IS_FunctionType ~, FunctionType_clang
++#define CLANG_NODE_IS_PointerType ~, PointerType_clang
+ #define CLANG_NODE_NAME_2(Ignored, Name, ...) Name
+ #define CLANG_NODE_NAME_1(...) CLANG_NODE_NAME_2(__VA_ARGS__)
+ #define CLANG_NODE_NAME(Name) CLANG_NODE_NAME_1(CLANG_NODE_IS_##Name, Name, ~)

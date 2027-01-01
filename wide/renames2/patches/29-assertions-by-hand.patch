@@ -1,0 +1,429 @@
+From 006e2c9f6a4aee847be2ba6e03d42c336ec7a02a Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:16:17 -0500
+Subject: [PATCH] Old names in code that only a build with assertions compiles,
+ by hand
+
+---
+ src/clang/include/clang/AST/ExprCXX.h                  |  2 +-
+ src/clang/include/clang/AST/Type.h                     |  4 ++--
+ src/clang/lib/AST/ASTContext.cpp                       |  2 +-
+ src/clang/lib/AST/Expr.cpp                             |  2 +-
+ src/clang/lib/AST/ExprConstant.cpp                     | 10 +++++-----
+ src/clang/lib/AST/Interp/Compiler.cpp                  |  4 ++--
+ src/clang/lib/Analysis/BodyFarm.cpp                    |  4 ++--
+ src/clang/lib/Analysis/UnsafeBufferUsage.cpp           |  4 ++--
+ src/clang/lib/CodeGen/CGCall.cpp                       |  2 +-
+ src/clang/lib/CodeGen/CGExprScalar.cpp                 |  2 +-
+ src/clang/lib/CodeGen/CGOpenMPRuntime.cpp              |  4 ++--
+ src/clang/lib/CodeGen/CGStmtOpenMP.cpp                 |  6 +++---
+ src/clang/lib/CodeGen/CGVTables.cpp                    |  2 +-
+ src/clang/lib/Sema/SemaExpr.cpp                        |  2 +-
+ src/clang/lib/Sema/SemaOverload.cpp                    | 10 +++++-----
+ src/clang/lib/Sema/SemaPseudoObject.cpp                | 10 +++++-----
+ src/clang/lib/Serialization/ASTReaderStmt.cpp          |  2 +-
+ .../lib/StaticAnalyzer/Checkers/IteratorModeling.cpp   |  2 +-
+ src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp       |  2 +-
+ .../StaticAnalyzer/Core/RangedConstraintManager.cpp    |  2 +-
+ .../lib/StaticAnalyzer/Core/SimpleSValBuilder.cpp      |  4 ++--
+ 21 files changed, 41 insertions(+), 41 deletions(-)
+
+diff --git a/src/clang/include/clang/AST/ExprCXX.h b/src/clang/include/clang/AST/ExprCXX.h
+index cd472c6..aa77d12 100644
+--- a/src/clang/include/clang/AST/ExprCXX.h
++++ b/src/clang/include/clang/AST/ExprCXX.h
+@@ -3048,7 +3048,7 @@ public:
+ 
+     E = E->IgnoreParens();
+     if (isa<UnaryOperator_clang>(E)) {
+-      assert(cast<UnaryOperator>(E)->getOpcode() == UO_AddrOf);
++      assert(cast<UnaryOperator_clang>(E)->getOpcode() == UO_AddrOf);
+       E = cast<UnaryOperator_clang>(E)->getSubExpr();
+       auto *Ovl = cast<OverloadExpr>(E->IgnoreParens());
+ 
+diff --git a/src/clang/include/clang/AST/Type.h b/src/clang/include/clang/AST/Type.h
+index 1cac433..05d0637 100644
+--- a/src/clang/include/clang/AST/Type.h
++++ b/src/clang/include/clang/AST/Type.h
+@@ -8594,7 +8594,7 @@ template <typename T> const T *Type_clang::castAs() const {
+ }
+ 
+ inline const ArrayType_clang *Type_clang::castAsArrayTypeUnsafe() const {
+-  assert(isa<ArrayType>(CanonicalType));
++  assert(isa<ArrayType_clang>(CanonicalType));
+   if (const auto *arr = dyn_cast<ArrayType_clang>(this)) return arr;
+   return cast<ArrayType_clang>(getUnqualifiedDesugaredType());
+ }
+@@ -8605,7 +8605,7 @@ DecayedType::DecayedType(QualType OriginalType, QualType DecayedPtr,
+ #ifndef NDEBUG
+   QualType Adjusted = getAdjustedType();
+   (void)AttributedType::stripOuterNullability(Adjusted);
+-  assert(isa<PointerType>(Adjusted));
++  assert(isa<PointerType_clang>(Adjusted));
+ #endif
+ }
+ 
+diff --git a/src/clang/lib/AST/ASTContext.cpp b/src/clang/lib/AST/ASTContext.cpp
+index 4d9f36b..78876e8 100644
+--- a/src/clang/lib/AST/ASTContext.cpp
++++ b/src/clang/lib/AST/ASTContext.cpp
+@@ -9827,7 +9827,7 @@ Qualifiers::GC ASTContext::getObjCGCAttrKind(QualType Ty) const {
+     // pointer.
+ #ifndef NDEBUG
+     QualType CT = Ty->getCanonicalTypeInternal();
+-    while (const auto *AT = dyn_cast<ArrayType>(CT))
++    while (const auto *AT = dyn_cast<ArrayType_clang>(CT))
+       CT = AT->getElementType();
+     assert(CT->isAnyPointerType() || CT->isBlockPointerType());
+ #endif
+diff --git a/src/clang/lib/AST/Expr.cpp b/src/clang/lib/AST/Expr.cpp
+index 1370323..f9d6ed0 100644
+--- a/src/clang/lib/AST/Expr.cpp
++++ b/src/clang/lib/AST/Expr.cpp
+@@ -337,7 +337,7 @@ ConstantExpr_clang::ConstantExpr_clang(Expr *SubExpr, ConstantResultStorageKind
+ ConstantExpr_clang *ConstantExpr_clang::Create(const ASTContext &Context, Expr *E,
+                                    ConstantResultStorageKind StorageKind,
+                                    bool IsImmediateInvocation) {
+-  assert(!isa<ConstantExpr>(E));
++  assert(!isa<ConstantExpr_clang>(E));
+   AssertResultStorageKind(StorageKind);
+ 
+   unsigned Size = totalSizeToAlloc<APValue, uint64_t>(
+diff --git a/src/clang/lib/AST/ExprConstant.cpp b/src/clang/lib/AST/ExprConstant.cpp
+index 035bc30..a1118ad 100644
+--- a/src/clang/lib/AST/ExprConstant.cpp
++++ b/src/clang/lib/AST/ExprConstant.cpp
+@@ -10719,7 +10719,7 @@ namespace {
+       : ExprEvaluatorBaseTy(info), Result(Result) {}
+ 
+     bool Success(ArrayRef<APValue> V, const Expr *E) {
+-      assert(V.size() == E->getType()->castAs<VectorType>()->getNumElements());
++      assert(V.size() == E->getType()->castAs<VectorType_clang>()->getNumElements());
+       // FIXME: remove this APValue copy.
+       Result = APValue(V.data(), V.size());
+       return true;
+@@ -10887,10 +10887,10 @@ bool VectorExprEvaluator::VisitBinaryOperator(const BinaryOperator_clang *E) {
+          "Must both be vector types");
+   // Checking JUST the types are the same would be fine, except shifts don't
+   // need to have their types be the same (since you always shift by an int).
+-  assert(LHS->getType()->castAs<VectorType>()->getNumElements() ==
+-             E->getType()->castAs<VectorType>()->getNumElements() &&
+-         RHS->getType()->castAs<VectorType>()->getNumElements() ==
+-             E->getType()->castAs<VectorType>()->getNumElements() &&
++  assert(LHS->getType()->castAs<VectorType_clang>()->getNumElements() ==
++             E->getType()->castAs<VectorType_clang>()->getNumElements() &&
++         RHS->getType()->castAs<VectorType_clang>()->getNumElements() ==
++             E->getType()->castAs<VectorType_clang>()->getNumElements() &&
+          "All operands must be the same size.");
+ 
+   APValue LHSValue;
+diff --git a/src/clang/lib/AST/Interp/Compiler.cpp b/src/clang/lib/AST/Interp/Compiler.cpp
+index 4d7fb84..d0dec0e 100644
+--- a/src/clang/lib/AST/Interp/Compiler.cpp
++++ b/src/clang/lib/AST/Interp/Compiler.cpp
+@@ -3082,7 +3082,7 @@ bool Compiler<Emitter>::VisitExtVectorElementExpr(
+   const Expr *Base = E->getBase();
+   assert(
+       Base->getType()->isVectorType() ||
+-      Base->getType()->getAs<PointerType>()->getPointeeType()->isVectorType());
++      Base->getType()->getAs<PointerType_clang>()->getPointeeType()->isVectorType());
+ 
+   SmallVector<uint32_t, 4> Indices;
+   E->getEncodedElementAccess(Indices);
+@@ -3118,7 +3118,7 @@ bool Compiler<Emitter>::VisitExtVectorElementExpr(
+       return false;
+   }
+ 
+-  assert(Indices.size() == E->getType()->getAs<VectorType>()->getNumElements());
++  assert(Indices.size() == E->getType()->getAs<VectorType_clang>()->getNumElements());
+ 
+   PrimType ElemT =
+       classifyPrim(E->getType()->getAs<VectorType_clang>()->getElementType());
+diff --git a/src/clang/lib/Analysis/BodyFarm.cpp b/src/clang/lib/Analysis/BodyFarm.cpp
+index 752e08c..600baed 100644
+--- a/src/clang/lib/Analysis/BodyFarm.cpp
++++ b/src/clang/lib/Analysis/BodyFarm.cpp
+@@ -126,8 +126,8 @@ BinaryOperator_clang *ASTMaker::makeAssignment(const Expr *LHS, const Expr *RHS,
+ 
+ BinaryOperator_clang *ASTMaker::makeComparison(const Expr *LHS, const Expr *RHS,
+                                          BinaryOperator_clang::Opcode Op) {
+-  assert(BinaryOperator::isLogicalOp(Op) ||
+-         BinaryOperator::isComparisonOp(Op));
++  assert(BinaryOperator_clang::isLogicalOp(Op) ||
++         BinaryOperator_clang::isComparisonOp(Op));
+   return BinaryOperator_clang::Create(
+       C, const_cast<Expr *>(LHS), const_cast<Expr *>(RHS), Op,
+       C.getLogicalOperationType(), VK_PRValue, OK_Ordinary, SourceLocation(),
+diff --git a/src/clang/lib/Analysis/UnsafeBufferUsage.cpp b/src/clang/lib/Analysis/UnsafeBufferUsage.cpp
+index 3d6d813..884e45a 100644
+--- a/src/clang/lib/Analysis/UnsafeBufferUsage.cpp
++++ b/src/clang/lib/Analysis/UnsafeBufferUsage.cpp
+@@ -39,11 +39,11 @@ class StmtDebugPrinter
+ public:
+   std::string VisitStmt(const Stmt *S) { return S->getStmtClassName(); }
+ 
+-  std::string VisitBinaryOperator(const BinaryOperator *BO) {
++  std::string VisitBinaryOperator(const BinaryOperator_clang *BO) {
+     return "BinaryOperator(" + BO->getOpcodeStr().str() + ")";
+   }
+ 
+-  std::string VisitUnaryOperator(const UnaryOperator *UO) {
++  std::string VisitUnaryOperator(const UnaryOperator_clang *UO) {
+     return "UnaryOperator(" + UO->getOpcodeStr(UO->getOpcode()).str() + ")";
+   }
+ 
+diff --git a/src/clang/lib/CodeGen/CGCall.cpp b/src/clang/lib/CodeGen/CGCall.cpp
+index d1d8022..c2577cf 100644
+--- a/src/clang/lib/CodeGen/CGCall.cpp
++++ b/src/clang/lib/CodeGen/CGCall.cpp
+@@ -466,7 +466,7 @@ CodeGenTypes::arrangeFunctionDeclaration(const FunctionDecl *FD) {
+ 
+   CanQualType FTy = FD->getType()->getCanonicalTypeUnqualified();
+ 
+-  assert(isa<FunctionType>(FTy));
++  assert(isa<FunctionType_clang>(FTy));
+   setCUDAKernelCallingConvention(FTy, CGM, FD);
+ 
+   // When declaring a function without a prototype, always use a
+diff --git a/src/clang/lib/CodeGen/CGExprScalar.cpp b/src/clang/lib/CodeGen/CGExprScalar.cpp
+index 93c5484..6537a3e 100644
+--- a/src/clang/lib/CodeGen/CGExprScalar.cpp
++++ b/src/clang/lib/CodeGen/CGExprScalar.cpp
+@@ -187,7 +187,7 @@ static bool IsWidenedIntegerOp(const ASTContext &Ctx, const Expr *E) {
+ 
+ /// Check if we can skip the overflow check for \p Op.
+ static bool CanElideOverflowCheck(const ASTContext &Ctx, const BinOpInfo &Op) {
+-  assert((isa<UnaryOperator>(Op.E) || isa<BinaryOperator>(Op.E)) &&
++  assert((isa<UnaryOperator_clang>(Op.E) || isa<BinaryOperator_clang>(Op.E)) &&
+          "Expected a unary or binary operator");
+ 
+   // If the binop has constant inputs and we can prove there is no overflow,
+diff --git a/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp b/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp
+index 45a5e2e..349d23c 100644
+--- a/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp
++++ b/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp
+@@ -7226,8 +7226,8 @@ private:
+                 isa<ArraySubscriptExpr>(Next->getAssociatedExpression()) ||
+                 isa<ArraySectionExpr>(Next->getAssociatedExpression()) ||
+                 isa<OMPArrayShapingExpr>(Next->getAssociatedExpression()) ||
+-                isa<UnaryOperator>(Next->getAssociatedExpression()) ||
+-                isa<BinaryOperator>(Next->getAssociatedExpression())) &&
++                isa<UnaryOperator_clang>(Next->getAssociatedExpression()) ||
++                isa<BinaryOperator_clang>(Next->getAssociatedExpression())) &&
+                "Unexpected expression");
+ 
+         Address LB = Address::invalid();
+diff --git a/src/clang/lib/CodeGen/CGStmtOpenMP.cpp b/src/clang/lib/CodeGen/CGStmtOpenMP.cpp
+index 5d1f75c..51ae2bc 100644
+--- a/src/clang/lib/CodeGen/CGStmtOpenMP.cpp
++++ b/src/clang/lib/CodeGen/CGStmtOpenMP.cpp
+@@ -6291,7 +6291,7 @@ static void emitOMPAtomicUpdateExpr(CodeGenFunction &CGF,
+                                     llvm::AtomicOrdering AO, const Expr *X,
+                                     const Expr *E, const Expr *UE,
+                                     bool IsXLHSInRHSPart, SourceLocation Loc) {
+-  assert(isa<BinaryOperator>(UE->IgnoreImpCasts()) &&
++  assert(isa<BinaryOperator_clang>(UE->IgnoreImpCasts()) &&
+          "Update expr in 'atomic update' must be a binary operator.");
+   const auto *BOUE = cast<BinaryOperator_clang>(UE->IgnoreImpCasts());
+   // Update expressions are allowed to have the following forms:
+@@ -6367,7 +6367,7 @@ static void emitOMPAtomicCaptureExpr(CodeGenFunction &CGF,
+   QualType NewVValType;
+   if (UE) {
+     // 'x' is updated with some additional value.
+-    assert(isa<BinaryOperator>(UE->IgnoreImpCasts()) &&
++    assert(isa<BinaryOperator_clang>(UE->IgnoreImpCasts()) &&
+            "Update expr in 'atomic capture' must be a binary operator.");
+     const auto *BOUE = cast<BinaryOperator_clang>(UE->IgnoreImpCasts());
+     // Update expressions are allowed to have the following forms:
+@@ -6468,7 +6468,7 @@ static void emitOMPAtomicCompareExpr(
+       CGF.CGM.getOpenMPRuntime().getOMPBuilder();
+ 
+   OMPAtomicCompareOp Op;
+-  assert(isa<BinaryOperator>(CE) && "CE is not a BinaryOperator");
++  assert(isa<BinaryOperator_clang>(CE) && "CE is not a BinaryOperator");
+   switch (cast<BinaryOperator_clang>(CE)->getOpcode()) {
+   case BO_EQ:
+     Op = OMPAtomicCompareOp::EQ;
+diff --git a/src/clang/lib/CodeGen/CGVTables.cpp b/src/clang/lib/CodeGen/CGVTables.cpp
+index e31eb20..3316ad7 100644
+--- a/src/clang/lib/CodeGen/CGVTables.cpp
++++ b/src/clang/lib/CodeGen/CGVTables.cpp
+@@ -62,7 +62,7 @@ static bool similar(const ABIArgInfo &infoL, CanQualType typeL,
+                     const ABIArgInfo &infoR, CanQualType typeR) {
+   return (infoL.getKind() == infoR.getKind() &&
+           (typeL == typeR ||
+-           (isa<PointerType>(typeL) && isa<PointerType>(typeR)) ||
++           (isa<PointerType_clang>(typeL) && isa<PointerType_clang>(typeR)) ||
+            (isa<ReferenceType>(typeL) && isa<ReferenceType>(typeR))));
+ }
+ #endif
+diff --git a/src/clang/lib/Sema/SemaExpr.cpp b/src/clang/lib/Sema/SemaExpr.cpp
+index 86db278..4f0b130 100644
+--- a/src/clang/lib/Sema/SemaExpr.cpp
++++ b/src/clang/lib/Sema/SemaExpr.cpp
+@@ -13982,7 +13982,7 @@ QualType Sema::CheckAddressOfOperand(ExprResult &OrigOp, SourceLocation OpLoc) {
+     if (PTy->getKind() == BuiltinType::Overload) {
+       Expr *E = OrigOp.get()->IgnoreParens();
+       if (!isa<OverloadExpr>(E)) {
+-        assert(cast<UnaryOperator>(E)->getOpcode() == UO_AddrOf);
++        assert(cast<UnaryOperator_clang>(E)->getOpcode() == UO_AddrOf);
+         Diag(OpLoc, diag::err_typecheck_invalid_lvalue_addrof_addrof_function)
+           << OrigOp.get()->getSourceRange();
+         return QualType();
+diff --git a/src/clang/lib/Sema/SemaOverload.cpp b/src/clang/lib/Sema/SemaOverload.cpp
+index b0cff26..2e7cdd2 100644
+--- a/src/clang/lib/Sema/SemaOverload.cpp
++++ b/src/clang/lib/Sema/SemaOverload.cpp
+@@ -2128,16 +2128,16 @@ static bool IsStandardConversion(Sema &S, Expr* From, QualType ToType,
+       CXXMethodDecl *Method = dyn_cast<CXXMethodDecl>(Fn);
+       if (Method && !Method->isStatic() &&
+           !Method->isExplicitObjectMemberFunction()) {
+-        assert(isa<UnaryOperator>(From->IgnoreParens()) &&
++        assert(isa<UnaryOperator_clang>(From->IgnoreParens()) &&
+                "Non-unary operator on non-static member address");
+-        assert(cast<UnaryOperator>(From->IgnoreParens())->getOpcode()
++        assert(cast<UnaryOperator_clang>(From->IgnoreParens())->getOpcode()
+                == UO_AddrOf &&
+                "Non-address-of operator on non-static member address");
+         const Type_clang *ClassType
+           = S.Context.getTypeDeclType(Method->getParent()).getTypePtr();
+         FromType = S.Context.getMemberPointerType(FromType, ClassType);
+       } else if (isa<UnaryOperator_clang>(From->IgnoreParens())) {
+-        assert(cast<UnaryOperator>(From->IgnoreParens())->getOpcode() ==
++        assert(cast<UnaryOperator_clang>(From->IgnoreParens())->getOpcode() ==
+                UO_AddrOf &&
+                "Non-address-of operator for overloaded function expression");
+         FromType = S.Context.getPointerType(FromType);
+@@ -2668,8 +2668,8 @@ BuildSimilarlyQualifiedPointerType(const Type_clang *FromPtr,
+                                    QualType ToPointee, QualType ToType,
+                                    ASTContext &Context,
+                                    bool StripObjCLifetime = false) {
+-  assert((FromPtr->getTypeClass() == Type::Pointer ||
+-          FromPtr->getTypeClass() == Type::ObjCObjectPointer) &&
++  assert((FromPtr->getTypeClass() == Type_clang::Pointer ||
++          FromPtr->getTypeClass() == Type_clang::ObjCObjectPointer) &&
+          "Invalid similarly-qualified pointer type");
+ 
+   /// Conversions to 'id' subsume cv-qualifier conversions.
+diff --git a/src/clang/lib/Sema/SemaPseudoObject.cpp b/src/clang/lib/Sema/SemaPseudoObject.cpp
+index 6223e38..bade752 100644
+--- a/src/clang/lib/Sema/SemaPseudoObject.cpp
++++ b/src/clang/lib/Sema/SemaPseudoObject.cpp
+@@ -431,7 +431,7 @@ ExprResult
+ PseudoOpBuilder::buildAssignmentOperation(Scope *Sc, SourceLocation opcLoc,
+                                           BinaryOperatorKind opcode,
+                                           Expr *LHS, Expr *RHS) {
+-  assert(BinaryOperator::isAssignmentOp(opcode));
++  assert(BinaryOperator_clang::isAssignmentOp(opcode));
+ 
+   Expr *syntacticLHS = rebuildAndCaptureObject(LHS);
+   OpaqueValueExpr *capturedRHS = capture(RHS);
+@@ -493,7 +493,7 @@ ExprResult
+ PseudoOpBuilder::buildIncDecOperation(Scope *Sc, SourceLocation opcLoc,
+                                       UnaryOperatorKind opcode,
+                                       Expr *op) {
+-  assert(UnaryOperator::isIncrementDecrementOp(opcode));
++  assert(UnaryOperator_clang::isIncrementDecrementOp(opcode));
+ 
+   Expr *syntacticOp = rebuildAndCaptureObject(op);
+ 
+@@ -893,7 +893,7 @@ ObjCPropertyOpBuilder::buildAssignmentOperation(Scope *Sc,
+                                                 SourceLocation opcLoc,
+                                                 BinaryOperatorKind opcode,
+                                                 Expr *LHS, Expr *RHS) {
+-  assert(BinaryOperator::isAssignmentOp(opcode));
++  assert(BinaryOperator_clang::isAssignmentOp(opcode));
+ 
+   // If there's no setter, we have no choice but to try to assign to
+   // the result of the getter.
+@@ -1001,7 +1001,7 @@ ObjCSubscriptOpBuilder::buildAssignmentOperation(Scope *Sc,
+                                                 SourceLocation opcLoc,
+                                                 BinaryOperatorKind opcode,
+                                                 Expr *LHS, Expr *RHS) {
+-  assert(BinaryOperator::isAssignmentOp(opcode));
++  assert(BinaryOperator_clang::isAssignmentOp(opcode));
+   // There must be a method to do the Index'ed assignment.
+   if (!findAtIndexSetter())
+     return ExprError();
+@@ -1480,7 +1480,7 @@ ExprResult SemaPseudoObject::checkIncDec(Scope *Sc, SourceLocation opcLoc,
+         SemaRef.Context, op, opcode, SemaRef.Context.DependentTy, VK_PRValue,
+         OK_Ordinary, opcLoc, false, SemaRef.CurFPFeatureOverrides());
+ 
+-  assert(UnaryOperator::isIncrementDecrementOp(opcode));
++  assert(UnaryOperator_clang::isIncrementDecrementOp(opcode));
+   Expr *opaqueRef = op->IgnoreParens();
+   if (ObjCPropertyRefExpr *refExpr
+         = dyn_cast<ObjCPropertyRefExpr>(opaqueRef)) {
+diff --git a/src/clang/lib/Serialization/ASTReaderStmt.cpp b/src/clang/lib/Serialization/ASTReaderStmt.cpp
+index e8a89df..387604f 100644
+--- a/src/clang/lib/Serialization/ASTReaderStmt.cpp
++++ b/src/clang/lib/Serialization/ASTReaderStmt.cpp
+@@ -678,7 +678,7 @@ void ASTStmtReader::VisitStringLiteral(StringLiteral_clang *E) {
+   // Check that the deserialized character width is consistant with the result
+   // of calling mapCharByteWidth.
+   assert((CharByteWidth ==
+-          StringLiteral::mapCharByteWidth(Record.getContext().getTargetInfo(),
++          StringLiteral_clang::mapCharByteWidth(Record.getContext().getTargetInfo(),
+                                           E->getKind())) &&
+          "Wrong character width!");
+ 
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/IteratorModeling.cpp b/src/clang/lib/StaticAnalyzer/Checkers/IteratorModeling.cpp
+index c563652..bfbf0a4 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/IteratorModeling.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/IteratorModeling.cpp
+@@ -805,7 +805,7 @@ ProgramStateRef relateSymbols(ProgramStateRef State, SymbolRef Sym1,
+   if (const auto CompSym = comparison.getAsSymbol()) {
+     assert(isa<SymIntExpr>(CompSym) &&
+            "Symbol comparison must be a `SymIntExpr`");
+-    assert(BinaryOperator::isComparisonOp(
++    assert(BinaryOperator_clang::isComparisonOp(
+                cast<SymIntExpr>(CompSym)->getOpcode()) &&
+            "Symbol comparison must be a comparison");
+     return assumeNoOverflow(NewState, cast<SymIntExpr>(CompSym)->getLHS(), 2);
+diff --git a/src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp b/src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp
+index caea270..9013eac 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp
+@@ -2619,7 +2619,7 @@ static SVal RecoverCastedSymbol(ProgramStateRef state,
+ #ifndef NDEBUG
+ static const Stmt *getRightmostLeaf(const Stmt *Condition) {
+   while (Condition) {
+-    const auto *BO = dyn_cast<BinaryOperator>(Condition);
++    const auto *BO = dyn_cast<BinaryOperator_clang>(Condition);
+     if (!BO || !BO->isLogicalOp()) {
+       return Condition;
+     }
+diff --git a/src/clang/lib/StaticAnalyzer/Core/RangedConstraintManager.cpp b/src/clang/lib/StaticAnalyzer/Core/RangedConstraintManager.cpp
+index 4cbbffa..48c76dc 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/RangedConstraintManager.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/RangedConstraintManager.cpp
+@@ -153,7 +153,7 @@ ProgramStateRef RangedConstraintManager::assumeSymRel(ProgramStateRef State,
+                                                       SymbolRef Sym,
+                                                       BinaryOperator_clang::Opcode Op,
+                                                       const llvm::APSInt &Int) {
+-  assert(BinaryOperator::isComparisonOp(Op) &&
++  assert(BinaryOperator_clang::isComparisonOp(Op) &&
+          "Non-comparison ops should be rewritten as comparisons to zero.");
+ 
+   // Simplification: translate an assume of a constraint of the form
+diff --git a/src/clang/lib/StaticAnalyzer/Core/SimpleSValBuilder.cpp b/src/clang/lib/StaticAnalyzer/Core/SimpleSValBuilder.cpp
+index cb5a567..ec89cd2 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/SimpleSValBuilder.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/SimpleSValBuilder.cpp
+@@ -871,7 +871,7 @@ SVal SimpleSValBuilder::evalBinOpLL(ProgramStateRef state,
+ 
+     // If both operands are constants, just perform the operation.
+     if (std::optional<loc::ConcreteInt> rInt = rhs.getAs<loc::ConcreteInt>()) {
+-      assert(BinaryOperator::isComparisonOp(op) || op == BO_Sub);
++      assert(BinaryOperator_clang::isComparisonOp(op) || op == BO_Sub);
+ 
+       if (const auto *ResultInt =
+               BasicVals.evalAPSInt(op, L.getValue(), rInt->getValue()))
+@@ -1105,7 +1105,7 @@ SVal SimpleSValBuilder::evalBinOpLN(ProgramStateRef state,
+     return rhs;
+   }
+ 
+-  assert(!BinaryOperator::isComparisonOp(op) &&
++  assert(!BinaryOperator_clang::isComparisonOp(op) &&
+          "arguments to comparison ops must be of the same type");
+ 
+   // Special case: rhs is a zero constant.

@@ -1,0 +1,582 @@
+From da5f46956501632cac65eead790073362d162dbb Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:49 -0500
+Subject: [PATCH] Type is called Type_clang: by hand, in macro bodies
+
+---
+ .../include/clang/AST/RecursiveASTVisitor.h   |  4 +--
+ src/clang/include/clang/AST/Type.h            |  8 +++---
+ src/clang/include/clang/AST/TypeLoc.h         |  2 +-
+ src/clang/include/clang/AST/TypeVisitor.h     |  2 +-
+ src/clang/include/clang/Basic/NodeNames.h     |  1 +
+ src/clang/lib/AST/ASTContext.cpp              | 28 +++++++++----------
+ src/clang/lib/AST/ASTDiagnostic.cpp           |  2 +-
+ src/clang/lib/AST/ASTTypeTraits.cpp           |  2 +-
+ src/clang/lib/AST/ExprConstant.cpp            | 12 ++++----
+ src/clang/lib/AST/ItaniumMangle.cpp           |  4 +--
+ src/clang/lib/AST/MicrosoftMangle.cpp         |  4 +--
+ src/clang/lib/AST/Type.cpp                    | 22 +++++++--------
+ src/clang/lib/AST/TypePrinter.cpp             |  4 +--
+ src/clang/lib/CodeGen/CGDebugInfo.cpp         |  2 +-
+ src/clang/lib/CodeGen/CodeGenFunction.cpp     |  8 +++---
+ src/clang/lib/CodeGen/CodeGenTypes.cpp        |  6 ++--
+ src/clang/lib/CodeGen/ItaniumCXXABI.cpp       | 12 ++++----
+ src/clang/lib/Sema/SemaExpr.cpp               |  2 +-
+ src/clang/lib/Sema/SemaLookup.cpp             |  6 ++--
+ src/clang/lib/Sema/SemaTemplateDeduction.cpp  |  4 +--
+ src/clang/lib/Serialization/ASTReader.cpp     |  2 +-
+ src/clang/lib/Serialization/ASTWriter.cpp     |  2 +-
+ src/clang/tools/libclang/CXType.cpp           |  2 +-
+ 23 files changed, 71 insertions(+), 70 deletions(-)
+
+diff --git a/src/clang/include/clang/AST/RecursiveASTVisitor.h b/src/clang/include/clang/AST/RecursiveASTVisitor.h
+index 18f6641..30481b7 100644
+--- a/src/clang/include/clang/AST/RecursiveASTVisitor.h
++++ b/src/clang/include/clang/AST/RecursiveASTVisitor.h
+@@ -701,9 +701,9 @@ bool RecursiveASTVisitor<Derived>::TraverseType(QualType T) {
+   switch (T->getTypeClass()) {
+ #define ABSTRACT_TYPE(CLASS, BASE)
+ #define TYPE(CLASS, BASE)                                                      \
+-  case Type::CLASS:                                                            \
++  case Type_clang::CLASS:                                                            \
+     return getDerived().Traverse##CLASS##Type(                                 \
+-        static_cast<CLANG_NODE_NAME(CLASS##Type) *>(const_cast<Type *>(T.getTypePtr())));
++        static_cast<CLANG_NODE_NAME(CLASS##Type) *>(const_cast<Type_clang *>(T.getTypePtr())));
+ #include "clang/AST/TypeNodes.inc"
+   }
+ 
+diff --git a/src/clang/include/clang/AST/Type.h b/src/clang/include/clang/AST/Type.h
+index fdc2662..1cac433 100644
+--- a/src/clang/include/clang/AST/Type.h
++++ b/src/clang/include/clang/AST/Type.h
+@@ -2988,10 +2988,10 @@ template <> const CountAttributedType *Type_clang::getAs() const;
+ // worry about preserving child type decoration.
+ #define TYPE(Class, Base)
+ #define LEAF_TYPE(Class) \
+-template <> inline const CLANG_NODE_NAME(Class##Type) *Type::getAs() const { \
++template <> inline const CLANG_NODE_NAME(Class##Type) *Type_clang::getAs() const { \
+   return dyn_cast<CLANG_NODE_NAME(Class##Type)>(CanonicalType); \
+ } \
+-template <> inline const CLANG_NODE_NAME(Class##Type) *Type::castAs() const { \
++template <> inline const CLANG_NODE_NAME(Class##Type) *Type_clang::castAs() const { \
+   return cast<CLANG_NODE_NAME(Class##Type)>(CanonicalType); \
+ }
+ #include "clang/AST/TypeNodes.inc"
+@@ -8195,7 +8195,7 @@ inline bool Type_clang::isDecltypeType() const {
+ }
+ 
+ #define IMAGE_TYPE(ImgType, Id, SingletonId, Access, Suffix) \
+-  inline bool Type::is##Id##Type() const { \
++  inline bool Type_clang::is##Id##Type() const { \
+     return isSpecificBuiltinType(BuiltinType::Id); \
+   }
+ #include "clang/Basic/OpenCLImageTypes.def"
+@@ -8236,7 +8236,7 @@ inline bool Type_clang::isBitIntType() const {
+ }
+ 
+ #define EXT_OPAQUE_TYPE(ExtType, Id, Ext) \
+-  inline bool Type::is##Id##Type() const { \
++  inline bool Type_clang::is##Id##Type() const { \
+     return isSpecificBuiltinType(BuiltinType::Id); \
+   }
+ #include "clang/Basic/OpenCLExtensionTypes.def"
+diff --git a/src/clang/include/clang/AST/TypeLoc.h b/src/clang/include/clang/AST/TypeLoc.h
+index a719c6d..844c761 100644
+--- a/src/clang/include/clang/AST/TypeLoc.h
++++ b/src/clang/include/clang/AST/TypeLoc.h
+@@ -108,7 +108,7 @@ public:
+   enum TypeLocClass {
+ #define ABSTRACT_TYPE(Class, Base)
+ #define TYPE(Class, Base) \
+-    Class = Type::Class,
++    Class = Type_clang::Class,
+ #include "clang/AST/TypeNodes.inc"
+     Qualified
+   };
+diff --git a/src/clang/include/clang/AST/TypeVisitor.h b/src/clang/include/clang/AST/TypeVisitor.h
+index d2d2268..88213c7 100644
+--- a/src/clang/include/clang/AST/TypeVisitor.h
++++ b/src/clang/include/clang/AST/TypeVisitor.h
+@@ -69,7 +69,7 @@ public:
+     // Top switch stmt: dispatch to VisitFooType for each FooType.
+     switch (T->getTypeClass()) {
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+-#define TYPE(CLASS, PARENT) case Type::CLASS: DISPATCH(CLASS##Type);
++#define TYPE(CLASS, PARENT) case Type_clang::CLASS: DISPATCH(CLASS##Type);
+ #include "clang/AST/TypeNodes.inc"
+     }
+     llvm_unreachable("Unknown type class!");
+diff --git a/src/clang/include/clang/Basic/NodeNames.h b/src/clang/include/clang/Basic/NodeNames.h
+index fe49bb9..70fee1a 100644
+--- a/src/clang/include/clang/Basic/NodeNames.h
++++ b/src/clang/include/clang/Basic/NodeNames.h
+@@ -24,6 +24,7 @@
+ #define CLANG_NODE_IS_FunctionType ~, FunctionType_clang
+ #define CLANG_NODE_IS_PointerType ~, PointerType_clang
+ #define CLANG_NODE_IS_VectorType ~, VectorType_clang
++#define CLANG_NODE_IS_Type ~, Type_clang
+ #define CLANG_NODE_NAME_2(Ignored, Name, ...) Name
+ #define CLANG_NODE_NAME_1(...) CLANG_NODE_NAME_2(__VA_ARGS__)
+ #define CLANG_NODE_NAME(Name) CLANG_NODE_NAME_1(CLANG_NODE_IS_##Name, Name, ~)
+diff --git a/src/clang/lib/AST/ASTContext.cpp b/src/clang/lib/AST/ASTContext.cpp
+index af374bf..4d9f36b 100644
+--- a/src/clang/lib/AST/ASTContext.cpp
++++ b/src/clang/lib/AST/ASTContext.cpp
+@@ -1919,9 +1919,9 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type_clang *T) const {
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+ #define NON_CANONICAL_TYPE(Class, Base)
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base)                       \
+-  case Type::Class:                                                            \
++  case Type_clang::Class:                                                            \
+   assert(!T->isDependentType() && "should not see dependent types here");      \
+   return getTypeInfo(cast<CLANG_NODE_NAME(Class##Type)>(T)->desugar().getTypePtr());
+ #include "clang/AST/TypeNodes.inc"
+@@ -3396,9 +3396,9 @@ static void encodeTypeForFunctionPointerAuth(const ASTContext &Ctx,
+   }
+   case Type_clang::DeducedTemplateSpecialization:
+   case Type_clang::Auto:
+-#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define NON_CANONICAL_TYPE(Class, Base) case Type_clang::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #define ABSTRACT_TYPE(Class, Base)
+ #define TYPE(Class, Base)
+ #include "clang/AST/TypeNodes.inc"
+@@ -3978,7 +3978,7 @@ QualType ASTContext::getVariableArrayDecayedType(QualType type) const {
+   switch (ty->getTypeClass()) {
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+-#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
++#define NON_CANONICAL_TYPE(Class, Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("didn't desugar past all non-canonical types?");
+ 
+@@ -8975,11 +8975,11 @@ void ASTContext::getObjCEncodingForTypeImpl(QualType T, std::string &S,
+ #define ABSTRACT_TYPE(KIND, BASE)
+ #define TYPE(KIND, BASE)
+ #define DEPENDENT_TYPE(KIND, BASE) \
+-  case Type::KIND:
++  case Type_clang::KIND:
+ #define NON_CANONICAL_TYPE(KIND, BASE) \
+-  case Type::KIND:
++  case Type_clang::KIND:
+ #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(KIND, BASE) \
+-  case Type::KIND:
++  case Type_clang::KIND:
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("@encode for dependent type!");
+   }
+@@ -11114,9 +11114,9 @@ QualType ASTContext::mergeTypes(QualType LHS, QualType RHS, bool OfBlockPointer,
+   switch (LHSClass) {
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
+-#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
++#define NON_CANONICAL_TYPE(Class, Base) case Type_clang::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("Non-canonical and dependent types shouldn't get here");
+ 
+@@ -13166,7 +13166,7 @@ static QualType getCommonNonSugarTypeNode(ASTContext &Ctx, const Type_clang *X,
+   assert(TC == Y->getTypeClass());
+   switch (TC) {
+ #define UNEXPECTED_TYPE(Class, Kind)                                           \
+-  case Type::Class:                                                            \
++  case Type_clang::Class:                                                            \
+     llvm_unreachable("Unexpected " Kind ": " #Class);
+ 
+ #define NON_CANONICAL_TYPE(Class, Base) UNEXPECTED_TYPE(Class, "non-canonical")
+@@ -13498,7 +13498,7 @@ static QualType getCommonSugarTypeNode(ASTContext &Ctx, const Type_clang *X,
+     return QualType();
+   switch (TC) {
+ #define UNEXPECTED_TYPE(Class, Kind)                                           \
+-  case Type::Class:                                                            \
++  case Type_clang::Class:                                                            \
+     llvm_unreachable("Unexpected " Kind ": " #Class);
+ #define TYPE(Class, Base)
+ #define DEPENDENT_TYPE(Class, Base) UNEXPECTED_TYPE(Class, "dependent")
+diff --git a/src/clang/lib/AST/ASTDiagnostic.cpp b/src/clang/lib/AST/ASTDiagnostic.cpp
+index 5c2e6ab..12e8e2d 100644
+--- a/src/clang/lib/AST/ASTDiagnostic.cpp
++++ b/src/clang/lib/AST/ASTDiagnostic.cpp
+@@ -177,7 +177,7 @@ QualType clang::desugarForDiagnostic(ASTContext &Context, QualType QT,
+     switch (Ty->getTypeClass()) {
+ #define ABSTRACT_TYPE(Class, Base)
+ #define TYPE(Class, Base) \
+-case Type::Class: { \
++case Type_clang::Class: { \
+ const CLANG_NODE_NAME(Class##Type) *CTy = cast<CLANG_NODE_NAME(Class##Type)>(Ty); \
+ if (CTy->isSugared()) { \
+ IsSugar = true; \
+diff --git a/src/clang/lib/AST/ASTTypeTraits.cpp b/src/clang/lib/AST/ASTTypeTraits.cpp
+index 4625d70..480d2c8 100644
+--- a/src/clang/lib/AST/ASTTypeTraits.cpp
++++ b/src/clang/lib/AST/ASTTypeTraits.cpp
+@@ -141,7 +141,7 @@ ASTNodeKind ASTNodeKind::getFromNode(const Stmt &S) {
+ ASTNodeKind ASTNodeKind::getFromNode(const Type_clang &T) {
+   switch (T.getTypeClass()) {
+ #define TYPE(Class, Base)                                                      \
+-    case Type::Class: return ASTNodeKind(NKI_##Class##Type);
++    case Type_clang::Class: return ASTNodeKind(NKI_##Class##Type);
+ #define ABSTRACT_TYPE(Class, Base)
+ #include "clang/AST/TypeNodes.inc"
+   }
+diff --git a/src/clang/lib/AST/ExprConstant.cpp b/src/clang/lib/AST/ExprConstant.cpp
+index bf520f9..035bc30 100644
+--- a/src/clang/lib/AST/ExprConstant.cpp
++++ b/src/clang/lib/AST/ExprConstant.cpp
+@@ -7513,14 +7513,14 @@ class BufferToAPValueConverter {
+ 
+     switch (Can->getTypeClass()) {
+ #define TYPE(Class, Base)                                                      \
+-  case Type::Class:                                                            \
++  case Type_clang::Class:                                                            \
+     return visit(cast<CLANG_NODE_NAME(Class##Type)>(Can.getTypePtr()), Offset);
+ #define ABSTRACT_TYPE(Class, Base)
+ #define NON_CANONICAL_TYPE(Class, Base)                                        \
+-  case Type::Class:                                                            \
++  case Type_clang::Class:                                                            \
+     llvm_unreachable("non-canonical type should be impossible!");
+ #define DEPENDENT_TYPE(Class, Base)                                            \
+-  case Type::Class:                                                            \
++  case Type_clang::Class:                                                            \
+     llvm_unreachable(                                                          \
+         "dependent types aren't supported in the constant evaluator!");
+ #define NON_CANONICAL_UNLESS_DEPENDENT(Class, Base)                            \
+@@ -11796,9 +11796,9 @@ GCCTypeClass EvaluateBuiltinClassifyType(QualType T,
+ 
+   switch (CanTy->getTypeClass()) {
+ #define TYPE(ID, BASE)
+-#define DEPENDENT_TYPE(ID, BASE) case Type::ID:
+-#define NON_CANONICAL_TYPE(ID, BASE) case Type::ID:
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(ID, BASE) case Type::ID:
++#define DEPENDENT_TYPE(ID, BASE) case Type_clang::ID:
++#define NON_CANONICAL_TYPE(ID, BASE) case Type_clang::ID:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(ID, BASE) case Type_clang::ID:
+ #include "clang/AST/TypeNodes.inc"
+   case Type_clang::Auto:
+   case Type_clang::DeducedTemplateSpecialization:
+diff --git a/src/clang/lib/AST/ItaniumMangle.cpp b/src/clang/lib/AST/ItaniumMangle.cpp
+index 5505d72..84125f2 100644
+--- a/src/clang/lib/AST/ItaniumMangle.cpp
++++ b/src/clang/lib/AST/ItaniumMangle.cpp
+@@ -3005,11 +3005,11 @@ void CXXNameMangler::mangleType(QualType T) {
+     switch (ty->getTypeClass()) {
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+ #define NON_CANONICAL_TYPE(CLASS, PARENT) \
+-    case Type::CLASS: \
++    case Type_clang::CLASS: \
+       llvm_unreachable("can't mangle non-canonical type " #CLASS "Type"); \
+       return;
+ #define TYPE(CLASS, PARENT) \
+-    case Type::CLASS: \
++    case Type_clang::CLASS: \
+       mangleType(static_cast<const CLANG_NODE_NAME(CLASS##Type)*>(ty)); \
+       break;
+ #include "clang/AST/TypeNodes.inc"
+diff --git a/src/clang/lib/AST/MicrosoftMangle.cpp b/src/clang/lib/AST/MicrosoftMangle.cpp
+index 48e0d16..182a25d 100644
+--- a/src/clang/lib/AST/MicrosoftMangle.cpp
++++ b/src/clang/lib/AST/MicrosoftMangle.cpp
+@@ -2514,11 +2514,11 @@ void MicrosoftCXXNameMangler::mangleType(QualType T, SourceRange Range,
+   switch (ty->getTypeClass()) {
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+ #define NON_CANONICAL_TYPE(CLASS, PARENT) \
+-  case Type::CLASS: \
++  case Type_clang::CLASS: \
+     llvm_unreachable("can't mangle non-canonical type " #CLASS "Type"); \
+     return;
+ #define TYPE(CLASS, PARENT) \
+-  case Type::CLASS: \
++  case Type_clang::CLASS: \
+     mangleType(cast<CLANG_NODE_NAME(CLASS##Type)>(ty), Quals, Range); \
+     break;
+ #include "clang/AST/TypeNodes.inc"
+diff --git a/src/clang/lib/AST/Type.cpp b/src/clang/lib/AST/Type.cpp
+index b047309..63ce2c5 100644
+--- a/src/clang/lib/AST/Type.cpp
++++ b/src/clang/lib/AST/Type.cpp
+@@ -477,7 +477,7 @@ QualType Type_clang::getLocallyUnqualifiedSingleStepDesugaredType() const {
+   switch (getTypeClass()) {
+ #define ABSTRACT_TYPE(Class, Parent)
+ #define TYPE(Class, Parent) \
+-  case Type::Class: { \
++  case Type_clang::Class: { \
+     const auto *ty = cast<CLANG_NODE_NAME(Class##Type)>(this); \
+     if (!ty->isSugared()) return QualType(ty, 0); \
+     return ty->desugar(); \
+@@ -496,7 +496,7 @@ SplitQualType QualType::getSplitDesugaredType(QualType T) {
+     switch (CurTy->getTypeClass()) {
+ #define ABSTRACT_TYPE(Class, Parent)
+ #define TYPE(Class, Parent) \
+-    case Type::Class: { \
++    case Type_clang::Class: { \
+       const auto *Ty = cast<CLANG_NODE_NAME(Class##Type)>(CurTy); \
+       if (!Ty->isSugared()) \
+         return SplitQualType(Ty, Qs); \
+@@ -525,7 +525,7 @@ SplitQualType QualType::getSplitUnqualifiedTypeImpl(QualType type) {
+     switch (split.Ty->getTypeClass()) {
+ #define ABSTRACT_TYPE(Class, Parent)
+ #define TYPE(Class, Parent) \
+-    case Type::Class: { \
++    case Type_clang::Class: { \
+       const auto *ty = cast<CLANG_NODE_NAME(Class##Type)>(split.Ty); \
+       if (!ty->isSugared()) goto done; \
+       next = ty->desugar(); \
+@@ -564,7 +564,7 @@ template<typename T> static const T *getAsSugar(const Type_clang *Cur) {
+     switch (Cur->getTypeClass()) {
+ #define ABSTRACT_TYPE(Class, Parent)
+ #define TYPE(Class, Parent) \
+-    case Type::Class: { \
++    case Type_clang::Class: { \
+       const auto *Ty = cast<CLANG_NODE_NAME(Class##Type)>(Cur); \
+       if (!Ty->isSugared()) return 0; \
+       Cur = Ty->desugar().getTypePtr(); \
+@@ -4478,13 +4478,13 @@ using Cache = TypePropertyCache<Private>;
+ static CachedProperties computeCachedProperties(const Type_clang *T) {
+   switch (T->getTypeClass()) {
+ #define TYPE(Class,Base)
+-#define NON_CANONICAL_TYPE(Class,Base) case Type::Class:
++#define NON_CANONICAL_TYPE(Class,Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("didn't expect a non-canonical type here");
+ 
+ #define TYPE(Class,Base)
+-#define DEPENDENT_TYPE(Class,Base) case Type::Class:
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class,Base) case Type::Class:
++#define DEPENDENT_TYPE(Class,Base) case Type_clang::Class:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class,Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     // Treat instantiation-dependent types as external.
+     assert(T->isInstantiationDependentType());
+@@ -4585,13 +4585,13 @@ bool Type_clang::hasUnnamedOrLocalType() const {
+ LinkageInfo LinkageComputer::computeTypeLinkageInfo(const Type_clang *T) {
+   switch (T->getTypeClass()) {
+ #define TYPE(Class,Base)
+-#define NON_CANONICAL_TYPE(Class,Base) case Type::Class:
++#define NON_CANONICAL_TYPE(Class,Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("didn't expect a non-canonical type here");
+ 
+ #define TYPE(Class,Base)
+-#define DEPENDENT_TYPE(Class,Base) case Type::Class:
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class,Base) case Type::Class:
++#define DEPENDENT_TYPE(Class,Base) case Type_clang::Class:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class,Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     // Treat instantiation-dependent types as external.
+     assert(T->isInstantiationDependentType());
+@@ -4702,7 +4702,7 @@ bool Type_clang::canHaveNullability(bool ResultIfUnknown) const {
+   switch (type->getTypeClass()) {
+   // We'll only see canonical types here.
+ #define NON_CANONICAL_TYPE(Class, Parent)       \
+-  case Type::Class:                             \
++  case Type_clang::Class:                             \
+     llvm_unreachable("non-canonical type");
+ #define TYPE(Class, Parent)
+ #include "clang/AST/TypeNodes.inc"
+diff --git a/src/clang/lib/AST/TypePrinter.cpp b/src/clang/lib/AST/TypePrinter.cpp
+index bfb1f9c..d098d0c 100644
+--- a/src/clang/lib/AST/TypePrinter.cpp
++++ b/src/clang/lib/AST/TypePrinter.cpp
+@@ -352,7 +352,7 @@ void TypePrinter::printBefore(const Type_clang *T,Qualifiers Quals, raw_ostream
+ 
+   switch (T->getTypeClass()) {
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+-#define TYPE(CLASS, PARENT) case Type::CLASS: \
++#define TYPE(CLASS, PARENT) case Type_clang::CLASS: \
+     print##CLASS##Before(cast<CLANG_NODE_NAME(CLASS##Type)>(T), OS); \
+     break;
+ #include "clang/AST/TypeNodes.inc"
+@@ -378,7 +378,7 @@ void TypePrinter::printAfter(QualType t, raw_ostream &OS) {
+ void TypePrinter::printAfter(const Type_clang *T, Qualifiers Quals, raw_ostream &OS) {
+   switch (T->getTypeClass()) {
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+-#define TYPE(CLASS, PARENT) case Type::CLASS: \
++#define TYPE(CLASS, PARENT) case Type_clang::CLASS: \
+     print##CLASS##After(cast<CLANG_NODE_NAME(CLASS##Type)>(T), OS); \
+     break;
+ #include "clang/AST/TypeNodes.inc"
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.cpp b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+index 1497354..cbb0711 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.cpp
++++ b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+@@ -3744,7 +3744,7 @@ llvm::DIType *CGDebugInfo::CreateTypeNode(QualType Ty, llvm::DIFile *Unit) {
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+ #define NON_CANONICAL_TYPE(Class, Base)
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("Dependent types cannot show up in debug information");
+ 
+diff --git a/src/clang/lib/CodeGen/CodeGenFunction.cpp b/src/clang/lib/CodeGen/CodeGenFunction.cpp
+index 7c89b47..dae0474 100644
+--- a/src/clang/lib/CodeGen/CodeGenFunction.cpp
++++ b/src/clang/lib/CodeGen/CodeGenFunction.cpp
+@@ -256,9 +256,9 @@ TypeEvaluationKind CodeGenFunction::getEvaluationKind(QualType type) {
+     switch (type->getTypeClass()) {
+ #define TYPE(name, parent)
+ #define ABSTRACT_TYPE(name, parent)
+-#define NON_CANONICAL_TYPE(name, parent) case Type::name:
+-#define DEPENDENT_TYPE(name, parent) case Type::name:
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(name, parent) case Type::name:
++#define NON_CANONICAL_TYPE(name, parent) case Type_clang::name:
++#define DEPENDENT_TYPE(name, parent) case Type_clang::name:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(name, parent) case Type_clang::name:
+ #include "clang/AST/TypeNodes.inc"
+       llvm_unreachable("non-canonical or dependent type in IR-generation");
+ 
+@@ -2367,7 +2367,7 @@ void CodeGenFunction::EmitVariablyModifiedType(QualType type) {
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+ #define NON_CANONICAL_TYPE(Class, Base)
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base)
+ #include "clang/AST/TypeNodes.inc"
+       llvm_unreachable("unexpected dependent type!");
+diff --git a/src/clang/lib/CodeGen/CodeGenTypes.cpp b/src/clang/lib/CodeGen/CodeGenTypes.cpp
+index 7b3b834..b55d6ab 100644
+--- a/src/clang/lib/CodeGen/CodeGenTypes.cpp
++++ b/src/clang/lib/CodeGen/CodeGenTypes.cpp
+@@ -383,9 +383,9 @@ llvm::Type *CodeGenTypes::ConvertType(QualType T) {
+   case Type_clang::Record: // Handled above.
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+-#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define NON_CANONICAL_TYPE(Class, Base) case Type_clang::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("Non-canonical or dependent types aren't possible.");
+ 
+diff --git a/src/clang/lib/CodeGen/ItaniumCXXABI.cpp b/src/clang/lib/CodeGen/ItaniumCXXABI.cpp
+index e4a7497..0e58811 100644
+--- a/src/clang/lib/CodeGen/ItaniumCXXABI.cpp
++++ b/src/clang/lib/CodeGen/ItaniumCXXABI.cpp
+@@ -3835,9 +3835,9 @@ void ItaniumRTTIBuilder::BuildVTablePointer(const Type_clang *Ty) {
+   switch (Ty->getTypeClass()) {
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
+-#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
++#define NON_CANONICAL_TYPE(Class, Base) case Type_clang::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("Non-canonical and dependent types shouldn't get here");
+ 
+@@ -4109,9 +4109,9 @@ llvm::Constant *ItaniumRTTIBuilder::BuildTypeInfo(
+   switch (Ty->getTypeClass()) {
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
+-#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
++#define NON_CANONICAL_TYPE(Class, Base) case Type_clang::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("Non-canonical and dependent types shouldn't get here");
+ 
+diff --git a/src/clang/lib/Sema/SemaExpr.cpp b/src/clang/lib/Sema/SemaExpr.cpp
+index 8093fc6..86db278 100644
+--- a/src/clang/lib/Sema/SemaExpr.cpp
++++ b/src/clang/lib/Sema/SemaExpr.cpp
+@@ -4381,7 +4381,7 @@ static void captureVariablyModifiedType(ASTContext &Context, QualType T,
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+ #define NON_CANONICAL_TYPE(Class, Base)
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base)
+ #include "clang/AST/TypeNodes.inc"
+       T = QualType();
+diff --git a/src/clang/lib/Sema/SemaLookup.cpp b/src/clang/lib/Sema/SemaLookup.cpp
+index 7ba9e6c..59fb781 100644
+--- a/src/clang/lib/Sema/SemaLookup.cpp
++++ b/src/clang/lib/Sema/SemaLookup.cpp
+@@ -3071,9 +3071,9 @@ addAssociatedClassesAndNamespaces(AssociatedLookup &Result, QualType Ty) {
+     switch (T->getTypeClass()) {
+ 
+ #define TYPE(Class, Base)
+-#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+-#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+-#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
++#define DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
++#define NON_CANONICAL_TYPE(Class, Base) case Type_clang::Class:
++#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type_clang::Class:
+ #define ABSTRACT_TYPE(Class, Base)
+ #include "clang/AST/TypeNodes.inc"
+       // T is canonical.  We can also ignore dependent types because
+diff --git a/src/clang/lib/Sema/SemaTemplateDeduction.cpp b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+index 6894c29..9dbc6f1 100644
+--- a/src/clang/lib/Sema/SemaTemplateDeduction.cpp
++++ b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+@@ -1764,7 +1764,7 @@ static TemplateDeductionResult DeduceTemplateArgumentsByTypeMatch(
+   switch (P.getCanonicalType()->getTypeClass()) {
+     // Non-canonical types cannot appear here.
+ #define NON_CANONICAL_TYPE(Class, Base) \
+-  case Type::Class: llvm_unreachable("deducing non-canonical type: " #Class);
++  case Type_clang::Class: llvm_unreachable("deducing non-canonical type: " #Class);
+ #define TYPE(Class, Base)
+ #include "clang/AST/TypeNodes.inc"
+ 
+@@ -6645,7 +6645,7 @@ MarkUsedTemplateParameters(ASTContext &Ctx, QualType T,
+ #define TYPE(Class, Base)
+ #define ABSTRACT_TYPE(Class, Base)
+ #define DEPENDENT_TYPE(Class, Base)
+-#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
++#define NON_CANONICAL_TYPE(Class, Base) case Type_clang::Class:
+ #include "clang/AST/TypeNodes.inc"
+     break;
+   }
+diff --git a/src/clang/lib/Serialization/ASTReader.cpp b/src/clang/lib/Serialization/ASTReader.cpp
+index 083c428..5c93643 100644
+--- a/src/clang/lib/Serialization/ASTReader.cpp
++++ b/src/clang/lib/Serialization/ASTReader.cpp
+@@ -6679,7 +6679,7 @@ ASTReader::RecordLocation ASTReader::TypeCursorForIndex(TypeID ID) {
+ static std::optional<Type_clang::TypeClass> getTypeClassForCode(TypeCode code) {
+   switch (code) {
+ #define TYPE_BIT_CODE(CLASS_ID, CODE_ID, CODE_VALUE) \
+-  case TYPE_##CODE_ID: return Type::CLASS_ID;
++  case TYPE_##CODE_ID: return Type_clang::CLASS_ID;
+ #include "clang/Serialization/TypeBitCodes.def"
+   default:
+     return std::nullopt;
+diff --git a/src/clang/lib/Serialization/ASTWriter.cpp b/src/clang/lib/Serialization/ASTWriter.cpp
+index 617a0dd..3267486 100644
+--- a/src/clang/lib/Serialization/ASTWriter.cpp
++++ b/src/clang/lib/Serialization/ASTWriter.cpp
+@@ -155,7 +155,7 @@ static std::string bytes(const std::vector<bool> &V) {
+ static TypeCode getTypeCodeForTypeClass(Type_clang::TypeClass id) {
+   switch (id) {
+ #define TYPE_BIT_CODE(CLASS_ID, CODE_ID, CODE_VALUE) \
+-  case Type::CLASS_ID: return TYPE_##CODE_ID;
++  case Type_clang::CLASS_ID: return TYPE_##CODE_ID;
+ #include "clang/Serialization/TypeBitCodes.def"
+   case Type_clang::Builtin:
+     llvm_unreachable("shouldn't be serializing a builtin type this way");
+diff --git a/src/clang/tools/libclang/CXType.cpp b/src/clang/tools/libclang/CXType.cpp
+index 612e71c..ef6d0cd 100644
+--- a/src/clang/tools/libclang/CXType.cpp
++++ b/src/clang/tools/libclang/CXType.cpp
+@@ -88,7 +88,7 @@ static CXTypeKind GetTypeKind(QualType T) {
+   if (!TP)
+     return CXType_Invalid;
+ 
+-#define TKCASE(K) case Type::K: return CXType_##K
++#define TKCASE(K) case Type_clang::K: return CXType_##K
+   switch (TP->getTypeClass()) {
+     case Type_clang::Builtin:
+       return GetBuiltinTypeKind(cast<BuiltinType>(TP));

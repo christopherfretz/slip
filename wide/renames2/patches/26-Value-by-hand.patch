@@ -1,0 +1,35 @@
+From 5eccfb1cf212d67dde345d197c6f6850f67485a9 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:46 -0500
+Subject: [PATCH] Value is called Value_clang: by hand, in macro bodies
+
+---
+ src/clang/include/clang/Interpreter/Value.h | 2 +-
+ src/clang/lib/Interpreter/Value.cpp         | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/clang/include/clang/Interpreter/Value.h b/src/clang/include/clang/Interpreter/Value.h
+index 184736e..942d48d 100644
+--- a/src/clang/include/clang/Interpreter/Value.h
++++ b/src/clang/include/clang/Interpreter/Value.h
+@@ -165,7 +165,7 @@ protected:
+     default:
+       return T();
+ #define X(type, name)                                                          \
+-  case Value::K_##name:                                                        \
++  case Value_clang::K_##name:                                                        \
+     return (T)Data.m_##name;
+       REPL_BUILTIN_TYPES
+ #undef X
+diff --git a/src/clang/lib/Interpreter/Value.cpp b/src/clang/lib/Interpreter/Value.cpp
+index 6a680c7..534bf4a 100644
+--- a/src/clang/lib/Interpreter/Value.cpp
++++ b/src/clang/lib/Interpreter/Value.cpp
+@@ -114,7 +114,7 @@ static Value_clang::Kind ConvertQualTypeToKind(const ASTContext &Ctx, QualType Q
+     return Value_clang::K_Unspecified;
+ #define X(type, name)                                                          \
+   case BuiltinType::name:                                                      \
+-    return Value::K_##name;
++    return Value_clang::K_##name;
+     REPL_BUILTIN_TYPES
+ #undef X
+   }

@@ -1,0 +1,773 @@
+From 1f8dea045b79dcbce015d0e857dd103643a91fa0 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:32 -0500
+Subject: [PATCH] The macros of the node lists ask for the class of a node by
+ CLANG_NODE_NAME
+
+---
+ src/clang/include/clang/AST/ASTFwd.h          |  6 ++--
+ src/clang/include/clang/AST/ASTTypeTraits.h   |  2 +-
+ .../include/clang/AST/RecursiveASTVisitor.h   | 28 +++++++++----------
+ src/clang/include/clang/AST/StmtVisitor.h     |  2 +-
+ src/clang/include/clang/AST/Type.h            | 11 ++++----
+ src/clang/include/clang/AST/TypeVisitor.h     |  4 +--
+ src/clang/include/clang/Basic/NodeNames.h     | 23 +++++++++++++++
+ src/clang/lib/AST/ASTContext.cpp              |  8 +++---
+ src/clang/lib/AST/ASTDiagnostic.cpp           |  2 +-
+ src/clang/lib/AST/ASTImporter.cpp             |  2 +-
+ .../lib/AST/ASTStructuralEquivalence.cpp      | 10 +++----
+ src/clang/lib/AST/Expr.cpp                    |  2 +-
+ src/clang/lib/AST/ExprConstant.cpp            |  2 +-
+ src/clang/lib/AST/ItaniumMangle.cpp           |  4 +--
+ src/clang/lib/AST/MicrosoftMangle.cpp         |  4 +--
+ src/clang/lib/AST/Stmt.cpp                    | 20 ++++++-------
+ src/clang/lib/AST/StmtPrinter.cpp             |  2 +-
+ src/clang/lib/AST/StmtProfile.cpp             |  2 +-
+ src/clang/lib/AST/Type.cpp                    | 16 +++++------
+ src/clang/lib/AST/TypePrinter.cpp             |  8 +++---
+ src/clang/lib/Analysis/CloneDetection.cpp     |  4 +--
+ src/clang/lib/Sema/SemaTemplate.cpp           |  6 ++--
+ src/clang/lib/Sema/TreeTransform.h            |  8 +++---
+ src/clang/lib/Serialization/ASTReaderStmt.cpp |  2 +-
+ src/clang/lib/Serialization/ASTWriterStmt.cpp |  2 +-
+ .../unittests/AST/DataCollectionTest.cpp      |  2 +-
+ 26 files changed, 104 insertions(+), 78 deletions(-)
+ create mode 100644 src/clang/include/clang/Basic/NodeNames.h
+
+diff --git a/src/clang/include/clang/AST/ASTFwd.h b/src/clang/include/clang/AST/ASTFwd.h
+index 8823663..eb65ef2 100644
+--- a/src/clang/include/clang/AST/ASTFwd.h
++++ b/src/clang/include/clang/AST/ASTFwd.h
+@@ -14,16 +14,18 @@
+ #ifndef LLVM_CLANG_AST_ASTFWD_H
+ #define LLVM_CLANG_AST_ASTFWD_H
+ 
++#include "clang/Basic/NodeNames.h"
++
+ namespace clang {
+ 
+ class Decl;
+ #define DECL(DERIVED, BASE) class DERIVED##Decl;
+ #include "clang/AST/DeclNodes.inc"
+ class Stmt;
+-#define STMT(DERIVED, BASE) class DERIVED;
++#define STMT(DERIVED, BASE) class CLANG_NODE_NAME(DERIVED);
+ #include "clang/AST/StmtNodes.inc"
+ class Type;
+-#define TYPE(DERIVED, BASE) class DERIVED##Type;
++#define TYPE(DERIVED, BASE) class CLANG_NODE_NAME(DERIVED##Type);
+ #include "clang/AST/TypeNodes.inc"
+ class CXXCtorInitializer;
+ class OMPClause;
+diff --git a/src/clang/include/clang/AST/ASTTypeTraits.h b/src/clang/include/clang/AST/ASTTypeTraits.h
+index 3988a15..24b7d8c 100644
+--- a/src/clang/include/clang/AST/ASTTypeTraits.h
++++ b/src/clang/include/clang/AST/ASTTypeTraits.h
+@@ -202,7 +202,7 @@ private:
+ };
+ 
+ #define KIND_TO_KIND_ID(Class)                                                 \
+-  template <> struct ASTNodeKind::KindToKindId<Class> {                        \
++  template <> struct ASTNodeKind::KindToKindId<CLANG_NODE_NAME(Class)> {                        \
+     static const NodeKindId Id = NKI_##Class;                                  \
+   };
+ KIND_TO_KIND_ID(CXXCtorInitializer)
+diff --git a/src/clang/include/clang/AST/RecursiveASTVisitor.h b/src/clang/include/clang/AST/RecursiveASTVisitor.h
+index e3c0cb4..a3d1308 100644
+--- a/src/clang/include/clang/AST/RecursiveASTVisitor.h
++++ b/src/clang/include/clang/AST/RecursiveASTVisitor.h
+@@ -350,8 +350,8 @@ private:
+                  decltype(&RecursiveASTVisitor::Traverse##NAME),               \
+                  decltype(&Derived::Traverse##NAME)>::value,                   \
+              Derived &, RecursiveASTVisitor &>>(*this)                         \
+-             .Traverse##NAME(static_cast<CLASS *>(VAR), QUEUE)                 \
+-       : getDerived().Traverse##NAME(static_cast<CLASS *>(VAR)))
++             .Traverse##NAME(static_cast<CLANG_NODE_NAME(CLASS) *>(VAR), QUEUE)                 \
++       : getDerived().Traverse##NAME(static_cast<CLANG_NODE_NAME(CLASS) *>(VAR)))
+ 
+ // Try to traverse the given statement, or enqueue it if we're performing data
+ // recursion in the middle of traversing another statement. Can only be called
+@@ -366,7 +366,7 @@ public:
+ // Declare Traverse*() for all concrete Stmt classes.
+ #define ABSTRACT_STMT(STMT)
+ #define STMT(CLASS, PARENT) \
+-  bool Traverse##CLASS(CLASS *S, DataRecursionQueue *Queue = nullptr);
++  bool Traverse##CLASS(CLANG_NODE_NAME(CLASS) *S, DataRecursionQueue *Queue = nullptr);
+ #include "clang/AST/StmtNodes.inc"
+   // The above header #undefs ABSTRACT_STMT and STMT upon exit.
+ 
+@@ -374,12 +374,12 @@ public:
+   bool WalkUpFromStmt(Stmt *S) { return getDerived().VisitStmt(S); }
+   bool VisitStmt(Stmt *S) { return true; }
+ #define STMT(CLASS, PARENT)                                                    \
+-  bool WalkUpFrom##CLASS(CLASS *S) {                                           \
++  bool WalkUpFrom##CLASS(CLANG_NODE_NAME(CLASS) *S) {                                           \
+     TRY_TO(WalkUpFrom##PARENT(S));                                             \
+     TRY_TO(Visit##CLASS(S));                                                   \
+     return true;                                                               \
+   }                                                                            \
+-  bool Visit##CLASS(CLASS *S) { return true; }
++  bool Visit##CLASS(CLANG_NODE_NAME(CLASS) *S) { return true; }
+ #include "clang/AST/StmtNodes.inc"
+ 
+ // ---- Methods on Types ----
+@@ -387,7 +387,7 @@ public:
+ 
+ // Declare Traverse*() for all concrete Type classes.
+ #define ABSTRACT_TYPE(CLASS, BASE)
+-#define TYPE(CLASS, BASE) bool Traverse##CLASS##Type(CLASS##Type *T);
++#define TYPE(CLASS, BASE) bool Traverse##CLASS##Type(CLANG_NODE_NAME(CLASS##Type) *T);
+ #include "clang/AST/TypeNodes.inc"
+   // The above header #undefs ABSTRACT_TYPE and TYPE upon exit.
+ 
+@@ -395,12 +395,12 @@ public:
+   bool WalkUpFromType(Type *T) { return getDerived().VisitType(T); }
+   bool VisitType(Type *T) { return true; }
+ #define TYPE(CLASS, BASE)                                                      \
+-  bool WalkUpFrom##CLASS##Type(CLASS##Type *T) {                               \
++  bool WalkUpFrom##CLASS##Type(CLANG_NODE_NAME(CLASS##Type) *T) {                               \
+     TRY_TO(WalkUpFrom##BASE(T));                                               \
+     TRY_TO(Visit##CLASS##Type(T));                                             \
+     return true;                                                               \
+   }                                                                            \
+-  bool Visit##CLASS##Type(CLASS##Type *T) { return true; }
++  bool Visit##CLASS##Type(CLANG_NODE_NAME(CLASS##Type) *T) { return true; }
+ #include "clang/AST/TypeNodes.inc"
+ 
+ // ---- Methods on TypeLocs ----
+@@ -630,7 +630,7 @@ bool RecursiveASTVisitor<Derived>::PostVisitStmt(Stmt *S) {
+   case Stmt::CLASS##Class:                                                     \
+     if (::clang::detail::isSameMethod(&RecursiveASTVisitor::Traverse##CLASS,   \
+                                       &Derived::Traverse##CLASS)) {            \
+-      TRY_TO(WalkUpFrom##CLASS(static_cast<CLASS *>(S)));                      \
++      TRY_TO(WalkUpFrom##CLASS(static_cast<CLANG_NODE_NAME(CLASS) *>(S)));                      \
+     }                                                                          \
+     break;
+ #define INITLISTEXPR(CLASS, PARENT)                                            \
+@@ -703,7 +703,7 @@ bool RecursiveASTVisitor<Derived>::TraverseType(QualType T) {
+ #define TYPE(CLASS, BASE)                                                      \
+   case Type::CLASS:                                                            \
+     return getDerived().Traverse##CLASS##Type(                                 \
+-        static_cast<CLASS##Type *>(const_cast<Type *>(T.getTypePtr())));
++        static_cast<CLANG_NODE_NAME(CLASS##Type) *>(const_cast<Type *>(T.getTypePtr())));
+ #include "clang/AST/TypeNodes.inc"
+   }
+ 
+@@ -975,7 +975,7 @@ RecursiveASTVisitor<Derived>::TraverseLambdaCapture(LambdaExpr *LE,
+ // This macro makes available a variable T, the passed-in type.
+ #define DEF_TRAVERSE_TYPE(TYPE, CODE)                                          \
+   template <typename Derived>                                                  \
+-  bool RecursiveASTVisitor<Derived>::Traverse##TYPE(TYPE *T) {                 \
++  bool RecursiveASTVisitor<Derived>::Traverse##TYPE(CLANG_NODE_NAME(TYPE) *T) {                 \
+     if (!getDerived().shouldTraversePostOrder())                               \
+       TRY_TO(WalkUpFrom##TYPE(T));                                             \
+     { CODE; }                                                                  \
+@@ -1208,13 +1208,13 @@ DEF_TRAVERSE_TYPE(DependentBitIntType,
+     if (!getDerived().shouldTraversePostOrder()) {                             \
+       TRY_TO(WalkUpFrom##TYPE##Loc(TL));                                       \
+       if (getDerived().shouldWalkTypesOfTypeLocs())                            \
+-        TRY_TO(WalkUpFrom##TYPE(const_cast<TYPE *>(TL.getTypePtr())));         \
++        TRY_TO(WalkUpFrom##TYPE(const_cast<CLANG_NODE_NAME(TYPE) *>(TL.getTypePtr())));         \
+     }                                                                          \
+     { CODE; }                                                                  \
+     if (getDerived().shouldTraversePostOrder()) {                              \
+       TRY_TO(WalkUpFrom##TYPE##Loc(TL));                                       \
+       if (getDerived().shouldWalkTypesOfTypeLocs())                            \
+-        TRY_TO(WalkUpFrom##TYPE(const_cast<TYPE *>(TL.getTypePtr())));         \
++        TRY_TO(WalkUpFrom##TYPE(const_cast<CLANG_NODE_NAME(TYPE) *>(TL.getTypePtr())));         \
+     }                                                                          \
+     return true;                                                               \
+   }
+@@ -2362,7 +2362,7 @@ DEF_TRAVERSE_DECL(ImplicitConceptSpecializationDecl, {
+ #define DEF_TRAVERSE_STMT(STMT, CODE)                                          \
+   template <typename Derived>                                                  \
+   bool RecursiveASTVisitor<Derived>::Traverse##STMT(                           \
+-      STMT *S, DataRecursionQueue *Queue) {                                    \
++      CLANG_NODE_NAME(STMT) *S, DataRecursionQueue *Queue) {                                    \
+     bool ShouldVisitChildren = true;                                           \
+     bool ReturnValue = true;                                                   \
+     if (!getDerived().shouldTraversePostOrder())                               \
+diff --git a/src/clang/include/clang/AST/StmtVisitor.h b/src/clang/include/clang/AST/StmtVisitor.h
+index 990aa2d..bae00ef 100644
+--- a/src/clang/include/clang/AST/StmtVisitor.h
++++ b/src/clang/include/clang/AST/StmtVisitor.h
+@@ -36,7 +36,7 @@ template<template <typename> class Ptr, typename ImplClass, typename RetTy=void,
+          class... ParamTys>
+ class StmtVisitorBase {
+ public:
+-#define PTR(CLASS) typename Ptr<CLASS>::type
++#define PTR(CLASS) typename Ptr<CLANG_NODE_NAME(CLASS)>::type
+ #define DISPATCH(NAME, CLASS) \
+   return static_cast<ImplClass*>(this)->Visit ## NAME( \
+     static_cast<PTR(CLASS)>(S), std::forward<ParamTys>(P)...)
+diff --git a/src/clang/include/clang/AST/Type.h b/src/clang/include/clang/AST/Type.h
+index 6053207..a9788b9 100644
+--- a/src/clang/include/clang/AST/Type.h
++++ b/src/clang/include/clang/AST/Type.h
+@@ -29,6 +29,7 @@
+ #include "clang/Basic/Linkage.h"
+ #include "clang/Basic/PartialDiagnostic.h"
+ #include "clang/Basic/PointerAuthOptions.h"
++#include "clang/Basic/NodeNames.h"
+ #include "clang/Basic/SourceLocation.h"
+ #include "clang/Basic/Specifiers.h"
+ #include "clang/Basic/Visibility.h"
+@@ -139,7 +140,7 @@ class UsingShadowDecl;
+ using CanQualType = CanQual<Type>;
+ 
+ // Provide forward declarations for all of the *Type classes.
+-#define TYPE(Class, Base) class Class##Type;
++#define TYPE(Class, Base) class CLANG_NODE_NAME(Class##Type);
+ #include "clang/AST/TypeNodes.inc"
+ 
+ /// Pointer-authentication qualifiers.
+@@ -2987,11 +2988,11 @@ template <> const CountAttributedType *Type::getAs() const;
+ // worry about preserving child type decoration.
+ #define TYPE(Class, Base)
+ #define LEAF_TYPE(Class) \
+-template <> inline const Class##Type *Type::getAs() const { \
+-  return dyn_cast<Class##Type>(CanonicalType); \
++template <> inline const CLANG_NODE_NAME(Class##Type) *Type::getAs() const { \
++  return dyn_cast<CLANG_NODE_NAME(Class##Type)>(CanonicalType); \
+ } \
+-template <> inline const Class##Type *Type::castAs() const { \
+-  return cast<Class##Type>(CanonicalType); \
++template <> inline const CLANG_NODE_NAME(Class##Type) *Type::castAs() const { \
++  return cast<CLANG_NODE_NAME(Class##Type)>(CanonicalType); \
+ }
+ #include "clang/AST/TypeNodes.inc"
+ 
+diff --git a/src/clang/include/clang/AST/TypeVisitor.h b/src/clang/include/clang/AST/TypeVisitor.h
+index 1730183..70f39f0 100644
+--- a/src/clang/include/clang/AST/TypeVisitor.h
++++ b/src/clang/include/clang/AST/TypeVisitor.h
+@@ -19,7 +19,7 @@ namespace clang {
+ 
+ #define DISPATCH(CLASS) \
+   return static_cast<ImplClass*>(this)-> \
+-           Visit##CLASS(static_cast<const CLASS*>(T))
++           Visit##CLASS(static_cast<const CLANG_NODE_NAME(CLASS)*>(T))
+ 
+ /// An operation on a type.
+ ///
+@@ -77,7 +77,7 @@ public:
+ 
+   // If the implementation chooses not to implement a certain visit method, fall
+   // back on superclass.
+-#define TYPE(CLASS, PARENT) RetTy Visit##CLASS##Type(const CLASS##Type *T) { \
++#define TYPE(CLASS, PARENT) RetTy Visit##CLASS##Type(const CLANG_NODE_NAME(CLASS##Type) *T) { \
+   DISPATCH(PARENT);                                                          \
+ }
+ #include "clang/AST/TypeNodes.inc"
+diff --git a/src/clang/include/clang/Basic/NodeNames.h b/src/clang/include/clang/Basic/NodeNames.h
+new file mode 100644
+index 0000000..576e100
+--- /dev/null
++++ b/src/clang/include/clang/Basic/NodeNames.h
+@@ -0,0 +1,23 @@
++//===--- NodeNames.h - Class names of the node lists ------------*- C++ -*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++///
++/// \file
++/// CLANG_NODE_NAME(Name) is the name of the class that StmtNodes.inc and
++/// TypeNodes.inc call Name. It is Name, except for the classes that have a
++/// CLANG_NODE_IS_ line below.
++///
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_CLANG_BASIC_NODENAMES_H
++#define LLVM_CLANG_BASIC_NODENAMES_H
++
++#define CLANG_NODE_NAME_2(Ignored, Name, ...) Name
++#define CLANG_NODE_NAME_1(...) CLANG_NODE_NAME_2(__VA_ARGS__)
++#define CLANG_NODE_NAME(Name) CLANG_NODE_NAME_1(CLANG_NODE_IS_##Name, Name, ~)
++
++#endif // LLVM_CLANG_BASIC_NODENAMES_H
+diff --git a/src/clang/lib/AST/ASTContext.cpp b/src/clang/lib/AST/ASTContext.cpp
+index 3fccb27..0697779 100644
+--- a/src/clang/lib/AST/ASTContext.cpp
++++ b/src/clang/lib/AST/ASTContext.cpp
+@@ -971,10 +971,10 @@ void ASTContext::PrintStats() const {
+ #define TYPE(Name, Parent)                                              \
+   if (counts[Idx])                                                      \
+     llvm::errs() << "    " << counts[Idx] << " " << #Name               \
+-                 << " types, " << sizeof(Name##Type) << " each "        \
+-                 << "(" << counts[Idx] * sizeof(Name##Type)             \
++                 << " types, " << sizeof(CLANG_NODE_NAME(Name##Type)) << " each "        \
++                 << "(" << counts[Idx] * sizeof(CLANG_NODE_NAME(Name##Type))             \
+                  << " bytes)\n";                                        \
+-  TotalBytes += counts[Idx] * sizeof(Name##Type);                       \
++  TotalBytes += counts[Idx] * sizeof(CLANG_NODE_NAME(Name##Type));                       \
+   ++Idx;
+ #define ABSTRACT_TYPE(Name, Parent)
+ #include "clang/AST/TypeNodes.inc"
+@@ -1923,7 +1923,7 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
+ #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base)                       \
+   case Type::Class:                                                            \
+   assert(!T->isDependentType() && "should not see dependent types here");      \
+-  return getTypeInfo(cast<Class##Type>(T)->desugar().getTypePtr());
++  return getTypeInfo(cast<CLANG_NODE_NAME(Class##Type)>(T)->desugar().getTypePtr());
+ #include "clang/AST/TypeNodes.inc"
+     llvm_unreachable("Should not see dependent types");
+ 
+diff --git a/src/clang/lib/AST/ASTDiagnostic.cpp b/src/clang/lib/AST/ASTDiagnostic.cpp
+index 0680ff5..cecd831 100644
+--- a/src/clang/lib/AST/ASTDiagnostic.cpp
++++ b/src/clang/lib/AST/ASTDiagnostic.cpp
+@@ -178,7 +178,7 @@ QualType clang::desugarForDiagnostic(ASTContext &Context, QualType QT,
+ #define ABSTRACT_TYPE(Class, Base)
+ #define TYPE(Class, Base) \
+ case Type::Class: { \
+-const Class##Type *CTy = cast<Class##Type>(Ty); \
++const CLANG_NODE_NAME(Class##Type) *CTy = cast<CLANG_NODE_NAME(Class##Type)>(Ty); \
+ if (CTy->isSugared()) { \
+ IsSugar = true; \
+ Underlying = CTy->desugar(); \
+diff --git a/src/clang/lib/AST/ASTImporter.cpp b/src/clang/lib/AST/ASTImporter.cpp
+index e95992b..f0b6d41 100644
+--- a/src/clang/lib/AST/ASTImporter.cpp
++++ b/src/clang/lib/AST/ASTImporter.cpp
+@@ -369,7 +369,7 @@ namespace clang {
+     // Importing types
+     ExpectedType VisitType(const Type *T);
+ #define TYPE(Class, Base)                                                    \
+-    ExpectedType Visit##Class##Type(const Class##Type *T);
++    ExpectedType Visit##Class##Type(const CLANG_NODE_NAME(Class##Type) *T);
+ #include "clang/AST/TypeNodes.inc"
+ 
+     // Importing declarations
+diff --git a/src/clang/lib/AST/ASTStructuralEquivalence.cpp b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+index 37555c3..a5ad9b2 100644
+--- a/src/clang/lib/AST/ASTStructuralEquivalence.cpp
++++ b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+@@ -411,9 +411,9 @@ class StmtComparer {
+   // the TraverseStmt overload for 'BinaryOperator' calls the TraverseStmt
+   // overload of 'Expr' which then calls the overload for 'Stmt'.
+ #define STMT(CLASS, PARENT)                                                    \
+-  bool TraverseStmt(const CLASS *S1, const CLASS *S2) {                        \
+-    if (!TraverseStmt(static_cast<const PARENT *>(S1),                         \
+-                      static_cast<const PARENT *>(S2)))                        \
++  bool TraverseStmt(const CLANG_NODE_NAME(CLASS) *S1, const CLANG_NODE_NAME(CLASS) *S2) {                        \
++    if (!TraverseStmt(static_cast<const CLANG_NODE_NAME(PARENT) *>(S1),                         \
++                      static_cast<const CLANG_NODE_NAME(PARENT) *>(S2)))                        \
+       return false;                                                            \
+     return IsStmtEquivalent(S1, S2);                                           \
+   }
+@@ -439,8 +439,8 @@ public:
+       llvm_unreachable("Can't traverse NoStmtClass");
+ #define STMT(CLASS, PARENT)                                                    \
+   case Stmt::StmtClass::CLASS##Class:                                          \
+-    return TraverseStmt(static_cast<const CLASS *>(S1),                        \
+-                        static_cast<const CLASS *>(S2));
++    return TraverseStmt(static_cast<const CLANG_NODE_NAME(CLASS) *>(S1),                        \
++                        static_cast<const CLANG_NODE_NAME(CLASS) *>(S2));
+ #define ABSTRACT_STMT(S)
+ #include "clang/AST/StmtNodes.inc"
+     }
+diff --git a/src/clang/lib/AST/Expr.cpp b/src/clang/lib/AST/Expr.cpp
+index 9d5b816..56b891b 100644
+--- a/src/clang/lib/AST/Expr.cpp
++++ b/src/clang/lib/AST/Expr.cpp
+@@ -281,7 +281,7 @@ SourceLocation Expr::getExprLoc() const {
+ #define STMT(type, base) \
+   case Stmt::type##Class: break;
+ #define EXPR(type, base) \
+-  case Stmt::type##Class: return getExprLocImpl<type>(this, &type::getExprLoc);
++  case Stmt::type##Class: return getExprLocImpl<CLANG_NODE_NAME(type)>(this, &CLANG_NODE_NAME(type)::getExprLoc);
+ #include "clang/AST/StmtNodes.inc"
+   }
+   llvm_unreachable("unknown expression kind");
+diff --git a/src/clang/lib/AST/ExprConstant.cpp b/src/clang/lib/AST/ExprConstant.cpp
+index 5e57b5e..868b113 100644
+--- a/src/clang/lib/AST/ExprConstant.cpp
++++ b/src/clang/lib/AST/ExprConstant.cpp
+@@ -7514,7 +7514,7 @@ class BufferToAPValueConverter {
+     switch (Can->getTypeClass()) {
+ #define TYPE(Class, Base)                                                      \
+   case Type::Class:                                                            \
+-    return visit(cast<Class##Type>(Can.getTypePtr()), Offset);
++    return visit(cast<CLANG_NODE_NAME(Class##Type)>(Can.getTypePtr()), Offset);
+ #define ABSTRACT_TYPE(Class, Base)
+ #define NON_CANONICAL_TYPE(Class, Base)                                        \
+   case Type::Class:                                                            \
+diff --git a/src/clang/lib/AST/ItaniumMangle.cpp b/src/clang/lib/AST/ItaniumMangle.cpp
+index 521f691..7cc2dfa 100644
+--- a/src/clang/lib/AST/ItaniumMangle.cpp
++++ b/src/clang/lib/AST/ItaniumMangle.cpp
+@@ -567,7 +567,7 @@ private:
+   // Declare manglers for every type class.
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+ #define NON_CANONICAL_TYPE(CLASS, PARENT)
+-#define TYPE(CLASS, PARENT) void mangleType(const CLASS##Type *T);
++#define TYPE(CLASS, PARENT) void mangleType(const CLANG_NODE_NAME(CLASS##Type) *T);
+ #include "clang/AST/TypeNodes.inc"
+ 
+   void mangleType(const TagType*);
+@@ -3010,7 +3010,7 @@ void CXXNameMangler::mangleType(QualType T) {
+       return;
+ #define TYPE(CLASS, PARENT) \
+     case Type::CLASS: \
+-      mangleType(static_cast<const CLASS##Type*>(ty)); \
++      mangleType(static_cast<const CLANG_NODE_NAME(CLASS##Type)*>(ty)); \
+       break;
+ #include "clang/AST/TypeNodes.inc"
+     }
+diff --git a/src/clang/lib/AST/MicrosoftMangle.cpp b/src/clang/lib/AST/MicrosoftMangle.cpp
+index a8bf15b..7f5becd 100644
+--- a/src/clang/lib/AST/MicrosoftMangle.cpp
++++ b/src/clang/lib/AST/MicrosoftMangle.cpp
+@@ -441,7 +441,7 @@ private:
+   // Declare manglers for every type class.
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+ #define NON_CANONICAL_TYPE(CLASS, PARENT)
+-#define TYPE(CLASS, PARENT) void mangleType(const CLASS##Type *T, \
++#define TYPE(CLASS, PARENT) void mangleType(const CLANG_NODE_NAME(CLASS##Type) *T, \
+                                             Qualifiers Quals, \
+                                             SourceRange Range);
+ #include "clang/AST/TypeNodes.inc"
+@@ -2519,7 +2519,7 @@ void MicrosoftCXXNameMangler::mangleType(QualType T, SourceRange Range,
+     return;
+ #define TYPE(CLASS, PARENT) \
+   case Type::CLASS: \
+-    mangleType(cast<CLASS##Type>(ty), Quals, Range); \
++    mangleType(cast<CLANG_NODE_NAME(CLASS##Type)>(ty), Quals, Range); \
+     break;
+ #include "clang/AST/TypeNodes.inc"
+ #undef ABSTRACT_TYPE
+diff --git a/src/clang/lib/AST/Stmt.cpp b/src/clang/lib/AST/Stmt.cpp
+index b74e8e3..7e4dfd2 100644
+--- a/src/clang/lib/AST/Stmt.cpp
++++ b/src/clang/lib/AST/Stmt.cpp
+@@ -65,7 +65,7 @@ static StmtClassNameTable &getStmtInfoTableEntry(Stmt::StmtClass E) {
+ #define ABSTRACT_STMT(STMT)
+ #define STMT(CLASS, PARENT) \
+   StmtClassInfo[(unsigned)Stmt::CLASS##Class].Name = #CLASS;    \
+-  StmtClassInfo[(unsigned)Stmt::CLASS##Class].Size = sizeof(CLASS);
++  StmtClassInfo[(unsigned)Stmt::CLASS##Class].Size = sizeof(CLANG_NODE_NAME(CLASS));
+ #include "clang/AST/StmtNodes.inc"
+ 
+   return StmtClassInfo[E];
+@@ -84,7 +84,7 @@ const char *Stmt::getStmtClassName() const {
+ // should be used instead. If absolutely needed an exception can still be added
+ // here by defining the appropriate macro (but please don't do this).
+ #define STMT(CLASS, PARENT) \
+-  static_assert(!std::is_polymorphic<CLASS>::value, \
++  static_assert(!std::is_polymorphic<CLANG_NODE_NAME(CLASS)>::value, \
+                 #CLASS " should not be polymorphic!");
+ #include "clang/AST/StmtNodes.inc"
+ 
+@@ -92,7 +92,7 @@ const char *Stmt::getStmtClassName() const {
+ // Statements and expressions are allocated with the BumpPtrAllocator from
+ // ASTContext and therefore their destructor is not executed.
+ #define STMT(CLASS, PARENT)                                                    \
+-  static_assert(std::is_trivially_destructible<CLASS>::value,                  \
++  static_assert(std::is_trivially_destructible<CLANG_NODE_NAME(CLASS)>::value,                  \
+                 #CLASS " should be trivially destructible!");
+ // FIXME: InitListExpr is not trivially destructible due to its ASTVector.
+ #define INITLISTEXPR(CLASS, PARENT)
+@@ -278,9 +278,9 @@ LLVM_ATTRIBUTE_UNUSED
+ static inline void check_implementations() {
+ #define ABSTRACT_STMT(type)
+ #define STMT(type, base)                                                       \
+-  ASSERT_IMPLEMENTS_children(type);                                            \
+-  ASSERT_IMPLEMENTS_getBeginLoc(type);                                         \
+-  ASSERT_IMPLEMENTS_getEndLoc(type);
++  ASSERT_IMPLEMENTS_children(CLANG_NODE_NAME(type));                                            \
++  ASSERT_IMPLEMENTS_getBeginLoc(CLANG_NODE_NAME(type));                                         \
++  ASSERT_IMPLEMENTS_getEndLoc(CLANG_NODE_NAME(type));
+ #include "clang/AST/StmtNodes.inc"
+ }
+ 
+@@ -290,7 +290,7 @@ Stmt::child_range Stmt::children() {
+ #define ABSTRACT_STMT(type)
+ #define STMT(type, base) \
+   case Stmt::type##Class: \
+-    return static_cast<type*>(this)->children();
++    return static_cast<CLANG_NODE_NAME(type)*>(this)->children();
+ #include "clang/AST/StmtNodes.inc"
+   }
+   llvm_unreachable("unknown statement kind!");
+@@ -329,7 +329,7 @@ SourceRange Stmt::getSourceRange() const {
+ #define ABSTRACT_STMT(type)
+ #define STMT(type, base) \
+   case Stmt::type##Class: \
+-    return getSourceRangeImpl<type>(this, &type::getSourceRange);
++    return getSourceRangeImpl<CLANG_NODE_NAME(type)>(this, &CLANG_NODE_NAME(type)::getSourceRange);
+ #include "clang/AST/StmtNodes.inc"
+   }
+   llvm_unreachable("unknown statement kind!");
+@@ -341,7 +341,7 @@ SourceLocation Stmt::getBeginLoc() const {
+ #define ABSTRACT_STMT(type)
+ #define STMT(type, base)                                                       \
+   case Stmt::type##Class:                                                      \
+-    return static_cast<const type *>(this)->getBeginLoc();
++    return static_cast<const CLANG_NODE_NAME(type) *>(this)->getBeginLoc();
+ #include "clang/AST/StmtNodes.inc"
+   }
+   llvm_unreachable("unknown statement kind");
+@@ -353,7 +353,7 @@ SourceLocation Stmt::getEndLoc() const {
+ #define ABSTRACT_STMT(type)
+ #define STMT(type, base)                                                       \
+   case Stmt::type##Class:                                                      \
+-    return static_cast<const type *>(this)->getEndLoc();
++    return static_cast<const CLANG_NODE_NAME(type) *>(this)->getEndLoc();
+ #include "clang/AST/StmtNodes.inc"
+   }
+   llvm_unreachable("unknown statement kind");
+diff --git a/src/clang/lib/AST/StmtPrinter.cpp b/src/clang/lib/AST/StmtPrinter.cpp
+index 69e0b76..a9d6f45 100644
+--- a/src/clang/lib/AST/StmtPrinter.cpp
++++ b/src/clang/lib/AST/StmtPrinter.cpp
+@@ -162,7 +162,7 @@ namespace {
+ 
+ #define ABSTRACT_STMT(CLASS)
+ #define STMT(CLASS, PARENT) \
+-    void Visit##CLASS(CLASS *Node);
++    void Visit##CLASS(CLANG_NODE_NAME(CLASS) *Node);
+ #include "clang/AST/StmtNodes.inc"
+   };
+ 
+diff --git a/src/clang/lib/AST/StmtProfile.cpp b/src/clang/lib/AST/StmtProfile.cpp
+index 89d2a42..de83e76 100644
+--- a/src/clang/lib/AST/StmtProfile.cpp
++++ b/src/clang/lib/AST/StmtProfile.cpp
+@@ -46,7 +46,7 @@ namespace {
+ 
+     virtual void HandleStmtClass(Stmt::StmtClass SC) = 0;
+ 
+-#define STMT(Node, Base) void Visit##Node(const Node *S);
++#define STMT(Node, Base) void Visit##Node(const CLANG_NODE_NAME(Node) *S);
+ #include "clang/AST/StmtNodes.inc"
+ 
+     /// Visit a declaration that is referenced within an expression
+diff --git a/src/clang/lib/AST/Type.cpp b/src/clang/lib/AST/Type.cpp
+index dd45bab..4e72e50 100644
+--- a/src/clang/lib/AST/Type.cpp
++++ b/src/clang/lib/AST/Type.cpp
+@@ -461,7 +461,7 @@ QualType QualType::getSingleStepDesugaredTypeImpl(QualType type,
+ // instead. If absolutely needed an exception can still be added here by
+ // defining the appropriate macro (but please don't do this).
+ #define TYPE(CLASS, BASE) \
+-  static_assert(!std::is_polymorphic<CLASS##Type>::value, \
++  static_assert(!std::is_polymorphic<CLANG_NODE_NAME(CLASS##Type)>::value, \
+                 #CLASS "Type should not be polymorphic!");
+ #include "clang/AST/TypeNodes.inc"
+ 
+@@ -469,7 +469,7 @@ QualType QualType::getSingleStepDesugaredTypeImpl(QualType type,
+ // allocated with the BumpPtrAllocator from ASTContext and therefore
+ // their destructor is not executed.
+ #define TYPE(CLASS, BASE)                                                      \
+-  static_assert(std::is_trivially_destructible<CLASS##Type>::value,            \
++  static_assert(std::is_trivially_destructible<CLANG_NODE_NAME(CLASS##Type)>::value,            \
+                 #CLASS "Type should be trivially destructible!");
+ #include "clang/AST/TypeNodes.inc"
+ 
+@@ -478,7 +478,7 @@ QualType Type::getLocallyUnqualifiedSingleStepDesugaredType() const {
+ #define ABSTRACT_TYPE(Class, Parent)
+ #define TYPE(Class, Parent) \
+   case Type::Class: { \
+-    const auto *ty = cast<Class##Type>(this); \
++    const auto *ty = cast<CLANG_NODE_NAME(Class##Type)>(this); \
+     if (!ty->isSugared()) return QualType(ty, 0); \
+     return ty->desugar(); \
+   }
+@@ -497,7 +497,7 @@ SplitQualType QualType::getSplitDesugaredType(QualType T) {
+ #define ABSTRACT_TYPE(Class, Parent)
+ #define TYPE(Class, Parent) \
+     case Type::Class: { \
+-      const auto *Ty = cast<Class##Type>(CurTy); \
++      const auto *Ty = cast<CLANG_NODE_NAME(Class##Type)>(CurTy); \
+       if (!Ty->isSugared()) \
+         return SplitQualType(Ty, Qs); \
+       Cur = Ty->desugar(); \
+@@ -526,7 +526,7 @@ SplitQualType QualType::getSplitUnqualifiedTypeImpl(QualType type) {
+ #define ABSTRACT_TYPE(Class, Parent)
+ #define TYPE(Class, Parent) \
+     case Type::Class: { \
+-      const auto *ty = cast<Class##Type>(split.Ty); \
++      const auto *ty = cast<CLANG_NODE_NAME(Class##Type)>(split.Ty); \
+       if (!ty->isSugared()) goto done; \
+       next = ty->desugar(); \
+       break; \
+@@ -565,7 +565,7 @@ template<typename T> static const T *getAsSugar(const Type *Cur) {
+ #define ABSTRACT_TYPE(Class, Parent)
+ #define TYPE(Class, Parent) \
+     case Type::Class: { \
+-      const auto *Ty = cast<Class##Type>(Cur); \
++      const auto *Ty = cast<CLANG_NODE_NAME(Class##Type)>(Cur); \
+       if (!Ty->isSugared()) return 0; \
+       Cur = Ty->desugar().getTypePtr(); \
+       break; \
+@@ -610,7 +610,7 @@ const Type *Type::getUnqualifiedDesugaredType() const {
+ #define ABSTRACT_TYPE(Class, Parent)
+ #define TYPE(Class, Parent) \
+     case Class: { \
+-      const auto *Ty = cast<Class##Type>(Cur); \
++      const auto *Ty = cast<CLANG_NODE_NAME(Class##Type)>(Cur); \
+       if (!Ty->isSugared()) return Cur; \
+       Cur = Ty->desugar().getTypePtr(); \
+       break; \
+@@ -945,7 +945,7 @@ public:
+   // there are dependent types, so skip dependent types.
+ #define TYPE(Class, Base)
+ #define DEPENDENT_TYPE(Class, Base) \
+-  QualType Visit##Class##Type(const Class##Type *T) { return QualType(T, 0); }
++  QualType Visit##Class##Type(const CLANG_NODE_NAME(Class##Type) *T) { return QualType(T, 0); }
+ #include "clang/AST/TypeNodes.inc"
+ 
+ #define TRIVIAL_TYPE_CLASS(Class) \
+diff --git a/src/clang/lib/AST/TypePrinter.cpp b/src/clang/lib/AST/TypePrinter.cpp
+index ffec3ef..b73cb24 100644
+--- a/src/clang/lib/AST/TypePrinter.cpp
++++ b/src/clang/lib/AST/TypePrinter.cpp
+@@ -138,8 +138,8 @@ public:
+   void printFunctionAfter(const FunctionType::ExtInfo &Info, raw_ostream &OS);
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+ #define TYPE(CLASS, PARENT)                                                    \
+-  void print##CLASS##Before(const CLASS##Type *T, raw_ostream &OS);            \
+-  void print##CLASS##After(const CLASS##Type *T, raw_ostream &OS);
++  void print##CLASS##Before(const CLANG_NODE_NAME(CLASS##Type) *T, raw_ostream &OS);            \
++  void print##CLASS##After(const CLANG_NODE_NAME(CLASS##Type) *T, raw_ostream &OS);
+ #include "clang/AST/TypeNodes.inc"
+ 
+ private:
+@@ -353,7 +353,7 @@ void TypePrinter::printBefore(const Type *T,Qualifiers Quals, raw_ostream &OS) {
+   switch (T->getTypeClass()) {
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+ #define TYPE(CLASS, PARENT) case Type::CLASS: \
+-    print##CLASS##Before(cast<CLASS##Type>(T), OS); \
++    print##CLASS##Before(cast<CLANG_NODE_NAME(CLASS##Type)>(T), OS); \
+     break;
+ #include "clang/AST/TypeNodes.inc"
+   }
+@@ -379,7 +379,7 @@ void TypePrinter::printAfter(const Type *T, Qualifiers Quals, raw_ostream &OS) {
+   switch (T->getTypeClass()) {
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+ #define TYPE(CLASS, PARENT) case Type::CLASS: \
+-    print##CLASS##After(cast<CLASS##Type>(T), OS); \
++    print##CLASS##After(cast<CLANG_NODE_NAME(CLASS##Type)>(T), OS); \
+     break;
+ #include "clang/AST/TypeNodes.inc"
+   }
+diff --git a/src/clang/lib/Analysis/CloneDetection.cpp b/src/clang/lib/Analysis/CloneDetection.cpp
+index 65ac4ad..5762f97 100644
+--- a/src/clang/lib/Analysis/CloneDetection.cpp
++++ b/src/clang/lib/Analysis/CloneDetection.cpp
+@@ -198,7 +198,7 @@ public:
+ // all parent classes. This uses a template so that custom visit methods by us
+ // take precedence.
+ #define DEF_ADD_DATA(CLASS, CODE)                                              \
+-  template <class = void> void Visit##CLASS(const CLASS *S) {                  \
++  template <class = void> void Visit##CLASS(const CLANG_NODE_NAME(CLASS) *S) {                  \
+     CODE;                                                                      \
+     ConstStmtVisitor<CloneTypeIIStmtDataCollector<T>>::Visit##CLASS(S);        \
+   }
+@@ -207,7 +207,7 @@ public:
+ 
+ // Type II clones ignore variable names and literals, so let's skip them.
+ #define SKIP(CLASS)                                                            \
+-  void Visit##CLASS(const CLASS *S) {                                          \
++  void Visit##CLASS(const CLANG_NODE_NAME(CLASS) *S) {                                          \
+     ConstStmtVisitor<CloneTypeIIStmtDataCollector<T>>::Visit##CLASS(S);        \
+   }
+   SKIP(DeclRefExpr)
+diff --git a/src/clang/lib/Sema/SemaTemplate.cpp b/src/clang/lib/Sema/SemaTemplate.cpp
+index a0ab40e..8038c14 100644
+--- a/src/clang/lib/Sema/SemaTemplate.cpp
++++ b/src/clang/lib/Sema/SemaTemplate.cpp
+@@ -5616,11 +5616,11 @@ namespace {
+     }
+ 
+ #define TYPE(Class, Parent) \
+-    bool Visit##Class##Type(const Class##Type *);
++    bool Visit##Class##Type(const CLANG_NODE_NAME(Class##Type) *);
+ #define ABSTRACT_TYPE(Class, Parent) \
+-    bool Visit##Class##Type(const Class##Type *) { return false; }
++    bool Visit##Class##Type(const CLANG_NODE_NAME(Class##Type) *) { return false; }
+ #define NON_CANONICAL_TYPE(Class, Parent) \
+-    bool Visit##Class##Type(const Class##Type *) { return false; }
++    bool Visit##Class##Type(const CLANG_NODE_NAME(Class##Type) *) { return false; }
+ #include "clang/AST/TypeNodes.inc"
+ 
+     bool VisitTagDecl(const TagDecl *Tag);
+diff --git a/src/clang/lib/Sema/TreeTransform.h b/src/clang/lib/Sema/TreeTransform.h
+index 0ae3935..9bfebc7 100644
+--- a/src/clang/lib/Sema/TreeTransform.h
++++ b/src/clang/lib/Sema/TreeTransform.h
+@@ -807,13 +807,13 @@ public:
+ // amount of stack usage with clang.
+ #define STMT(Node, Parent)                        \
+   LLVM_ATTRIBUTE_NOINLINE \
+-  StmtResult Transform##Node(Node *S);
++  StmtResult Transform##Node(CLANG_NODE_NAME(Node) *S);
+ #define VALUESTMT(Node, Parent)                   \
+   LLVM_ATTRIBUTE_NOINLINE \
+   StmtResult Transform##Node(Node *S, StmtDiscardKind SDK);
+ #define EXPR(Node, Parent)                        \
+   LLVM_ATTRIBUTE_NOINLINE \
+-  ExprResult Transform##Node(Node *E);
++  ExprResult Transform##Node(CLANG_NODE_NAME(Node) *E);
+ #define ABSTRACT_STMT(Stmt)
+ #include "clang/AST/StmtNodes.inc"
+ 
+@@ -4093,7 +4093,7 @@ StmtResult TreeTransform<Derived>::TransformStmt(Stmt *S, StmtDiscardKind SDK) {
+   // Transform individual statement nodes
+   // Pass SDK into statements that can produce a value
+ #define STMT(Node, Parent)                                              \
+-  case Stmt::Node##Class: return getDerived().Transform##Node(cast<Node>(S));
++  case Stmt::Node##Class: return getDerived().Transform##Node(cast<CLANG_NODE_NAME(Node)>(S));
+ #define VALUESTMT(Node, Parent)                                         \
+   case Stmt::Node##Class:                                               \
+     return getDerived().Transform##Node(cast<Node>(S), SDK);
+@@ -4147,7 +4147,7 @@ ExprResult TreeTransform<Derived>::TransformExpr(Expr *E) {
+ #define STMT(Node, Parent) case Stmt::Node##Class: break;
+ #define ABSTRACT_STMT(Stmt)
+ #define EXPR(Node, Parent)                                              \
+-    case Stmt::Node##Class: return getDerived().Transform##Node(cast<Node>(E));
++    case Stmt::Node##Class: return getDerived().Transform##Node(cast<CLANG_NODE_NAME(Node)>(E));
+ #include "clang/AST/StmtNodes.inc"
+   }
+ 
+diff --git a/src/clang/lib/Serialization/ASTReaderStmt.cpp b/src/clang/lib/Serialization/ASTReaderStmt.cpp
+index c1361ef..0c8c9ff 100644
+--- a/src/clang/lib/Serialization/ASTReaderStmt.cpp
++++ b/src/clang/lib/Serialization/ASTReaderStmt.cpp
+@@ -122,7 +122,7 @@ namespace clang {
+ 
+     void VisitStmt(Stmt *S);
+ #define STMT(Type, Base) \
+-    void Visit##Type(Type *);
++    void Visit##Type(CLANG_NODE_NAME(Type) *);
+ #include "clang/AST/StmtNodes.inc"
+   };
+ 
+diff --git a/src/clang/lib/Serialization/ASTWriterStmt.cpp b/src/clang/lib/Serialization/ASTWriterStmt.cpp
+index caa2222..c4c04ae 100644
+--- a/src/clang/lib/Serialization/ASTWriterStmt.cpp
++++ b/src/clang/lib/Serialization/ASTWriterStmt.cpp
+@@ -111,7 +111,7 @@ namespace clang {
+ 
+     void VisitStmt(Stmt *S);
+ #define STMT(Type, Base) \
+-    void Visit##Type(Type *);
++    void Visit##Type(CLANG_NODE_NAME(Type) *);
+ #include "clang/AST/StmtNodes.inc"
+   };
+ }
+diff --git a/src/clang/unittests/AST/DataCollectionTest.cpp b/src/clang/unittests/AST/DataCollectionTest.cpp
+index b732a44..0800696 100644
+--- a/src/clang/unittests/AST/DataCollectionTest.cpp
++++ b/src/clang/unittests/AST/DataCollectionTest.cpp
+@@ -40,7 +40,7 @@ public:
+   }
+ 
+ #define DEF_ADD_DATA(CLASS, CODE)                                              \
+-  template <class Dummy = void> Dummy Visit##CLASS(const CLASS *S) {           \
++  template <class Dummy = void> Dummy Visit##CLASS(const CLANG_NODE_NAME(CLASS) *S) {           \
+     CODE;                                                                      \
+     ConstStmtVisitor<StmtDataCollector>::Visit##CLASS(S);                      \
+   }

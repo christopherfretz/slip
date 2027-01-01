@@ -1,0 +1,2378 @@
+From 2d42a2ed459d9f1742c0d46864be92dfed7597a2 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:40 -0500
+Subject: [PATCH] ArrayType is called ArrayType_clang: the places that Slip's
+ map found
+
+---
+ src/clang/include/clang/AST/ASTContext.h      |  4 +-
+ .../include/clang/AST/ASTNodeTraverser.h      |  2 +-
+ src/clang/include/clang/AST/CanonicalType.h   |  2 +-
+ src/clang/include/clang/AST/JSONNodeDumper.h  |  2 +-
+ src/clang/include/clang/AST/TextNodeDumper.h  |  2 +-
+ src/clang/include/clang/AST/Type.h            | 52 +++++++++----------
+ src/clang/include/clang/AST/TypeLoc.h         |  2 +-
+ .../include/clang/ASTMatchers/ASTMatchers.h   |  4 +-
+ src/clang/include/clang/Sema/Sema.h           |  4 +-
+ src/clang/lib/AST/APValue.cpp                 |  4 +-
+ src/clang/lib/AST/ASTContext.cpp              | 50 +++++++++---------
+ src/clang/lib/AST/ASTDiagnostic.cpp           |  2 +-
+ src/clang/lib/AST/ASTImporter.cpp             |  4 +-
+ .../lib/AST/ASTStructuralEquivalence.cpp      |  8 +--
+ src/clang/lib/AST/DeclPrinter.cpp             |  2 +-
+ src/clang/lib/AST/Expr.cpp                    |  2 +-
+ src/clang/lib/AST/ExprClassification.cpp      |  2 +-
+ src/clang/lib/AST/ExprConstant.cpp            |  4 +-
+ src/clang/lib/AST/Interp/Compiler.cpp         |  2 +-
+ src/clang/lib/AST/Interp/InterpBuiltin.cpp    |  2 +-
+ src/clang/lib/AST/ItaniumMangle.cpp           |  4 +-
+ src/clang/lib/AST/JSONNodeDumper.cpp          |  2 +-
+ src/clang/lib/AST/MicrosoftMangle.cpp         | 12 ++---
+ src/clang/lib/AST/ODRHash.cpp                 |  2 +-
+ src/clang/lib/AST/StmtIterator.cpp            |  2 +-
+ src/clang/lib/AST/TextNodeDumper.cpp          |  2 +-
+ src/clang/lib/AST/Type.cpp                    | 30 +++++------
+ src/clang/lib/AST/TypePrinter.cpp             | 18 +++----
+ .../lib/ASTMatchers/ASTMatchersInternal.cpp   |  4 +-
+ src/clang/lib/Analysis/CFG.cpp                |  6 +--
+ src/clang/lib/Analysis/LiveVariables.cpp      |  2 +-
+ src/clang/lib/Analysis/UnsafeBufferUsage.cpp  |  2 +-
+ src/clang/lib/CodeGen/CGBuiltin.cpp           |  2 +-
+ src/clang/lib/CodeGen/CGCall.cpp              |  2 +-
+ src/clang/lib/CodeGen/CGClass.cpp             |  2 +-
+ src/clang/lib/CodeGen/CGDebugInfo.cpp         |  6 +--
+ src/clang/lib/CodeGen/CGDebugInfo.h           |  2 +-
+ src/clang/lib/CodeGen/CGDecl.cpp              |  4 +-
+ src/clang/lib/CodeGen/CGExpr.cpp              |  2 +-
+ src/clang/lib/CodeGen/CGExprCXX.cpp           |  2 +-
+ src/clang/lib/CodeGen/CGExprConstant.cpp      |  2 +-
+ src/clang/lib/CodeGen/CGNonTrivialStruct.cpp  |  6 +--
+ src/clang/lib/CodeGen/CGObjCMac.cpp           |  4 +-
+ src/clang/lib/CodeGen/CGOpenMPRuntime.cpp     |  6 +--
+ src/clang/lib/CodeGen/CGStmtOpenMP.cpp        |  4 +-
+ src/clang/lib/CodeGen/CodeGenFunction.cpp     |  6 +--
+ src/clang/lib/CodeGen/CodeGenFunction.h       |  4 +-
+ src/clang/lib/CodeGen/CodeGenModule.cpp       |  2 +-
+ src/clang/lib/CodeGen/CodeGenTBAA.cpp         |  2 +-
+ src/clang/lib/CodeGen/Targets/XCore.cpp       |  6 +--
+ .../lib/ExtractAPI/DeclarationFragments.cpp   |  2 +-
+ .../Frontend/Rewrite/RewriteModernObjC.cpp    |  2 +-
+ src/clang/lib/Index/USRGeneration.cpp         |  2 +-
+ src/clang/lib/Sema/SemaBoundsSafety.cpp       |  2 +-
+ src/clang/lib/Sema/SemaChecking.cpp           | 10 ++--
+ src/clang/lib/Sema/SemaDecl.cpp               |  8 +--
+ src/clang/lib/Sema/SemaDeclCXX.cpp            |  2 +-
+ src/clang/lib/Sema/SemaExpr.cpp               | 20 +++----
+ src/clang/lib/Sema/SemaExprCXX.cpp            | 10 ++--
+ src/clang/lib/Sema/SemaExprObjC.cpp           |  2 +-
+ src/clang/lib/Sema/SemaInit.cpp               | 40 +++++++-------
+ src/clang/lib/Sema/SemaLookup.cpp             |  2 +-
+ src/clang/lib/Sema/SemaOpenMP.cpp             |  2 +-
+ src/clang/lib/Sema/SemaOverload.cpp           |  6 +--
+ src/clang/lib/Sema/SemaStmt.cpp               |  4 +-
+ src/clang/lib/Sema/SemaTemplateDeduction.cpp  |  4 +-
+ .../lib/Sema/SemaTemplateInstantiate.cpp      |  2 +-
+ src/clang/lib/Sema/SemaType.cpp               |  4 +-
+ src/clang/lib/Sema/SemaWasm.cpp               |  2 +-
+ src/clang/lib/Sema/TreeTransform.h            |  2 +-
+ .../Checkers/MallocSizeofChecker.cpp          |  2 +-
+ .../Checkers/PaddingChecker.cpp               |  2 +-
+ .../lib/StaticAnalyzer/Core/ExprEngine.cpp    |  8 +--
+ .../lib/StaticAnalyzer/Core/ExprEngineCXX.cpp |  4 +-
+ .../lib/StaticAnalyzer/Core/MemRegion.cpp     |  8 +--
+ .../lib/StaticAnalyzer/Core/RegionStore.cpp   |  8 +--
+ .../lib/StaticAnalyzer/Core/SValBuilder.cpp   |  4 +-
+ src/clang/unittests/AST/ASTTypeTraitsTest.cpp |  2 +-
+ .../unittests/StaticAnalyzer/SValTest.cpp     |  2 +-
+ 79 files changed, 237 insertions(+), 237 deletions(-)
+
+diff --git a/src/clang/include/clang/AST/ASTContext.h b/src/clang/include/clang/AST/ASTContext.h
+index c7c538f..22d1c28 100644
+--- a/src/clang/include/clang/AST/ASTContext.h
++++ b/src/clang/include/clang/AST/ASTContext.h
+@@ -2811,7 +2811,7 @@ public:
+   /// return the Type pointer for the underlying maximally pretty type.  This
+   /// is a member of ASTContext because this may need to do some amount of
+   /// canonicalization, e.g. to move type qualifiers into the element type.
+-  const ArrayType *getAsArrayType(QualType T) const;
++  const ArrayType_clang *getAsArrayType(QualType T) const;
+   const ConstantArrayType *getAsConstantArrayType(QualType T) const {
+     return dyn_cast_or_null<ConstantArrayType>(getAsArrayType(T));
+   }
+@@ -2829,7 +2829,7 @@ public:
+   /// Return the innermost element type of an array type.
+   ///
+   /// For example, will return "int" for int[m][n]
+-  QualType getBaseElementType(const ArrayType *VAT) const;
++  QualType getBaseElementType(const ArrayType_clang *VAT) const;
+ 
+   /// Return the innermost element type of a type (which needn't
+   /// actually be an array type).
+diff --git a/src/clang/include/clang/AST/ASTNodeTraverser.h b/src/clang/include/clang/AST/ASTNodeTraverser.h
+index 616f926..cc08711 100644
+--- a/src/clang/include/clang/AST/ASTNodeTraverser.h
++++ b/src/clang/include/clang/AST/ASTNodeTraverser.h
+@@ -396,7 +396,7 @@ public:
+     Visit(T->getClass());
+     Visit(T->getPointeeType());
+   }
+-  void VisitArrayType(const ArrayType *T) { Visit(T->getElementType()); }
++  void VisitArrayType(const ArrayType_clang *T) { Visit(T->getElementType()); }
+   void VisitVariableArrayType(const VariableArrayType *T) {
+     VisitArrayType(T);
+     Visit(T->getSizeExpr());
+diff --git a/src/clang/include/clang/AST/CanonicalType.h b/src/clang/include/clang/AST/CanonicalType.h
+index dde08f0..825d07a 100644
+--- a/src/clang/include/clang/AST/CanonicalType.h
++++ b/src/clang/include/clang/AST/CanonicalType.h
+@@ -456,7 +456,7 @@ struct CanProxyAdaptor<MemberPointerType>
+ 
+ // CanProxyAdaptors for arrays are intentionally unimplemented because
+ // they are not safe.
+-template<> struct CanProxyAdaptor<ArrayType>;
++template<> struct CanProxyAdaptor<ArrayType_clang>;
+ template<> struct CanProxyAdaptor<ConstantArrayType>;
+ template<> struct CanProxyAdaptor<IncompleteArrayType>;
+ template<> struct CanProxyAdaptor<VariableArrayType>;
+diff --git a/src/clang/include/clang/AST/JSONNodeDumper.h b/src/clang/include/clang/AST/JSONNodeDumper.h
+index e6a249a..03b2618 100644
+--- a/src/clang/include/clang/AST/JSONNodeDumper.h
++++ b/src/clang/include/clang/AST/JSONNodeDumper.h
+@@ -224,7 +224,7 @@ public:
+   void VisitFunctionType(const FunctionType *T);
+   void VisitFunctionProtoType(const FunctionProtoType *T);
+   void VisitRValueReferenceType(const ReferenceType *RT);
+-  void VisitArrayType(const ArrayType *AT);
++  void VisitArrayType(const ArrayType_clang *AT);
+   void VisitConstantArrayType(const ConstantArrayType *CAT);
+   void VisitDependentSizedExtVectorType(const DependentSizedExtVectorType *VT);
+   void VisitVectorType(const VectorType *VT);
+diff --git a/src/clang/include/clang/AST/TextNodeDumper.h b/src/clang/include/clang/AST/TextNodeDumper.h
+index e8755d2..97048c7 100644
+--- a/src/clang/include/clang/AST/TextNodeDumper.h
++++ b/src/clang/include/clang/AST/TextNodeDumper.h
+@@ -323,7 +323,7 @@ public:
+   void VisitRequiresExpr(const RequiresExpr *Node);
+ 
+   void VisitRValueReferenceType(const ReferenceType *T);
+-  void VisitArrayType(const ArrayType *T);
++  void VisitArrayType(const ArrayType_clang *T);
+   void VisitConstantArrayType(const ConstantArrayType *T);
+   void VisitVariableArrayType(const VariableArrayType *T);
+   void VisitDependentSizedArrayType(const DependentSizedArrayType *T);
+diff --git a/src/clang/include/clang/AST/Type.h b/src/clang/include/clang/AST/Type.h
+index a9788b9..e77153f 100644
+--- a/src/clang/include/clang/AST/Type.h
++++ b/src/clang/include/clang/AST/Type.h
+@@ -1888,7 +1888,7 @@ protected:
+   // into Type.
+ 
+   class ArrayTypeBitfields {
+-    friend class ArrayType;
++    friend class ArrayType_clang;
+ 
+     LLVM_PREFERRED_TYPE(TypeBitfields)
+     unsigned : NumTypeBits;
+@@ -2801,7 +2801,7 @@ public:
+ 
+   /// A variant of getAs<> for array types which silently discards
+   /// qualifiers from the outermost type.
+-  const ArrayType *getAsArrayTypeUnsafe() const;
++  const ArrayType_clang *getAsArrayTypeUnsafe() const;
+ 
+   /// Member-template castAs<specific type>.  Look through sugar for
+   /// the underlying instance of \<specific type>.
+@@ -2813,7 +2813,7 @@ public:
+ 
+   /// A variant of castAs<> for array type which silently discards
+   /// qualifiers from the outermost type.
+-  const ArrayType *castAsArrayTypeUnsafe() const;
++  const ArrayType_clang *castAsArrayTypeUnsafe() const;
+ 
+   /// Determine whether this type had the specified attribute applied to it
+   /// (looking through top-level type sugar).
+@@ -3538,7 +3538,7 @@ public:
+ enum class ArraySizeModifier { Normal, Static, Star };
+ 
+ /// Represents an array type, per C99 6.7.5.2 - Array Declarators.
+-class ArrayType : public Type, public llvm::FoldingSetNode {
++class ArrayType_clang : public Type, public llvm::FoldingSetNode {
+ private:
+   /// The element type of the array.
+   QualType ElementType;
+@@ -3546,7 +3546,7 @@ private:
+ protected:
+   friend class ASTContext; // ASTContext creates these.
+ 
+-  ArrayType(TypeClass tc, QualType et, QualType can, ArraySizeModifier sm,
++  ArrayType_clang(TypeClass tc, QualType et, QualType can, ArraySizeModifier sm,
+             unsigned tq, const Expr *sz = nullptr);
+ 
+ public:
+@@ -3576,7 +3576,7 @@ public:
+ /// Represents the canonical version of C arrays with a specified constant size.
+ /// For example, the canonical type for 'int A[4 + 4*100]' is a
+ /// ConstantArrayType where the element type is 'int' and the size is 404.
+-class ConstantArrayType : public ArrayType {
++class ConstantArrayType : public ArrayType_clang {
+   friend class ASTContext; // ASTContext creates these.
+ 
+   struct ExternalSize {
+@@ -3593,7 +3593,7 @@ class ConstantArrayType : public ArrayType {
+ 
+   ConstantArrayType(QualType Et, QualType Can, uint64_t Width, uint64_t Sz,
+                     ArraySizeModifier SM, unsigned TQ)
+-      : ArrayType(ConstantArray, Et, Can, SM, TQ, nullptr), Size(Sz) {
++      : ArrayType_clang(ConstantArray, Et, Can, SM, TQ, nullptr), Size(Sz) {
+     ConstantArrayTypeBits.HasExternalSize = false;
+     ConstantArrayTypeBits.SizeWidth = Width / 8;
+     // The in-structure size stores the size in bytes rather than bits so we
+@@ -3603,7 +3603,7 @@ class ConstantArrayType : public ArrayType {
+ 
+   ConstantArrayType(QualType Et, QualType Can, ExternalSize *SzPtr,
+                     ArraySizeModifier SM, unsigned TQ)
+-      : ArrayType(ConstantArray, Et, Can, SM, TQ, SzPtr->SizeExpr),
++      : ArrayType_clang(ConstantArray, Et, Can, SM, TQ, SzPtr->SizeExpr),
+         SizePtr(SzPtr) {
+     ConstantArrayTypeBits.HasExternalSize = true;
+     ConstantArrayTypeBits.SizeWidth = 0;
+@@ -3619,7 +3619,7 @@ class ConstantArrayType : public ArrayType {
+ 
+ protected:
+   ConstantArrayType(TypeClass Tc, const ConstantArrayType *ATy, QualType Can)
+-      : ArrayType(Tc, ATy->getElementType(), Can, ATy->getSizeModifier(),
++      : ArrayType_clang(Tc, ATy->getElementType(), Can, ATy->getSizeModifier(),
+                   ATy->getIndexTypeQualifiers().getAsOpaqueValue(), nullptr) {
+     ConstantArrayTypeBits.HasExternalSize =
+         ATy->ConstantArrayTypeBits.HasExternalSize;
+@@ -3723,12 +3723,12 @@ public:
+ /// Represents a C array with an unspecified size.  For example 'int A[]' has
+ /// an IncompleteArrayType where the element type is 'int' and the size is
+ /// unspecified.
+-class IncompleteArrayType : public ArrayType {
++class IncompleteArrayType : public ArrayType_clang {
+   friend class ASTContext; // ASTContext creates these.
+ 
+   IncompleteArrayType(QualType et, QualType can,
+                       ArraySizeModifier sm, unsigned tq)
+-      : ArrayType(IncompleteArray, et, can, sm, tq) {}
++      : ArrayType_clang(IncompleteArray, et, can, sm, tq) {}
+ 
+ public:
+   friend class StmtIteratorBase;
+@@ -3767,7 +3767,7 @@ public:
+ ///   ++x;
+ ///   int Z[x];
+ /// }
+-class VariableArrayType : public ArrayType {
++class VariableArrayType : public ArrayType_clang {
+   friend class ASTContext; // ASTContext creates these.
+ 
+   /// An assignment-expression. VLA's are only permitted within
+@@ -3780,7 +3780,7 @@ class VariableArrayType : public ArrayType {
+   VariableArrayType(QualType et, QualType can, Expr *e,
+                     ArraySizeModifier sm, unsigned tq,
+                     SourceRange brackets)
+-      : ArrayType(VariableArray, et, can, sm, tq, e),
++      : ArrayType_clang(VariableArray, et, can, sm, tq, e),
+         SizeExpr((Stmt*) e), Brackets(brackets) {}
+ 
+ public:
+@@ -3821,7 +3821,7 @@ public:
+ /// For these types, we won't actually know what the array bound is
+ /// until template instantiation occurs, at which point this will
+ /// become either a ConstantArrayType or a VariableArrayType.
+-class DependentSizedArrayType : public ArrayType {
++class DependentSizedArrayType : public ArrayType_clang {
+   friend class ASTContext; // ASTContext creates these.
+ 
+   /// An assignment expression that will instantiate to the
+@@ -7814,7 +7814,7 @@ inline bool QualType::isCanonicalAsParam() const {
+     return false;
+ 
+   return !isa<FunctionType>(T) &&
+-         (!isa<ArrayType>(T) || isa<ArrayParameterType>(T));
++         (!isa<ArrayType_clang>(T) || isa<ArrayParameterType>(T));
+ }
+ 
+ inline bool QualType::isConstQualified() const {
+@@ -8066,7 +8066,7 @@ inline bool Type::isMemberDataPointerType() const {
+ }
+ 
+ inline bool Type::isArrayType() const {
+-  return isa<ArrayType>(CanonicalType);
++  return isa<ArrayType_clang>(CanonicalType);
+ }
+ 
+ inline bool Type::isConstantArrayType() const {
+@@ -8469,7 +8469,7 @@ inline bool Type::hasObjCPointerRepresentation() const {
+ 
+ inline const Type *Type::getBaseElementTypeUnsafe() const {
+   const Type *type = this;
+-  while (const ArrayType *arrayType = type->getAsArrayTypeUnsafe())
++  while (const ArrayType_clang *arrayType = type->getAsArrayTypeUnsafe())
+     type = arrayType->getElementType().getTypePtr();
+   return type;
+ }
+@@ -8513,8 +8513,8 @@ inline const StreamingDiagnostic &operator<<(const StreamingDiagnostic &PD,
+ // not try to look through a qualified type to get to an array type.
+ template <typename T>
+ using TypeIsArrayType =
+-    std::integral_constant<bool, std::is_same<T, ArrayType>::value ||
+-                                     std::is_base_of<ArrayType, T>::value>;
++    std::integral_constant<bool, std::is_same<T, ArrayType_clang>::value ||
++                                     std::is_base_of<ArrayType_clang, T>::value>;
+ 
+ // Member-template getAs<specific type>'.
+ template <typename T> const T *Type::getAs() const {
+@@ -8570,18 +8570,18 @@ template <typename T> const T *Type::getAsAdjusted() const {
+   return dyn_cast<T>(Ty);
+ }
+ 
+-inline const ArrayType *Type::getAsArrayTypeUnsafe() const {
++inline const ArrayType_clang *Type::getAsArrayTypeUnsafe() const {
+   // If this is directly an array type, return it.
+-  if (const auto *arr = dyn_cast<ArrayType>(this))
++  if (const auto *arr = dyn_cast<ArrayType_clang>(this))
+     return arr;
+ 
+   // If the canonical form of this type isn't the right kind, reject it.
+-  if (!isa<ArrayType>(CanonicalType))
++  if (!isa<ArrayType_clang>(CanonicalType))
+     return nullptr;
+ 
+   // If this is a typedef for the type, strip the typedef off without
+   // losing all typedef information.
+-  return cast<ArrayType>(getUnqualifiedDesugaredType());
++  return cast<ArrayType_clang>(getUnqualifiedDesugaredType());
+ }
+ 
+ template <typename T> const T *Type::castAs() const {
+@@ -8593,10 +8593,10 @@ template <typename T> const T *Type::castAs() const {
+   return cast<T>(getUnqualifiedDesugaredType());
+ }
+ 
+-inline const ArrayType *Type::castAsArrayTypeUnsafe() const {
++inline const ArrayType_clang *Type::castAsArrayTypeUnsafe() const {
+   assert(isa<ArrayType>(CanonicalType));
+-  if (const auto *arr = dyn_cast<ArrayType>(this)) return arr;
+-  return cast<ArrayType>(getUnqualifiedDesugaredType());
++  if (const auto *arr = dyn_cast<ArrayType_clang>(this)) return arr;
++  return cast<ArrayType_clang>(getUnqualifiedDesugaredType());
+ }
+ 
+ DecayedType::DecayedType(QualType OriginalType, QualType DecayedPtr,
+diff --git a/src/clang/include/clang/AST/TypeLoc.h b/src/clang/include/clang/AST/TypeLoc.h
+index 9f2dff7..810145c 100644
+--- a/src/clang/include/clang/AST/TypeLoc.h
++++ b/src/clang/include/clang/AST/TypeLoc.h
+@@ -1557,7 +1557,7 @@ struct ArrayLocInfo {
+ /// Wrapper for source info for arrays.
+ class ArrayTypeLoc : public ConcreteTypeLoc<UnqualTypeLoc,
+                                             ArrayTypeLoc,
+-                                            ArrayType,
++                                            ArrayType_clang,
+                                             ArrayLocInfo> {
+ public:
+   SourceLocation getLBracketLoc() const {
+diff --git a/src/clang/include/clang/ASTMatchers/ASTMatchers.h b/src/clang/include/clang/ASTMatchers/ASTMatchers.h
+index e2edb0f..fa6b73b 100644
+--- a/src/clang/include/clang/ASTMatchers/ASTMatchers.h
++++ b/src/clang/include/clang/ASTMatchers/ASTMatchers.h
+@@ -7038,7 +7038,7 @@ extern const AstTypeMatcher<BuiltinType> builtinType;
+ /// \endcode
+ /// arrayType()
+ ///   matches "int a[]", "int b[4]" and "int c[a[0]]";
+-extern const AstTypeMatcher<ArrayType> arrayType;
++extern const AstTypeMatcher<ArrayType_clang> arrayType;
+ 
+ /// Matches C99 complex types.
+ ///
+@@ -7077,7 +7077,7 @@ AST_MATCHER(Type, realFloatingPointType) {
+ ///
+ /// Usable as: Matcher<ArrayType>, Matcher<ComplexType>
+ AST_TYPELOC_TRAVERSE_MATCHER_DECL(hasElementType, getElement,
+-                                  AST_POLYMORPHIC_SUPPORTED_TYPES(ArrayType,
++                                  AST_POLYMORPHIC_SUPPORTED_TYPES(ArrayType_clang,
+                                                                   ComplexType));
+ 
+ /// Matches C arrays with a specified constant size.
+diff --git a/src/clang/include/clang/Sema/Sema.h b/src/clang/include/clang/Sema/Sema.h
+index 5948b0a..b2a37d3 100644
+--- a/src/clang/include/clang/Sema/Sema.h
++++ b/src/clang/include/clang/Sema/Sema.h
+@@ -91,7 +91,7 @@ class ASTContext;
+ class ASTMutationListener;
+ class ASTReader;
+ class ASTWriter;
+-class ArrayType;
++class ArrayType_clang;
+ class ParsedAttr;
+ class BindingDecl;
+ class BlockDecl;
+@@ -8680,7 +8680,7 @@ public:
+   llvm::DenseMap<unsigned, CXXDeductionGuideDecl *>
+       AggregateDeductionCandidates;
+ 
+-  bool IsStringInit(Expr *Init, const ArrayType *AT);
++  bool IsStringInit(Expr *Init, const ArrayType_clang *AT);
+ 
+   /// Determine whether we can perform aggregate initialization for the purposes
+   /// of overload resolution.
+diff --git a/src/clang/lib/AST/APValue.cpp b/src/clang/lib/AST/APValue.cpp
+index 318825e..498eefc 100644
+--- a/src/clang/lib/AST/APValue.cpp
++++ b/src/clang/lib/AST/APValue.cpp
+@@ -629,7 +629,7 @@ static double GetApproxValue(const llvm::APFloat &F) {
+ 
+ static bool TryPrintAsStringLiteral(raw_ostream &Out,
+                                     const PrintingPolicy &Policy,
+-                                    const ArrayType *ATy,
++                                    const ArrayType_clang *ATy,
+                                     ArrayRef<APValue> Inits) {
+   if (Inits.empty())
+     return false;
+@@ -866,7 +866,7 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
+     return;
+   }
+   case APValue::Array: {
+-    const ArrayType *AT = Ty->castAsArrayTypeUnsafe();
++    const ArrayType_clang *AT = Ty->castAsArrayTypeUnsafe();
+     unsigned N = getArrayInitializedElts();
+     if (N != 0 && TryPrintAsStringLiteral(Out, Policy, AT,
+                                           {&getArrayInitializedElt(0), N}))
+diff --git a/src/clang/lib/AST/ASTContext.cpp b/src/clang/lib/AST/ASTContext.cpp
+index d3e1015..7dccace 100644
+--- a/src/clang/lib/AST/ASTContext.cpp
++++ b/src/clang/lib/AST/ASTContext.cpp
+@@ -1703,7 +1703,7 @@ CharUnits ASTContext::getDeclAlign(const Decl *D, bool ForAlignof) const {
+     else if (!BaseT->isIncompleteType()) {
+       // Adjust alignments of declarations with array type by the
+       // large-array alignment on the target.
+-      if (const ArrayType *arrayType = getAsArrayType(T)) {
++      if (const ArrayType_clang *arrayType = getAsArrayType(T)) {
+         unsigned MinWidth = Target->getLargeArrayMinWidth();
+         if (!ForAlignof && MinWidth) {
+           if (isa<VariableArrayType>(arrayType))
+@@ -1943,7 +1943,7 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
+     if (const auto *CAT = dyn_cast<ConstantArrayType>(T))
+       Size = CAT->getZExtSize();
+ 
+-    TypeInfo EltInfo = getTypeInfo(cast<ArrayType>(T)->getElementType());
++    TypeInfo EltInfo = getTypeInfo(cast<ArrayType_clang>(T)->getElementType());
+     assert((Size == 0 || EltInfo.Width <= (uint64_t)(-1) / Size) &&
+            "Overflow in array type bit size evaluation");
+     Width = EltInfo.Width * Size;
+@@ -3216,7 +3216,7 @@ static void encodeTypeForFunctionPointerAuth(const ASTContext &Ctx,
+     // width of the array.
+     OS << "A";
+     return encodeTypeForFunctionPointerAuth(
+-        Ctx, OS, cast<ArrayType>(T)->getElementType());
++        Ctx, OS, cast<ArrayType_clang>(T)->getElementType());
+ 
+   case Type::ObjCInterface:
+   case Type::ObjCObject:
+@@ -6426,7 +6426,7 @@ CanQualType ASTContext::getCanonicalParamType(QualType T) const {
+   QualType Result;
+   if (getLangOpts().HLSL && isa<ConstantArrayType>(Ty)) {
+     Result = getArrayParameterType(QualType(Ty, 0));
+-  } else if (isa<ArrayType>(Ty)) {
++  } else if (isa<ArrayType_clang>(Ty)) {
+     Result = getArrayDecayedType(QualType(Ty,0));
+   } else if (isa<FunctionType>(Ty)) {
+     Result = getPointerType(QualType(Ty, 0));
+@@ -6446,7 +6446,7 @@ QualType ASTContext::getUnqualifiedArrayType(QualType type,
+   // We then have to strip that sugar back off with
+   // getUnqualifiedDesugaredType(), which is silly.
+   const auto *AT =
+-      dyn_cast<ArrayType>(splitType.Ty->getUnqualifiedDesugaredType());
++      dyn_cast<ArrayType_clang>(splitType.Ty->getUnqualifiedDesugaredType());
+ 
+   // If we don't have an array, just use the results in splitType.
+   if (!AT) {
+@@ -7081,8 +7081,8 @@ bool ASTContext::isSameEntity(const NamedDecl *X, const NamedDecl *Y) const {
+       // template <typename T> T S<T>::Var[sizeof(T)]; // #2
+       // Only? happens when completing an incomplete array type. In this case
+       // when comparing #1 and #2 we should go through their element type.
+-      const ArrayType *VarXTy = getAsArrayType(VarX->getType());
+-      const ArrayType *VarYTy = getAsArrayType(VarY->getType());
++      const ArrayType_clang *VarXTy = getAsArrayType(VarX->getType());
++      const ArrayType_clang *VarYTy = getAsArrayType(VarY->getType());
+       if (!VarXTy || !VarYTy)
+         return false;
+       if (VarXTy->isIncompleteArrayType() || VarYTy->isIncompleteArrayType())
+@@ -7289,16 +7289,16 @@ ASTContext::getCanonicalNestedNameSpecifier(NestedNameSpecifier *NNS) const {
+   llvm_unreachable("Invalid NestedNameSpecifier::Kind!");
+ }
+ 
+-const ArrayType *ASTContext::getAsArrayType(QualType T) const {
++const ArrayType_clang *ASTContext::getAsArrayType(QualType T) const {
+   // Handle the non-qualified case efficiently.
+   if (!T.hasLocalQualifiers()) {
+     // Handle the common positive case fast.
+-    if (const auto *AT = dyn_cast<ArrayType>(T))
++    if (const auto *AT = dyn_cast<ArrayType_clang>(T))
+       return AT;
+   }
+ 
+   // Handle the common negative case fast.
+-  if (!isa<ArrayType>(T.getCanonicalType()))
++  if (!isa<ArrayType_clang>(T.getCanonicalType()))
+     return nullptr;
+ 
+   // Apply any qualifiers from the array type to the element type.  This
+@@ -7313,7 +7313,7 @@ const ArrayType *ASTContext::getAsArrayType(QualType T) const {
+   Qualifiers qs = split.Quals;
+ 
+   // If we have a simple case, just return now.
+-  const auto *ATy = dyn_cast<ArrayType>(split.Ty);
++  const auto *ATy = dyn_cast<ArrayType_clang>(split.Ty);
+   if (!ATy || qs.empty())
+     return ATy;
+ 
+@@ -7322,17 +7322,17 @@ const ArrayType *ASTContext::getAsArrayType(QualType T) const {
+   QualType NewEltTy = getQualifiedType(ATy->getElementType(), qs);
+ 
+   if (const auto *CAT = dyn_cast<ConstantArrayType>(ATy))
+-    return cast<ArrayType>(getConstantArrayType(NewEltTy, CAT->getSize(),
++    return cast<ArrayType_clang>(getConstantArrayType(NewEltTy, CAT->getSize(),
+                                                 CAT->getSizeExpr(),
+                                                 CAT->getSizeModifier(),
+                                            CAT->getIndexTypeCVRQualifiers()));
+   if (const auto *IAT = dyn_cast<IncompleteArrayType>(ATy))
+-    return cast<ArrayType>(getIncompleteArrayType(NewEltTy,
++    return cast<ArrayType_clang>(getIncompleteArrayType(NewEltTy,
+                                                   IAT->getSizeModifier(),
+                                            IAT->getIndexTypeCVRQualifiers()));
+ 
+   if (const auto *DSAT = dyn_cast<DependentSizedArrayType>(ATy))
+-    return cast<ArrayType>(
++    return cast<ArrayType_clang>(
+                      getDependentSizedArrayType(NewEltTy,
+                                                 DSAT->getSizeExpr(),
+                                                 DSAT->getSizeModifier(),
+@@ -7340,7 +7340,7 @@ const ArrayType *ASTContext::getAsArrayType(QualType T) const {
+                                                 DSAT->getBracketsRange()));
+ 
+   const auto *VAT = cast<VariableArrayType>(ATy);
+-  return cast<ArrayType>(getVariableArrayType(NewEltTy,
++  return cast<ArrayType_clang>(getVariableArrayType(NewEltTy,
+                                               VAT->getSizeExpr(),
+                                               VAT->getSizeModifier(),
+                                               VAT->getIndexTypeCVRQualifiers(),
+@@ -7385,7 +7385,7 @@ QualType ASTContext::getArrayDecayedType(QualType Ty) const {
+   // typedefs in the element type of the array.  This also handles propagation
+   // of type qualifiers from the array type into the element type if present
+   // (C99 6.7.3p8).
+-  const ArrayType *PrettyArrayType = getAsArrayType(Ty);
++  const ArrayType_clang *PrettyArrayType = getAsArrayType(Ty);
+   assert(PrettyArrayType && "Not an array type!");
+ 
+   QualType PtrTy = getPointerType(PrettyArrayType->getElementType());
+@@ -7402,7 +7402,7 @@ QualType ASTContext::getArrayDecayedType(QualType Ty) const {
+   return Result;
+ }
+ 
+-QualType ASTContext::getBaseElementType(const ArrayType *array) const {
++QualType ASTContext::getBaseElementType(const ArrayType_clang *array) const {
+   return getBaseElementType(array->getElementType());
+ }
+ 
+@@ -7410,7 +7410,7 @@ QualType ASTContext::getBaseElementType(QualType type) const {
+   Qualifiers qs;
+   while (true) {
+     SplitQualType split = type.getSplitDesugaredType();
+-    const ArrayType *array = split.Ty->getAsArrayTypeUnsafe();
++    const ArrayType_clang *array = split.Ty->getAsArrayTypeUnsafe();
+     if (!array) break;
+ 
+     type = array->getElementType();
+@@ -8137,7 +8137,7 @@ std::string ASTContext::getObjCEncodingForBlock(const BlockExpr *Expr) const {
+   for (auto *PVDecl : Decl->parameters()) {
+     QualType PType = PVDecl->getOriginalType();
+     if (const auto *AT =
+-            dyn_cast<ArrayType>(PType->getCanonicalTypeInternal())) {
++            dyn_cast<ArrayType_clang>(PType->getCanonicalTypeInternal())) {
+       // Use array's original type only if it has known number of
+       // elements.
+       if (!isa<ConstantArrayType>(AT))
+@@ -8180,7 +8180,7 @@ ASTContext::getObjCEncodingForFunctionDecl(const FunctionDecl *Decl) const {
+   for (auto *PVDecl : Decl->parameters()) {
+     QualType PType = PVDecl->getOriginalType();
+     if (const auto *AT =
+-            dyn_cast<ArrayType>(PType->getCanonicalTypeInternal())) {
++            dyn_cast<ArrayType_clang>(PType->getCanonicalTypeInternal())) {
+       // Use array's original type only if it has known number of
+       // elements.
+       if (!isa<ConstantArrayType>(AT))
+@@ -8251,7 +8251,7 @@ std::string ASTContext::getObjCEncodingForMethodDecl(const ObjCMethodDecl *Decl,
+     const ParmVarDecl *PVDecl = *PI;
+     QualType PType = PVDecl->getOriginalType();
+     if (const auto *AT =
+-            dyn_cast<ArrayType>(PType->getCanonicalTypeInternal())) {
++            dyn_cast<ArrayType_clang>(PType->getCanonicalTypeInternal())) {
+       // Use array's original type only if it has known number of
+       // elements.
+       if (!isa<ConstantArrayType>(AT))
+@@ -8745,7 +8745,7 @@ void ASTContext::getObjCEncodingForTypeImpl(QualType T, std::string &S,
+   case Type::ConstantArray:
+   case Type::IncompleteArray:
+   case Type::VariableArray: {
+-    const auto *AT = cast<ArrayType>(CT);
++    const auto *AT = cast<ArrayType_clang>(CT);
+ 
+     if (isa<IncompleteArrayType>(AT) && !Options.IsStructField()) {
+       // Incomplete arrays are encoded as a pointer to the array element.
+@@ -13060,13 +13060,13 @@ template <class T> static auto *getCommonSizeExpr(ASTContext &Ctx, T *X, T *Y) {
+   return X->getSizeExpr();
+ }
+ 
+-static auto getCommonSizeModifier(const ArrayType *X, const ArrayType *Y) {
++static auto getCommonSizeModifier(const ArrayType_clang *X, const ArrayType_clang *Y) {
+   assert(X->getSizeModifier() == Y->getSizeModifier());
+   return X->getSizeModifier();
+ }
+ 
+-static auto getCommonIndexTypeCVRQualifiers(const ArrayType *X,
+-                                            const ArrayType *Y) {
++static auto getCommonIndexTypeCVRQualifiers(const ArrayType_clang *X,
++                                            const ArrayType_clang *Y) {
+   assert(X->getIndexTypeCVRQualifiers() == Y->getIndexTypeCVRQualifiers());
+   return X->getIndexTypeCVRQualifiers();
+ }
+diff --git a/src/clang/lib/AST/ASTDiagnostic.cpp b/src/clang/lib/AST/ASTDiagnostic.cpp
+index f728527..6c9f771 100644
+--- a/src/clang/lib/AST/ASTDiagnostic.cpp
++++ b/src/clang/lib/AST/ASTDiagnostic.cpp
+@@ -136,7 +136,7 @@ QualType clang::desugarForDiagnostic(ASTContext &Context, QualType QT,
+       }
+     }
+ 
+-    if (const auto *AT = dyn_cast<ArrayType>(Ty)) {
++    if (const auto *AT = dyn_cast<ArrayType_clang>(Ty)) {
+       QualType ElementTy =
+           desugarForDiagnostic(Context, AT->getElementType(), ShouldAKA);
+       if (const auto *CAT = dyn_cast<ConstantArrayType>(AT))
+diff --git a/src/clang/lib/AST/ASTImporter.cpp b/src/clang/lib/AST/ASTImporter.cpp
+index 1eb34f4..9bf2852 100644
+--- a/src/clang/lib/AST/ASTImporter.cpp
++++ b/src/clang/lib/AST/ASTImporter.cpp
+@@ -4505,9 +4505,9 @@ ExpectedDecl ASTNodeImporter::VisitVarDecl(VarDecl *D) {
+           break;
+         }
+ 
+-        const ArrayType *FoundArray
++        const ArrayType_clang *FoundArray
+           = Importer.getToContext().getAsArrayType(FoundVar->getType());
+-        const ArrayType *TArray
++        const ArrayType_clang *TArray
+           = Importer.getToContext().getAsArrayType(D->getType());
+         if (FoundArray && TArray) {
+           if (isa<IncompleteArrayType>(FoundArray) &&
+diff --git a/src/clang/lib/AST/ASTStructuralEquivalence.cpp b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+index f1fa8cd..2265345 100644
+--- a/src/clang/lib/AST/ASTStructuralEquivalence.cpp
++++ b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+@@ -730,8 +730,8 @@ static bool IsStructurallyEquivalent(StructuralEquivalenceContext &Context,
+ /// Determine structural equivalence for the common part of array
+ /// types.
+ static bool IsArrayStructurallyEquivalent(StructuralEquivalenceContext &Context,
+-                                          const ArrayType *Array1,
+-                                          const ArrayType *Array2) {
++                                          const ArrayType_clang *Array1,
++                                          const ArrayType_clang *Array2) {
+   if (!IsStructurallyEquivalent(Context, Array1->getElementType(),
+                                 Array2->getElementType()))
+     return false;
+@@ -908,8 +908,8 @@ static bool IsStructurallyEquivalent(StructuralEquivalenceContext &Context,
+   }
+ 
+   case Type::IncompleteArray:
+-    if (!IsArrayStructurallyEquivalent(Context, cast<ArrayType>(T1),
+-                                       cast<ArrayType>(T2)))
++    if (!IsArrayStructurallyEquivalent(Context, cast<ArrayType_clang>(T1),
++                                       cast<ArrayType_clang>(T2)))
+       return false;
+     break;
+ 
+diff --git a/src/clang/lib/AST/DeclPrinter.cpp b/src/clang/lib/AST/DeclPrinter.cpp
+index 3d8039b..e8c75f7 100644
+--- a/src/clang/lib/AST/DeclPrinter.cpp
++++ b/src/clang/lib/AST/DeclPrinter.cpp
+@@ -162,7 +162,7 @@ static QualType GetBaseType(QualType T) {
+       BaseType = OPT->getPointeeType();
+     else if (const BlockPointerType *BPy = BaseType->getAs<BlockPointerType>())
+       BaseType = BPy->getPointeeType();
+-    else if (const ArrayType *ATy = dyn_cast<ArrayType>(BaseType))
++    else if (const ArrayType_clang *ATy = dyn_cast<ArrayType_clang>(BaseType))
+       BaseType = ATy->getElementType();
+     else if (const FunctionType *FTy = BaseType->getAs<FunctionType>())
+       BaseType = FTy->getReturnType();
+diff --git a/src/clang/lib/AST/Expr.cpp b/src/clang/lib/AST/Expr.cpp
+index 0c265f3..386b779 100644
+--- a/src/clang/lib/AST/Expr.cpp
++++ b/src/clang/lib/AST/Expr.cpp
+@@ -2429,7 +2429,7 @@ void InitListExpr::setArrayFiller(Expr *filler) {
+ bool InitListExpr::isStringLiteralInit() const {
+   if (getNumInits() != 1)
+     return false;
+-  const ArrayType *AT = getType()->getAsArrayTypeUnsafe();
++  const ArrayType_clang *AT = getType()->getAsArrayTypeUnsafe();
+   if (!AT || !AT->getElementType()->isIntegerType())
+     return false;
+   // It is possible for getInit() to return null.
+diff --git a/src/clang/lib/AST/ExprClassification.cpp b/src/clang/lib/AST/ExprClassification.cpp
+index bd42096..6259f64 100644
+--- a/src/clang/lib/AST/ExprClassification.cpp
++++ b/src/clang/lib/AST/ExprClassification.cpp
+@@ -460,7 +460,7 @@ static Cl::Kinds ClassifyInternal(ASTContext &Ctx, const Expr *E) {
+     break;
+ 
+   case Expr::CXXParenListInitExprClass:
+-    if (isa<ArrayType>(E->getType()))
++    if (isa<ArrayType_clang>(E->getType()))
+       return Cl::CL_ArrayTemporary;
+     return Cl::CL_ClassTemporary;
+   }
+diff --git a/src/clang/lib/AST/ExprConstant.cpp b/src/clang/lib/AST/ExprConstant.cpp
+index 04a2f67..8ca4f66 100644
+--- a/src/clang/lib/AST/ExprConstant.cpp
++++ b/src/clang/lib/AST/ExprConstant.cpp
+@@ -204,7 +204,7 @@ namespace {
+ 
+     for (unsigned I = 0, N = Path.size(); I != N; ++I) {
+       if (Type->isArrayType()) {
+-        const ArrayType *AT = Ctx.getAsArrayType(Type);
++        const ArrayType_clang *AT = Ctx.getAsArrayType(Type);
+         Type = AT->getElementType();
+         MostDerivedLength = I + 1;
+         IsArray = true;
+@@ -14140,7 +14140,7 @@ bool IntExprEvaluator::VisitOffsetOfExpr(const OffsetOfExpr *OOE) {
+       APSInt IdxResult;
+       if (!EvaluateInteger(Idx, IdxResult, Info))
+         return false;
+-      const ArrayType *AT = Info.Ctx.getAsArrayType(CurrentType);
++      const ArrayType_clang *AT = Info.Ctx.getAsArrayType(CurrentType);
+       if (!AT)
+         return Error(OOE);
+       CurrentType = AT->getElementType();
+diff --git a/src/clang/lib/AST/Interp/Compiler.cpp b/src/clang/lib/AST/Interp/Compiler.cpp
+index 8c7e65a..ad35ace 100644
+--- a/src/clang/lib/AST/Interp/Compiler.cpp
++++ b/src/clang/lib/AST/Interp/Compiler.cpp
+@@ -1230,7 +1230,7 @@ bool Compiler<Emitter>::VisitImplicitValueInitExpr(
+     return true;
+ 
+   if (QT->isArrayType()) {
+-    const ArrayType *AT = QT->getAsArrayTypeUnsafe();
++    const ArrayType_clang *AT = QT->getAsArrayTypeUnsafe();
+     assert(AT);
+     const auto *CAT = cast<ConstantArrayType>(AT);
+     size_t NumElems = CAT->getZExtSize();
+diff --git a/src/clang/lib/AST/Interp/InterpBuiltin.cpp b/src/clang/lib/AST/Interp/InterpBuiltin.cpp
+index 98928b3..90f9f4e 100644
+--- a/src/clang/lib/AST/Interp/InterpBuiltin.cpp
++++ b/src/clang/lib/AST/Interp/InterpBuiltin.cpp
+@@ -1484,7 +1484,7 @@ bool InterpretOffsetOf(InterpState &S, CodePtr OpPC, const OffsetOfExpr *E,
+       // When generating bytecode, we put all the index expressions as Sint64 on
+       // the stack.
+       int64_t Index = ArrayIndices[ArrayIndex];
+-      const ArrayType *AT = S.getCtx().getAsArrayType(CurrentType);
++      const ArrayType_clang *AT = S.getCtx().getAsArrayType(CurrentType);
+       if (!AT)
+         return false;
+       CurrentType = AT->getElementType();
+diff --git a/src/clang/lib/AST/ItaniumMangle.cpp b/src/clang/lib/AST/ItaniumMangle.cpp
+index a98210b..d742cbd 100644
+--- a/src/clang/lib/AST/ItaniumMangle.cpp
++++ b/src/clang/lib/AST/ItaniumMangle.cpp
+@@ -2980,7 +2980,7 @@ void CXXNameMangler::mangleType(QualType T) {
+ 
+   // If we're mangling a qualified array type, push the qualifiers to
+   // the element type.
+-  if (quals && isa<ArrayType>(T)) {
++  if (quals && isa<ArrayType_clang>(T)) {
+     ty = Context.getASTContext().getAsArrayType(T);
+     quals = Qualifiers();
+ 
+@@ -6257,7 +6257,7 @@ static bool isZeroInitialized(QualType T, const APValue &V) {
+ static QualType getLValueType(ASTContext &Ctx, const APValue &LV) {
+   QualType T = LV.getLValueBase().getType();
+   for (APValue::LValuePathEntry E : LV.getLValuePath()) {
+-    if (const ArrayType *AT = Ctx.getAsArrayType(T))
++    if (const ArrayType_clang *AT = Ctx.getAsArrayType(T))
+       T = AT->getElementType();
+     else if (const FieldDecl *FD =
+                  dyn_cast<FieldDecl>(E.getAsBaseOrMember().getPointer()))
+diff --git a/src/clang/lib/AST/JSONNodeDumper.cpp b/src/clang/lib/AST/JSONNodeDumper.cpp
+index fd64dda..22bc77a 100644
+--- a/src/clang/lib/AST/JSONNodeDumper.cpp
++++ b/src/clang/lib/AST/JSONNodeDumper.cpp
+@@ -677,7 +677,7 @@ void JSONNodeDumper::VisitRValueReferenceType(const ReferenceType *RT) {
+   attributeOnlyIfTrue("spelledAsLValue", RT->isSpelledAsLValue());
+ }
+ 
+-void JSONNodeDumper::VisitArrayType(const ArrayType *AT) {
++void JSONNodeDumper::VisitArrayType(const ArrayType_clang *AT) {
+   switch (AT->getSizeModifier()) {
+   case ArraySizeModifier::Star:
+     JOS.attribute("sizeModifier", "*");
+diff --git a/src/clang/lib/AST/MicrosoftMangle.cpp b/src/clang/lib/AST/MicrosoftMangle.cpp
+index 3023c77..8c5ea7b 100644
+--- a/src/clang/lib/AST/MicrosoftMangle.cpp
++++ b/src/clang/lib/AST/MicrosoftMangle.cpp
+@@ -450,8 +450,8 @@ private:
+ #undef TYPE
+ 
+   void mangleType(const TagDecl *TD);
+-  void mangleDecayedArrayType(const ArrayType *T);
+-  void mangleArrayType(const ArrayType *T);
++  void mangleDecayedArrayType(const ArrayType_clang *T);
++  void mangleArrayType(const ArrayType_clang *T);
+   void mangleFunctionClass(const FunctionDecl *FD);
+   void mangleCallingConvention(CallingConv_clang CC, SourceRange Range);
+   void mangleCallingConvention(const FunctionType *T, SourceRange Range);
+@@ -664,7 +664,7 @@ void MicrosoftCXXNameMangler::mangleVariableEncoding(const VarDecl *VD) {
+       mangleName(MPT->getClass()->getAsCXXRecordDecl());
+     } else
+       mangleQualifiers(Ty->getPointeeType().getQualifiers(), false);
+-  } else if (const ArrayType *AT = getASTContext().getAsArrayType(Ty)) {
++  } else if (const ArrayType_clang *AT = getASTContext().getAsArrayType(Ty)) {
+     // Global arrays are funny, too.
+     mangleDecayedArrayType(AT);
+     if (AT->getElementType()->isArrayType())
+@@ -2464,7 +2464,7 @@ void MicrosoftCXXNameMangler::mangleType(QualType T, SourceRange Range,
+   T = T.getDesugaredType(getASTContext());
+   Qualifiers Quals = T.getLocalQualifiers();
+ 
+-  if (const ArrayType *AT = getASTContext().getAsArrayType(T)) {
++  if (const ArrayType_clang *AT = getASTContext().getAsArrayType(T)) {
+     // If there were any Quals, getAsArrayType() pushed them onto the array
+     // element type.
+     if (QMM == QMM_Mangle)
+@@ -3152,7 +3152,7 @@ void MicrosoftCXXNameMangler::mangleArtificialTagType(
+ // It's supposed to be the other way around, but for some strange reason, it
+ // isn't. Today this behavior is retained for the sole purpose of backwards
+ // compatibility.
+-void MicrosoftCXXNameMangler::mangleDecayedArrayType(const ArrayType *T) {
++void MicrosoftCXXNameMangler::mangleDecayedArrayType(const ArrayType_clang *T) {
+   // This isn't a recursive mangling, so now we have to do it all in this
+   // one call.
+   manglePointerCVQualifiers(T->getElementType().getQualifiers());
+@@ -3174,7 +3174,7 @@ void MicrosoftCXXNameMangler::mangleType(const IncompleteArrayType *T,
+                                          Qualifiers, SourceRange) {
+   llvm_unreachable("Should have been special cased");
+ }
+-void MicrosoftCXXNameMangler::mangleArrayType(const ArrayType *T) {
++void MicrosoftCXXNameMangler::mangleArrayType(const ArrayType_clang *T) {
+   QualType ElementTy(T, 0);
+   SmallVector<llvm::APInt, 3> Dimensions;
+   for (;;) {
+diff --git a/src/clang/lib/AST/ODRHash.cpp b/src/clang/lib/AST/ODRHash.cpp
+index 1301322..1b5a432 100644
+--- a/src/clang/lib/AST/ODRHash.cpp
++++ b/src/clang/lib/AST/ODRHash.cpp
+@@ -946,7 +946,7 @@ public:
+     VisitAdjustedType(T);
+   }
+ 
+-  void VisitArrayType(const ArrayType *T) {
++  void VisitArrayType(const ArrayType_clang *T) {
+     AddQualType(T->getElementType());
+     ID.AddInteger(llvm::to_underlying(T->getSizeModifier()));
+     VisitQualifiers(T->getIndexTypeQualifiers());
+diff --git a/src/clang/lib/AST/StmtIterator.cpp b/src/clang/lib/AST/StmtIterator.cpp
+index 70c8dc9..5360565 100644
+--- a/src/clang/lib/AST/StmtIterator.cpp
++++ b/src/clang/lib/AST/StmtIterator.cpp
+@@ -23,7 +23,7 @@ using namespace clang;
+ // FIXME: Add support for dependent-sized array types in C++?
+ // Does it even make sense to build a CFG for an uninstantiated template?
+ static inline const VariableArrayType *FindVA(const Type* t) {
+-  while (const ArrayType *vt = dyn_cast<ArrayType>(t)) {
++  while (const ArrayType_clang *vt = dyn_cast<ArrayType_clang>(t)) {
+     if (const VariableArrayType *vat = dyn_cast<VariableArrayType>(vt))
+       if (vat->getSizeExpr())
+         return vat;
+diff --git a/src/clang/lib/AST/TextNodeDumper.cpp b/src/clang/lib/AST/TextNodeDumper.cpp
+index 003963b..34faa02 100644
+--- a/src/clang/lib/AST/TextNodeDumper.cpp
++++ b/src/clang/lib/AST/TextNodeDumper.cpp
+@@ -1792,7 +1792,7 @@ void TextNodeDumper::VisitRValueReferenceType(const ReferenceType *T) {
+     OS << " written as lvalue reference";
+ }
+ 
+-void TextNodeDumper::VisitArrayType(const ArrayType *T) {
++void TextNodeDumper::VisitArrayType(const ArrayType_clang *T) {
+   switch (T->getSizeModifier()) {
+   case ArraySizeModifier::Normal:
+     break;
+diff --git a/src/clang/lib/AST/Type.cpp b/src/clang/lib/AST/Type.cpp
+index 0a8efa3..6df08ac 100644
+--- a/src/clang/lib/AST/Type.cpp
++++ b/src/clang/lib/AST/Type.cpp
+@@ -106,7 +106,7 @@ bool QualType::isConstant(QualType T, const ASTContext &Ctx) {
+   if (T.isConstQualified())
+     return true;
+ 
+-  if (const ArrayType *AT = Ctx.getAsArrayType(T))
++  if (const ArrayType_clang *AT = Ctx.getAsArrayType(T))
+     return AT->getElementType().isConstant(Ctx);
+ 
+   return T.getAddressSpace() == LangAS::opencl_constant;
+@@ -136,7 +136,7 @@ QualType::isNonConstantStorage(const ASTContext &Ctx, bool ExcludeCtor,
+ //     - an array type constructed from any dependent type or whose
+ //       size is specified by a constant expression that is
+ //       value-dependent,
+-ArrayType::ArrayType(TypeClass tc, QualType et, QualType can,
++ArrayType_clang::ArrayType_clang(TypeClass tc, QualType et, QualType can,
+                      ArraySizeModifier sm, unsigned tq, const Expr *sz)
+     // Note, we need to check for DependentSizedArrayType explicitly here
+     // because we use a DependentSizedArrayType with no size expression as the
+@@ -244,7 +244,7 @@ DependentSizedArrayType::DependentSizedArrayType(QualType et, QualType can,
+                                                  Expr *e, ArraySizeModifier sm,
+                                                  unsigned tq,
+                                                  SourceRange brackets)
+-    : ArrayType(DependentSizedArray, et, can, sm, tq, e), SizeExpr((Stmt *)e),
++    : ArrayType_clang(DependentSizedArray, et, can, sm, tq, e), SizeExpr((Stmt *)e),
+       Brackets(brackets) {}
+ 
+ void DependentSizedArrayType::Profile(llvm::FoldingSetNodeID &ID,
+@@ -426,16 +426,16 @@ void CountAttributedType::Profile(llvm::FoldingSetNodeID &ID,
+ /// This method should never be used when type qualifiers are meaningful.
+ const Type *Type::getArrayElementTypeNoTypeQual() const {
+   // If this is directly an array type, return it.
+-  if (const auto *ATy = dyn_cast<ArrayType>(this))
++  if (const auto *ATy = dyn_cast<ArrayType_clang>(this))
+     return ATy->getElementType().getTypePtr();
+ 
+   // If the canonical form of this type isn't the right kind, reject it.
+-  if (!isa<ArrayType>(CanonicalType))
++  if (!isa<ArrayType_clang>(CanonicalType))
+     return nullptr;
+ 
+   // If this is a typedef for an array type, strip the typedef off without
+   // losing all typedef information.
+-  return cast<ArrayType>(getUnqualifiedDesugaredType())
++  return cast<ArrayType_clang>(getUnqualifiedDesugaredType())
+     ->getElementType().getTypePtr();
+ }
+ 
+@@ -1954,7 +1954,7 @@ namespace {
+       return Visit(T->getPointeeType());
+     }
+ 
+-    Type *VisitArrayType(const ArrayType *T) {
++    Type *VisitArrayType(const ArrayType_clang *T) {
+       return Visit(T->getElementType());
+     }
+ 
+@@ -2343,7 +2343,7 @@ bool Type::isAggregateType() const {
+     return true;
+   }
+ 
+-  return isa<ArrayType>(CanonicalType);
++  return isa<ArrayType_clang>(CanonicalType);
+ }
+ 
+ /// isConstantSizeType - Return true if this is not a variable sized type,
+@@ -2397,7 +2397,7 @@ bool Type::isIncompleteType(NamedDecl **Def) const {
+     // (C++ [dcl.array]p1).
+     // We don't handle dependent-sized arrays (dependent types are never treated
+     // as incomplete).
+-    return cast<ArrayType>(CanonicalType)->getElementType()
++    return cast<ArrayType_clang>(CanonicalType)->getElementType()
+              ->isIncompleteType(Def);
+   case IncompleteArray:
+     // An array of unknown size is an incomplete type (C99 6.2.5p22).
+@@ -2462,7 +2462,7 @@ bool Type::isWebAssemblyExternrefType() const {
+ }
+ 
+ bool Type::isWebAssemblyTableType() const {
+-  if (const auto *ATy = dyn_cast<ArrayType>(this))
++  if (const auto *ATy = dyn_cast<ArrayType_clang>(this))
+     return ATy->getElementType().isWebAssemblyReferenceType();
+ 
+   if (const auto *PTy = dyn_cast<PointerType>(this))
+@@ -4539,7 +4539,7 @@ static CachedProperties computeCachedProperties(const Type *T) {
+   case Type::IncompleteArray:
+   case Type::VariableArray:
+   case Type::ArrayParameter:
+-    return Cache::get(cast<ArrayType>(T)->getElementType());
++    return Cache::get(cast<ArrayType_clang>(T)->getElementType());
+   case Type::Vector:
+   case Type::ExtVector:
+     return Cache::get(cast<VectorType>(T)->getElementType());
+@@ -4628,7 +4628,7 @@ LinkageInfo LinkageComputer::computeTypeLinkageInfo(const Type *T) {
+   case Type::IncompleteArray:
+   case Type::VariableArray:
+   case Type::ArrayParameter:
+-    return computeTypeLinkageInfo(cast<ArrayType>(T)->getElementType());
++    return computeTypeLinkageInfo(cast<ArrayType_clang>(T)->getElementType());
+   case Type::Vector:
+   case Type::ExtVector:
+     return computeTypeLinkageInfo(cast<VectorType>(T)->getElementType());
+@@ -4914,7 +4914,7 @@ bool Type::isObjCARCImplicitlyUnretainedType() const {
+   const Type *canon = getCanonicalTypeInternal().getTypePtr();
+ 
+   // Walk down to the base type.  We don't care about qualifiers for this.
+-  while (const auto *array = dyn_cast<ArrayType>(canon))
++  while (const auto *array = dyn_cast<ArrayType_clang>(canon))
+     canon = array->getElementType().getTypePtr();
+ 
+   if (const auto *opt = dyn_cast<ObjCObjectPointerType>(canon)) {
+@@ -4960,7 +4960,7 @@ bool Type::isObjCIndirectLifetimeType() const {
+ /// ARC.
+ bool Type::isObjCLifetimeType() const {
+   const Type *type = this;
+-  while (const ArrayType *array = type->getAsArrayTypeUnsafe())
++  while (const ArrayType_clang *array = type->getAsArrayTypeUnsafe())
+     type = array->getElementType().getTypePtr();
+   return type->isObjCRetainableType();
+ }
+@@ -5002,7 +5002,7 @@ bool Type::hasSizedVLAType() const {
+     return ptr->getPointeeType()->hasSizedVLAType();
+   if (const auto *ref = getAs<ReferenceType>())
+     return ref->getPointeeType()->hasSizedVLAType();
+-  if (const ArrayType *arr = getAsArrayTypeUnsafe()) {
++  if (const ArrayType_clang *arr = getAsArrayTypeUnsafe()) {
+     if (isa<VariableArrayType>(arr) &&
+         cast<VariableArrayType>(arr)->getSizeExpr())
+       return true;
+diff --git a/src/clang/lib/AST/TypePrinter.cpp b/src/clang/lib/AST/TypePrinter.cpp
+index b73cb24..50460ab 100644
+--- a/src/clang/lib/AST/TypePrinter.cpp
++++ b/src/clang/lib/AST/TypePrinter.cpp
+@@ -263,7 +263,7 @@ bool TypePrinter::canPrefixQualifiers(const Type *T,
+     case Type::ConstantArray:
+     case Type::IncompleteArray:
+       return canPrefixQualifiers(
+-          cast<ArrayType>(UnderlyingType)->getElementType().getTypePtr(),
++          cast<ArrayType_clang>(UnderlyingType)->getElementType().getTypePtr(),
+           NeedARCStrongQualifier);
+ 
+     case Type::Adjusted:
+@@ -407,7 +407,7 @@ void TypePrinter::printPointerBefore(const PointerType *T, raw_ostream &OS) {
+   printBefore(T->getPointeeType(), OS);
+   // Handle things like 'int (*A)[4];' correctly.
+   // FIXME: this should include vectors, but vectors use attributes I guess.
+-  if (isa<ArrayType>(T->getPointeeType()))
++  if (isa<ArrayType_clang>(T->getPointeeType()))
+     OS << '(';
+   OS << '*';
+ }
+@@ -417,7 +417,7 @@ void TypePrinter::printPointerAfter(const PointerType *T, raw_ostream &OS) {
+   SaveAndRestore NonEmptyPH(HasEmptyPlaceHolder, false);
+   // Handle things like 'int (*A)[4];' correctly.
+   // FIXME: this should include vectors, but vectors use attributes I guess.
+-  if (isa<ArrayType>(T->getPointeeType()))
++  if (isa<ArrayType_clang>(T->getPointeeType()))
+     OS << ')';
+   printAfter(T->getPointeeType(), OS);
+ }
+@@ -451,7 +451,7 @@ void TypePrinter::printLValueReferenceBefore(const LValueReferenceType *T,
+   printBefore(Inner, OS);
+   // Handle things like 'int (&A)[4];' correctly.
+   // FIXME: this should include vectors, but vectors use attributes I guess.
+-  if (isa<ArrayType>(Inner))
++  if (isa<ArrayType_clang>(Inner))
+     OS << '(';
+   OS << '&';
+ }
+@@ -463,7 +463,7 @@ void TypePrinter::printLValueReferenceAfter(const LValueReferenceType *T,
+   QualType Inner = skipTopLevelReferences(T->getPointeeTypeAsWritten());
+   // Handle things like 'int (&A)[4];' correctly.
+   // FIXME: this should include vectors, but vectors use attributes I guess.
+-  if (isa<ArrayType>(Inner))
++  if (isa<ArrayType_clang>(Inner))
+     OS << ')';
+   printAfter(Inner, OS);
+ }
+@@ -476,7 +476,7 @@ void TypePrinter::printRValueReferenceBefore(const RValueReferenceType *T,
+   printBefore(Inner, OS);
+   // Handle things like 'int (&&A)[4];' correctly.
+   // FIXME: this should include vectors, but vectors use attributes I guess.
+-  if (isa<ArrayType>(Inner))
++  if (isa<ArrayType_clang>(Inner))
+     OS << '(';
+   OS << "&&";
+ }
+@@ -488,7 +488,7 @@ void TypePrinter::printRValueReferenceAfter(const RValueReferenceType *T,
+   QualType Inner = skipTopLevelReferences(T->getPointeeTypeAsWritten());
+   // Handle things like 'int (&&A)[4];' correctly.
+   // FIXME: this should include vectors, but vectors use attributes I guess.
+-  if (isa<ArrayType>(Inner))
++  if (isa<ArrayType_clang>(Inner))
+     OS << ')';
+   printAfter(Inner, OS);
+ }
+@@ -500,7 +500,7 @@ void TypePrinter::printMemberPointerBefore(const MemberPointerType *T,
+   printBefore(T->getPointeeType(), OS);
+   // Handle things like 'int (Cls::*A)[4];' correctly.
+   // FIXME: this should include vectors, but vectors use attributes I guess.
+-  if (isa<ArrayType>(T->getPointeeType()))
++  if (isa<ArrayType_clang>(T->getPointeeType()))
+     OS << '(';
+ 
+   PrintingPolicy InnerPolicy(Policy);
+@@ -516,7 +516,7 @@ void TypePrinter::printMemberPointerAfter(const MemberPointerType *T,
+   SaveAndRestore NonEmptyPH(HasEmptyPlaceHolder, false);
+   // Handle things like 'int (Cls::*A)[4];' correctly.
+   // FIXME: this should include vectors, but vectors use attributes I guess.
+-  if (isa<ArrayType>(T->getPointeeType()))
++  if (isa<ArrayType_clang>(T->getPointeeType()))
+     OS << ')';
+   printAfter(T->getPointeeType(), OS);
+ }
+diff --git a/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp b/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
+index 220daa7..e316c89 100644
+--- a/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
++++ b/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
+@@ -1043,7 +1043,7 @@ const internal::VariadicAllOfMatcher<Attr> attr;
+ const internal::VariadicDynCastAllOfMatcher<Stmt, CUDAKernelCallExpr>
+     cudaKernelCallExpr;
+ const AstTypeMatcher<BuiltinType> builtinType;
+-const AstTypeMatcher<ArrayType> arrayType;
++const AstTypeMatcher<ArrayType_clang> arrayType;
+ const AstTypeMatcher<ComplexType> complexType;
+ const AstTypeMatcher<ConstantArrayType> constantArrayType;
+ const AstTypeMatcher<DeducedTemplateSpecializationType>
+@@ -1079,7 +1079,7 @@ const AstTypeMatcher<TemplateTypeParmType> templateTypeParmType;
+ const AstTypeMatcher<InjectedClassNameType> injectedClassNameType;
+ const AstTypeMatcher<DecayedType> decayedType;
+ AST_TYPELOC_TRAVERSE_MATCHER_DEF(hasElementType,
+-                                 AST_POLYMORPHIC_SUPPORTED_TYPES(ArrayType,
++                                 AST_POLYMORPHIC_SUPPORTED_TYPES(ArrayType_clang,
+                                                                  ComplexType));
+ AST_TYPELOC_TRAVERSE_MATCHER_DEF(hasValueType,
+                                  AST_POLYMORPHIC_SUPPORTED_TYPES(AtomicType));
+diff --git a/src/clang/lib/Analysis/CFG.cpp b/src/clang/lib/Analysis/CFG.cpp
+index 0ec142d..28ff2dd 100644
+--- a/src/clang/lib/Analysis/CFG.cpp
++++ b/src/clang/lib/Analysis/CFG.cpp
+@@ -1411,7 +1411,7 @@ bool CFGBuilder::alwaysAdd(const Stmt *stmt) {
+ // FIXME: Add support for dependent-sized array types in C++?
+ // Does it even make sense to build a CFG for an uninstantiated template?
+ static const VariableArrayType *FindVA(const Type *t) {
+-  while (const ArrayType *vt = dyn_cast<ArrayType>(t)) {
++  while (const ArrayType_clang *vt = dyn_cast<ArrayType_clang>(t)) {
+     if (const VariableArrayType *vat = dyn_cast<VariableArrayType>(vt))
+       if (vat->getSizeExpr())
+         return vat;
+@@ -5313,7 +5313,7 @@ CFGImplicitDtor::getDestructorDecl(ASTContext &astContext) const {
+         }
+       }
+ 
+-      while (const ArrayType *arrayType = astContext.getAsArrayType(ty)) {
++      while (const ArrayType_clang *arrayType = astContext.getAsArrayType(ty)) {
+         ty = arrayType->getElementType();
+       }
+ 
+@@ -5343,7 +5343,7 @@ CFGImplicitDtor::getDestructorDecl(ASTContext &astContext) const {
+       const FieldDecl *field = castAs<CFGMemberDtor>().getFieldDecl();
+       QualType ty = field->getType();
+ 
+-      while (const ArrayType *arrayType = astContext.getAsArrayType(ty)) {
++      while (const ArrayType_clang *arrayType = astContext.getAsArrayType(ty)) {
+         ty = arrayType->getElementType();
+       }
+ 
+diff --git a/src/clang/lib/Analysis/LiveVariables.cpp b/src/clang/lib/Analysis/LiveVariables.cpp
+index 0e53afa..172a823 100644
+--- a/src/clang/lib/Analysis/LiveVariables.cpp
++++ b/src/clang/lib/Analysis/LiveVariables.cpp
+@@ -180,7 +180,7 @@ public:
+ 
+ static const VariableArrayType *FindVA(QualType Ty) {
+   const Type *ty = Ty.getTypePtr();
+-  while (const ArrayType *VT = dyn_cast<ArrayType>(ty)) {
++  while (const ArrayType_clang *VT = dyn_cast<ArrayType_clang>(ty)) {
+     if (const VariableArrayType *VAT = dyn_cast<VariableArrayType>(VT))
+       if (VAT->getSizeExpr())
+         return VAT;
+diff --git a/src/clang/lib/Analysis/UnsafeBufferUsage.cpp b/src/clang/lib/Analysis/UnsafeBufferUsage.cpp
+index 7530219..3d6d813 100644
+--- a/src/clang/lib/Analysis/UnsafeBufferUsage.cpp
++++ b/src/clang/lib/Analysis/UnsafeBufferUsage.cpp
+@@ -2663,7 +2663,7 @@ static FixItList fixVarDeclWithArray(const VarDecl *D, const ASTContext &Ctx,
+     const QualType &ArrayEltT = CAT->getElementType();
+     assert(!ArrayEltT.isNull() && "Trying to fix a non-array type variable!");
+     // FIXME: support multi-dimensional arrays
+-    if (isa<clang::ArrayType>(ArrayEltT.getCanonicalType()))
++    if (isa<clang::ArrayType_clang>(ArrayEltT.getCanonicalType()))
+       return {};
+ 
+     const SourceLocation IdentifierLoc = getVarDeclIdentifierLoc(D);
+diff --git a/src/clang/lib/CodeGen/CGBuiltin.cpp b/src/clang/lib/CodeGen/CGBuiltin.cpp
+index 759f3e7..e817c5a 100644
+--- a/src/clang/lib/CodeGen/CGBuiltin.cpp
++++ b/src/clang/lib/CodeGen/CGBuiltin.cpp
+@@ -1045,7 +1045,7 @@ CodeGenFunction::emitFlexibleArrayMemberSize(const Expr *E, unsigned Type,
+   }
+ 
+   // Calculate how large the flexible array member is in bytes.
+-  const ArrayType *ArrayTy = Ctx.getAsArrayType(FAMDecl->getType());
++  const ArrayType_clang *ArrayTy = Ctx.getAsArrayType(FAMDecl->getType());
+   CharUnits Size = Ctx.getTypeSizeInChars(ArrayTy->getElementType());
+   llvm::Constant *ElemSize =
+       llvm::ConstantInt::get(ResType, Size.getQuantity(), IsSigned);
+diff --git a/src/clang/lib/CodeGen/CGCall.cpp b/src/clang/lib/CodeGen/CGCall.cpp
+index e12635e..8b0d7d8 100644
+--- a/src/clang/lib/CodeGen/CGCall.cpp
++++ b/src/clang/lib/CodeGen/CGCall.cpp
+@@ -2215,7 +2215,7 @@ static bool DetermineNoUndef(QualType QTy, CodeGenTypes &Types,
+     return DetermineNoUndef(Vector->getElementType(), Types, DL, AI, false);
+   if (const MatrixType *Matrix = dyn_cast<MatrixType>(QTy))
+     return DetermineNoUndef(Matrix->getElementType(), Types, DL, AI, false);
+-  if (const ArrayType *Array = dyn_cast<ArrayType>(QTy))
++  if (const ArrayType_clang *Array = dyn_cast<ArrayType_clang>(QTy))
+     return DetermineNoUndef(Array->getElementType(), Types, DL, AI, false);
+ 
+   // TODO: Some structs may be `noundef`, in specific situations.
+diff --git a/src/clang/lib/CodeGen/CGClass.cpp b/src/clang/lib/CodeGen/CGClass.cpp
+index d2317c0..1db8893 100644
+--- a/src/clang/lib/CodeGen/CGClass.cpp
++++ b/src/clang/lib/CodeGen/CGClass.cpp
+@@ -1981,7 +1981,7 @@ void CodeGenFunction::EnterDtorCleanups(const CXXDestructorDecl *DD,
+ /// \param zeroInitialize true if each element should be
+ ///   zero-initialized before it is constructed
+ void CodeGenFunction::EmitCXXAggrConstructorCall(
+-    const CXXConstructorDecl *ctor, const ArrayType *arrayType,
++    const CXXConstructorDecl *ctor, const ArrayType_clang *arrayType,
+     Address arrayBegin, const CXXConstructExpr *E, bool NewPointerIsChecked,
+     bool zeroInitialize) {
+   QualType elementType;
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.cpp b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+index f67c052..d1d8f15 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.cpp
++++ b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+@@ -3324,7 +3324,7 @@ llvm::DIType *CGDebugInfo::CreateType(const ConstantMatrixType *Ty,
+   return DBuilder.createArrayType(Size, Align, ElementTy, SubscriptArray);
+ }
+ 
+-llvm::DIType *CGDebugInfo::CreateType(const ArrayType *Ty, llvm::DIFile *Unit) {
++llvm::DIType *CGDebugInfo::CreateType(const ArrayType_clang *Ty, llvm::DIFile *Unit) {
+   uint64_t Size;
+   uint32_t Align;
+ 
+@@ -3353,7 +3353,7 @@ llvm::DIType *CGDebugInfo::CreateType(const ArrayType *Ty, llvm::DIFile *Unit) {
+   // obvious/recursive way?
+   SmallVector<llvm::Metadata *, 8> Subscripts;
+   QualType EltTy(Ty, 0);
+-  while ((Ty = dyn_cast<ArrayType>(EltTy))) {
++  while ((Ty = dyn_cast<ArrayType_clang>(EltTy))) {
+     // If the number of elements is known, then count is that number. Otherwise,
+     // it's -1. This allows us to represent a subrange with an array of 0
+     // elements, like this:
+@@ -3782,7 +3782,7 @@ llvm::DIType *CGDebugInfo::CreateTypeNode(QualType Ty, llvm::DIFile *Unit) {
+   case Type::VariableArray:
+   case Type::IncompleteArray:
+   case Type::ArrayParameter:
+-    return CreateType(cast<ArrayType>(Ty), Unit);
++    return CreateType(cast<ArrayType_clang>(Ty), Unit);
+ 
+   case Type::LValueReference:
+     return CreateType(cast<LValueReferenceType>(Ty), Unit);
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.h b/src/clang/lib/CodeGen/CGDebugInfo.h
+index 6f7fbaf..677a931 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.h
++++ b/src/clang/lib/CodeGen/CGDebugInfo.h
+@@ -216,7 +216,7 @@ class CGDebugInfo {
+ 
+   llvm::DIType *CreateType(const VectorType *Ty, llvm::DIFile *F);
+   llvm::DIType *CreateType(const ConstantMatrixType *Ty, llvm::DIFile *F);
+-  llvm::DIType *CreateType(const ArrayType *Ty, llvm::DIFile *F);
++  llvm::DIType *CreateType(const ArrayType_clang *Ty, llvm::DIFile *F);
+   llvm::DIType *CreateType(const LValueReferenceType *Ty, llvm::DIFile *F);
+   llvm::DIType *CreateType(const RValueReferenceType *Ty, llvm::DIFile *Unit);
+   llvm::DIType *CreateType(const MemberPointerType *Ty, llvm::DIFile *F);
+diff --git a/src/clang/lib/CodeGen/CGDecl.cpp b/src/clang/lib/CodeGen/CGDecl.cpp
+index c3251bb..dcf2ea5 100644
+--- a/src/clang/lib/CodeGen/CGDecl.cpp
++++ b/src/clang/lib/CodeGen/CGDecl.cpp
+@@ -2323,7 +2323,7 @@ void CodeGenFunction::pushLifetimeExtendedDestroy(CleanupKind cleanupKind,
+ void CodeGenFunction::emitDestroy(Address addr, QualType type,
+                                   Destroyer *destroyer,
+                                   bool useEHCleanupForArray) {
+-  const ArrayType *arrayType = getContext().getAsArrayType(type);
++  const ArrayType_clang *arrayType = getContext().getAsArrayType(type);
+   if (!arrayType)
+     return destroyer(*this, addr, type);
+ 
+@@ -2423,7 +2423,7 @@ static void emitPartialArrayDestroy(CodeGenFunction &CGF,
+ 
+   // If the element type is itself an array, drill down.
+   unsigned arrayDepth = 0;
+-  while (const ArrayType *arrayType = CGF.getContext().getAsArrayType(type)) {
++  while (const ArrayType_clang *arrayType = CGF.getContext().getAsArrayType(type)) {
+     // VLAs don't require a GEP index to walk into.
+     if (!isa<VariableArrayType>(arrayType))
+       arrayDepth++;
+diff --git a/src/clang/lib/CodeGen/CGExpr.cpp b/src/clang/lib/CodeGen/CGExpr.cpp
+index b243f75..10f0d9a 100644
+--- a/src/clang/lib/CodeGen/CGExpr.cpp
++++ b/src/clang/lib/CodeGen/CGExpr.cpp
+@@ -941,7 +941,7 @@ static llvm::Value *getArrayIndexingBound(CodeGenFunction &CGF,
+       CodeGenFunction::SanitizerScope SanScope(&CGF);
+ 
+       IndexedType = CE->getSubExpr()->getType();
+-      const ArrayType *AT = IndexedType->castAsArrayTypeUnsafe();
++      const ArrayType_clang *AT = IndexedType->castAsArrayTypeUnsafe();
+       if (const auto *CAT = dyn_cast<ConstantArrayType>(AT))
+         return CGF.Builder.getInt(CAT->getSize());
+ 
+diff --git a/src/clang/lib/CodeGen/CGExprCXX.cpp b/src/clang/lib/CodeGen/CGExprCXX.cpp
+index 7a94eeb..b98ad62 100644
+--- a/src/clang/lib/CodeGen/CGExprCXX.cpp
++++ b/src/clang/lib/CodeGen/CGExprCXX.cpp
+@@ -634,7 +634,7 @@ CodeGenFunction::EmitCXXConstructExpr(const CXXConstructExpr *E,
+     return;
+   }
+ 
+-  if (const ArrayType *arrayType
++  if (const ArrayType_clang *arrayType
+         = getContext().getAsArrayType(E->getType())) {
+     EmitCXXAggrConstructorCall(CD, arrayType, Dest.getAddress(), E,
+                                Dest.isSanitizerChecked());
+diff --git a/src/clang/lib/CodeGen/CGExprConstant.cpp b/src/clang/lib/CodeGen/CGExprConstant.cpp
+index af472df..f180e81 100644
+--- a/src/clang/lib/CodeGen/CGExprConstant.cpp
++++ b/src/clang/lib/CodeGen/CGExprConstant.cpp
+@@ -2414,7 +2414,7 @@ ConstantEmitter::tryEmitPrivate(const APValue &Value, QualType DestType,
+   case APValue::Union:
+     return ConstStructBuilder::BuildStruct(*this, Value, DestType);
+   case APValue::Array: {
+-    const ArrayType *ArrayTy = CGM.getContext().getAsArrayType(DestType);
++    const ArrayType_clang *ArrayTy = CGM.getContext().getAsArrayType(DestType);
+     unsigned NumElements = Value.getArraySize();
+     unsigned NumInitElts = Value.getArrayInitializedElts();
+ 
+diff --git a/src/clang/lib/CodeGen/CGNonTrivialStruct.cpp b/src/clang/lib/CodeGen/CGNonTrivialStruct.cpp
+index 6a02e4d..0576369 100644
+--- a/src/clang/lib/CodeGen/CGNonTrivialStruct.cpp
++++ b/src/clang/lib/CodeGen/CGNonTrivialStruct.cpp
+@@ -180,7 +180,7 @@ template <class Derived> struct GenFuncNameBase {
+   }
+ 
+   template <class FieldKind>
+-  void visitArray(FieldKind FK, const ArrayType *AT, bool IsVolatile,
++  void visitArray(FieldKind FK, const ArrayType_clang *AT, bool IsVolatile,
+                   const FieldDecl *FD, CharUnits CurStructOffset) {
+     // String for non-volatile trivial fields is emitted when
+     // flushTrivialFields is called.
+@@ -341,7 +341,7 @@ template <class Derived> struct GenFuncBase {
+   }
+ 
+   template <class FieldKind, size_t N>
+-  void visitArray(FieldKind FK, const ArrayType *AT, bool IsVolatile,
++  void visitArray(FieldKind FK, const ArrayType_clang *AT, bool IsVolatile,
+                   const FieldDecl *FD, CharUnits CurStructOffset,
+                   std::array<Address, N> Addrs) {
+     // Non-volatile trivial fields are copied when flushTrivialFields is called.
+@@ -641,7 +641,7 @@ struct GenDefaultInitialize
+   }
+ 
+   template <class FieldKind, size_t... Is>
+-  void visitArray(FieldKind FK, const ArrayType *AT, bool IsVolatile,
++  void visitArray(FieldKind FK, const ArrayType_clang *AT, bool IsVolatile,
+                   const FieldDecl *FD, CharUnits CurStructOffset,
+                   std::array<Address, 1> Addrs) {
+     if (!FK)
+diff --git a/src/clang/lib/CodeGen/CGObjCMac.cpp b/src/clang/lib/CodeGen/CGObjCMac.cpp
+index 4adf510..3a47dd9 100644
+--- a/src/clang/lib/CodeGen/CGObjCMac.cpp
++++ b/src/clang/lib/CodeGen/CGObjCMac.cpp
+@@ -2498,12 +2498,12 @@ void CGObjCCommonMac::BuildRCRecordLayout(const llvm::StructLayout *RecLayout,
+       continue;
+     }
+ 
+-    if (const ArrayType *Array = CGM.getContext().getAsArrayType(FQT)) {
++    if (const ArrayType_clang *Array = CGM.getContext().getAsArrayType(FQT)) {
+       auto *CArray = cast<ConstantArrayType>(Array);
+       uint64_t ElCount = CArray->getZExtSize();
+       assert(CArray && "only array with known element size is supported");
+       FQT = CArray->getElementType();
+-      while (const ArrayType *Array = CGM.getContext().getAsArrayType(FQT)) {
++      while (const ArrayType_clang *Array = CGM.getContext().getAsArrayType(FQT)) {
+         auto *CArray = cast<ConstantArrayType>(Array);
+         ElCount *= CArray->getZExtSize();
+         FQT = CArray->getElementType();
+diff --git a/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp b/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp
+index 95166b9..98ce32b 100644
+--- a/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp
++++ b/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp
+@@ -663,7 +663,7 @@ static void EmitOMPAggregateInit(CodeGenFunction &CGF, Address DestAddr,
+   QualType ElementTy;
+ 
+   // Drill down to the base element type on both arrays.
+-  const ArrayType *ArrayTy = Type->getAsArrayTypeUnsafe();
++  const ArrayType_clang *ArrayTy = Type->getAsArrayTypeUnsafe();
+   llvm::Value *NumElements = CGF.emitArrayLength(ArrayTy, ElementTy, DestAddr);
+   if (DRD)
+     SrcAddr = SrcAddr.withElementType(DestAddr.getElementType());
+@@ -4735,7 +4735,7 @@ static void EmitOMPAggregateReduction(
+   Address RHSAddr = CGF.GetAddrOfLocalVar(RHSVar);
+ 
+   // Drill down to the base element type on both arrays.
+-  const ArrayType *ArrayTy = Type->getAsArrayTypeUnsafe();
++  const ArrayType_clang *ArrayTy = Type->getAsArrayTypeUnsafe();
+   llvm::Value *NumElements = CGF.emitArrayLength(ArrayTy, ElementTy, LHSAddr);
+ 
+   llvm::Value *RHSBegin = RHSAddr.emitRawPointer(CGF);
+@@ -6697,7 +6697,7 @@ private:
+       if (const auto *PTy = BaseTy->getAs<PointerType>()) {
+         ElemSize = CGF.getTypeSize(PTy->getPointeeType().getCanonicalType());
+       } else {
+-        const auto *ATy = cast<ArrayType>(BaseTy.getTypePtr());
++        const auto *ATy = cast<ArrayType_clang>(BaseTy.getTypePtr());
+         assert(ATy && "Expecting array type if not a pointer type.");
+         ElemSize = CGF.getTypeSize(ATy->getElementType().getCanonicalType());
+       }
+diff --git a/src/clang/lib/CodeGen/CGStmtOpenMP.cpp b/src/clang/lib/CodeGen/CGStmtOpenMP.cpp
+index ed9c53c..7fd19da 100644
+--- a/src/clang/lib/CodeGen/CGStmtOpenMP.cpp
++++ b/src/clang/lib/CodeGen/CGStmtOpenMP.cpp
+@@ -417,7 +417,7 @@ static QualType getCanonicalParamType(ASTContext &C, QualType T) {
+         /*SpelledAsLValue=*/false);
+   if (T->isPointerType())
+     return C.getPointerType(getCanonicalParamType(C, T->getPointeeType()));
+-  if (const ArrayType *A = T->getAsArrayTypeUnsafe()) {
++  if (const ArrayType_clang *A = T->getAsArrayTypeUnsafe()) {
+     if (const auto *VLA = dyn_cast<VariableArrayType>(A))
+       return getCanonicalParamType(C, VLA->getElementType());
+     if (!A->isVariablyModifiedType())
+@@ -726,7 +726,7 @@ void CodeGenFunction::EmitOMPAggregateAssign(
+   QualType ElementTy;
+ 
+   // Drill down to the base element type on both arrays.
+-  const ArrayType *ArrayTy = OriginalType->getAsArrayTypeUnsafe();
++  const ArrayType_clang *ArrayTy = OriginalType->getAsArrayTypeUnsafe();
+   llvm::Value *NumElements = emitArrayLength(ArrayTy, ElementTy, DestAddr);
+   SrcAddr = SrcAddr.withElementType(DestAddr.getElementType());
+ 
+diff --git a/src/clang/lib/CodeGen/CodeGenFunction.cpp b/src/clang/lib/CodeGen/CodeGenFunction.cpp
+index cc0724e..9b8a65a 100644
+--- a/src/clang/lib/CodeGen/CodeGenFunction.cpp
++++ b/src/clang/lib/CodeGen/CodeGenFunction.cpp
+@@ -2215,10 +2215,10 @@ llvm::BasicBlock *CodeGenFunction::GetIndirectGotoBlock() {
+ 
+ /// Computes the length of an array in elements, as well as the base
+ /// element type and a properly-typed first element pointer.
+-llvm::Value *CodeGenFunction::emitArrayLength(const ArrayType *origArrayType,
++llvm::Value *CodeGenFunction::emitArrayLength(const ArrayType_clang *origArrayType,
+                                               QualType &baseType,
+                                               Address &addr) {
+-  const ArrayType *arrayType = origArrayType;
++  const ArrayType_clang *arrayType = origArrayType;
+ 
+   // If it's a VLA, we have to load the stored size.  Note that
+   // this is the size of the VLA in bytes, not its size in elements.
+@@ -2422,7 +2422,7 @@ void CodeGenFunction::EmitVariablyModifiedType(QualType type) {
+     case Type::ConstantArray:
+     case Type::IncompleteArray:
+       // Losing element qualification here is fine.
+-      type = cast<ArrayType>(ty)->getElementType();
++      type = cast<ArrayType_clang>(ty)->getElementType();
+       break;
+ 
+     case Type::VariableArray: {
+diff --git a/src/clang/lib/CodeGen/CodeGenFunction.h b/src/clang/lib/CodeGen/CodeGenFunction.h
+index 20c9cf2..f544f58 100644
+--- a/src/clang/lib/CodeGen/CodeGenFunction.h
++++ b/src/clang/lib/CodeGen/CodeGenFunction.h
+@@ -3033,7 +3033,7 @@ public:
+ 
+   /// emitArrayLength - Compute the length of an array, even if it's a
+   /// VLA, and drill down to the base element type.
+-  llvm::Value *emitArrayLength(const ArrayType *arrayType,
++  llvm::Value *emitArrayLength(const ArrayType_clang *arrayType,
+                                QualType &baseType,
+                                Address &addr);
+ 
+@@ -3161,7 +3161,7 @@ public:
+                                       const CXXConstructExpr *E);
+ 
+   void EmitCXXAggrConstructorCall(const CXXConstructorDecl *D,
+-                                  const ArrayType *ArrayTy,
++                                  const ArrayType_clang *ArrayTy,
+                                   Address ArrayPtr,
+                                   const CXXConstructExpr *E,
+                                   bool NewPointerIsChecked,
+diff --git a/src/clang/lib/CodeGen/CodeGenModule.cpp b/src/clang/lib/CodeGen/CodeGenModule.cpp
+index dd0b356..f9b71e8 100644
+--- a/src/clang/lib/CodeGen/CodeGenModule.cpp
++++ b/src/clang/lib/CodeGen/CodeGenModule.cpp
+@@ -3419,7 +3419,7 @@ bool CodeGenModule::isInNoSanitizeList(SanitizerMask Kind,
+   if (!Ty.isNull()) {
+     // Drill down the array types: if global variable of a fixed type is
+     // not sanitized, we also don't instrument arrays of them.
+-    while (auto AT = dyn_cast<ArrayType>(Ty.getTypePtr()))
++    while (auto AT = dyn_cast<ArrayType_clang>(Ty.getTypePtr()))
+       Ty = AT->getElementType();
+     Ty = Ty.getCanonicalType().getUnqualifiedType();
+     // Only record types (classes, structs etc.) are ignored.
+diff --git a/src/clang/lib/CodeGen/CodeGenTBAA.cpp b/src/clang/lib/CodeGen/CodeGenTBAA.cpp
+index 2ce558d..0acf14e 100644
+--- a/src/clang/lib/CodeGen/CodeGenTBAA.cpp
++++ b/src/clang/lib/CodeGen/CodeGenTBAA.cpp
+@@ -240,7 +240,7 @@ llvm::MDNode *CodeGenTBAA::getTypeInfoHelper(const Type *Ty) {
+ 
+   // Accesses to arrays are accesses to objects of their element types.
+   if (CodeGenOpts.NewStructPathTBAA && Ty->isArrayType())
+-    return getTypeInfo(cast<ArrayType>(Ty)->getElementType());
++    return getTypeInfo(cast<ArrayType_clang>(Ty)->getElementType());
+ 
+   // Enum types are distinct types. In C++ they have "underlying types",
+   // however they aren't related for TBAA.
+diff --git a/src/clang/lib/CodeGen/Targets/XCore.cpp b/src/clang/lib/CodeGen/Targets/XCore.cpp
+index f3e2411..acb70d2 100644
+--- a/src/clang/lib/CodeGen/Targets/XCore.cpp
++++ b/src/clang/lib/CodeGen/Targets/XCore.cpp
+@@ -540,7 +540,7 @@ static bool appendPointerType(SmallStringEnc &Enc, const PointerType *PT,
+ 
+ /// Appends array encoding to Enc before calling appendType for the element.
+ static bool appendArrayType(SmallStringEnc &Enc, QualType QT,
+-                            const ArrayType *AT,
++                            const ArrayType_clang *AT,
+                             const CodeGen::CodeGenModule &CGM,
+                             TypeStringCache &TSC, StringRef NoSizeEnc) {
+   if (AT->getSizeModifier() != ArraySizeModifier::Normal)
+@@ -601,7 +601,7 @@ static bool appendType(SmallStringEnc &Enc, QualType QType,
+ 
+   QualType QT = QType.getCanonicalType();
+ 
+-  if (const ArrayType *AT = QT->getAsArrayTypeUnsafe())
++  if (const ArrayType_clang *AT = QT->getAsArrayTypeUnsafe())
+     // The Qualifiers should be attached to the type rather than the array.
+     // Thus we don't call appendQualifier() here.
+     return appendArrayType(Enc, QT, AT, CGM, TSC, "");
+@@ -645,7 +645,7 @@ static bool getTypeString(SmallStringEnc &Enc, const Decl *D,
+     if (VD->getLanguageLinkage() != CLanguageLinkage)
+       return false;
+     QualType QT = VD->getType().getCanonicalType();
+-    if (const ArrayType *AT = QT->getAsArrayTypeUnsafe()) {
++    if (const ArrayType_clang *AT = QT->getAsArrayTypeUnsafe()) {
+       // Global ArrayTypes are given a size of '*' if the size is unknown.
+       // The Qualifiers should be attached to the type rather than the array.
+       // Thus we don't call appendQualifier() here.
+diff --git a/src/clang/lib/ExtractAPI/DeclarationFragments.cpp b/src/clang/lib/ExtractAPI/DeclarationFragments.cpp
+index 6b85c7d..d73cb83 100644
+--- a/src/clang/lib/ExtractAPI/DeclarationFragments.cpp
++++ b/src/clang/lib/ExtractAPI/DeclarationFragments.cpp
+@@ -358,7 +358,7 @@ DeclarationFragments DeclarationFragmentsBuilder::getFragmentsForType(
+   // Declaration fragments of an array-typed variable have two parts:
+   // 1. the element type of the array that appears before the variable name;
+   // 2. array brackets `[(0-9)?]` that appear after the variable name.
+-  if (const ArrayType *AT = T->getAsArrayTypeUnsafe()) {
++  if (const ArrayType_clang *AT = T->getAsArrayTypeUnsafe()) {
+     // Build the "after" part first because the inner element type might also
+     // be an array-type. For example `int matrix[3][4]` which has a type of
+     // "(array 3 of (array 4 of ints))."
+diff --git a/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp b/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp
+index c8a1048..a50649e 100644
+--- a/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp
++++ b/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp
+@@ -3703,7 +3703,7 @@ void RewriteModernObjC::RewriteObjCFieldDecl(FieldDecl *fieldDecl,
+     Result += " : "; Result += utostr(fieldDecl->getBitWidthValue(*Context));
+   }
+   else if (EleboratedType && Type->isArrayType()) {
+-    const ArrayType *AT = Context->getAsArrayType(Type);
++    const ArrayType_clang *AT = Context->getAsArrayType(Type);
+     do {
+       if (const ConstantArrayType *CAT = dyn_cast<ConstantArrayType>(AT)) {
+         Result += "[";
+diff --git a/src/clang/lib/Index/USRGeneration.cpp b/src/clang/lib/Index/USRGeneration.cpp
+index 4c203d9..b6b0c00 100644
+--- a/src/clang/lib/Index/USRGeneration.cpp
++++ b/src/clang/lib/Index/USRGeneration.cpp
+@@ -957,7 +957,7 @@ void USRGenerator::VisitType(QualType T) {
+       T = VT->getElementType();
+       continue;
+     }
+-    if (const auto *const AT = dyn_cast<ArrayType>(T)) {
++    if (const auto *const AT = dyn_cast<ArrayType_clang>(T)) {
+       Out << '{';
+       switch (AT->getSizeModifier()) {
+       case ArraySizeModifier::Static:
+diff --git a/src/clang/lib/Sema/SemaBoundsSafety.cpp b/src/clang/lib/Sema/SemaBoundsSafety.cpp
+index 290c820..edec392 100644
+--- a/src/clang/lib/Sema/SemaBoundsSafety.cpp
++++ b/src/clang/lib/Sema/SemaBoundsSafety.cpp
+@@ -96,7 +96,7 @@ bool Sema::CheckCountedByAttrOnField(
+     SelectPtrOrArr = 0;
+   } else {
+     assert(FieldTy->isArrayType());
+-    const ArrayType *AT = getASTContext().getAsArrayType(FieldTy);
++    const ArrayType_clang *AT = getASTContext().getAsArrayType(FieldTy);
+     PointeeTy = AT->getElementType();
+     SelectPtrOrArr = 1;
+   }
+diff --git a/src/clang/lib/Sema/SemaChecking.cpp b/src/clang/lib/Sema/SemaChecking.cpp
+index cd99c98..364cf40 100644
+--- a/src/clang/lib/Sema/SemaChecking.cpp
++++ b/src/clang/lib/Sema/SemaChecking.cpp
+@@ -1783,7 +1783,7 @@ static ExprResult BuiltinLaunder(Sema &S, CallExpr *TheCall) {
+   //  * The decayed argument type.
+   QualType ParamTy = [&]() {
+     QualType ArgTy = TheCall->getArg(0)->getType();
+-    if (const ArrayType *Ty = ArgTy->getAsArrayTypeUnsafe())
++    if (const ArrayType_clang *Ty = ArgTy->getAsArrayTypeUnsafe())
+       return S.Context.getPointerType(Ty->getElementType());
+     if (ArgTy->isFunctionType()) {
+       return S.Context.getPointerType(ArgTy);
+@@ -5759,7 +5759,7 @@ tryAgain:
+       bool isConstant = false;
+       QualType T = DR->getType();
+ 
+-      if (const ArrayType *AT = S.Context.getAsArrayType(T)) {
++      if (const ArrayType_clang *AT = S.Context.getAsArrayType(T)) {
+         isConstant = AT->getElementType().isConstant(S.Context);
+       } else if (const PointerType *PT = T->getAs<PointerType>()) {
+         isConstant = T.isConstant(S.Context) &&
+@@ -8478,7 +8478,7 @@ struct SearchNonTrivialToInitializeField
+       visit(FD->getType(), FD->getLocation());
+   }
+   void visitArray(QualType::PrimitiveDefaultInitializeKind PDIK,
+-                  const ArrayType *AT, SourceLocation SL) {
++                  const ArrayType_clang *AT, SourceLocation SL) {
+     visit(getContext().getBaseElementType(AT), SL);
+   }
+   void visitTrivial(QualType FT, SourceLocation SL) {}
+@@ -8519,7 +8519,7 @@ struct SearchNonTrivialToCopyField
+     for (const FieldDecl *FD : FT->castAs<RecordType>()->getDecl()->fields())
+       visit(FD->getType(), FD->getLocation());
+   }
+-  void visitArray(QualType::PrimitiveCopyKind PCK, const ArrayType *AT,
++  void visitArray(QualType::PrimitiveCopyKind PCK, const ArrayType_clang *AT,
+                   SourceLocation SL) {
+     visit(getContext().getBaseElementType(AT), SL);
+   }
+@@ -12684,7 +12684,7 @@ static void diagnoseArrayStarInParamType(Sema &S, QualType PType,
+     return;
+   }
+ 
+-  const ArrayType *AT = S.Context.getAsArrayType(PType);
++  const ArrayType_clang *AT = S.Context.getAsArrayType(PType);
+   if (!AT)
+     return;
+ 
+diff --git a/src/clang/lib/Sema/SemaDecl.cpp b/src/clang/lib/Sema/SemaDecl.cpp
+index ab1d7a9..1859feb 100644
+--- a/src/clang/lib/Sema/SemaDecl.cpp
++++ b/src/clang/lib/Sema/SemaDecl.cpp
+@@ -4360,8 +4360,8 @@ void Sema::MergeVarDeclTypes(VarDecl *New, VarDecl *Old,
+     //   array object can specify array types that differ by the presence or
+     //   absence of a major array bound (8.3.4).
+     else if (Old->getType()->isArrayType() && New->getType()->isArrayType()) {
+-      const ArrayType *OldArray = Context.getAsArrayType(Old->getType());
+-      const ArrayType *NewArray = Context.getAsArrayType(New->getType());
++      const ArrayType_clang *OldArray = Context.getAsArrayType(Old->getType());
++      const ArrayType_clang *NewArray = Context.getAsArrayType(New->getType());
+ 
+       // We are merging a variable declaration New into Old. If it has an array
+       // bound, and that bound differs from Old's bound, we should diagnose the
+@@ -7825,7 +7825,7 @@ NamedDecl *Sema::ActOnVariableDeclarator(
+   // WebAssembly tables are always in address space 1 (wasm_var). Don't apply
+   // address space if the table has local storage (semantic checks elsewhere
+   // will produce an error anyway).
+-  if (const auto *ATy = dyn_cast<ArrayType>(NewVD->getType())) {
++  if (const auto *ATy = dyn_cast<ArrayType_clang>(NewVD->getType())) {
+     if (ATy && ATy->getElementType().isWebAssemblyReferenceType() &&
+         !NewVD->hasLocalStorage()) {
+       QualType Type = Context.getAddrSpaceQualType(
+@@ -13335,7 +13335,7 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
+     // complete with the restriction that an array type might be completed by
+     // the initializer; note that later code assumes this restriction.
+     QualType BaseDeclType = VDecl->getType();
+-    if (const ArrayType *Array = Context.getAsIncompleteArrayType(BaseDeclType))
++    if (const ArrayType_clang *Array = Context.getAsIncompleteArrayType(BaseDeclType))
+       BaseDeclType = Array->getElementType();
+     if (RequireCompleteType(VDecl->getLocation(), BaseDeclType,
+                             diag::err_typecheck_decl_incomplete_type)) {
+diff --git a/src/clang/lib/Sema/SemaDeclCXX.cpp b/src/clang/lib/Sema/SemaDeclCXX.cpp
+index d673cc6..2090827 100644
+--- a/src/clang/lib/Sema/SemaDeclCXX.cpp
++++ b/src/clang/lib/Sema/SemaDeclCXX.cpp
+@@ -7916,7 +7916,7 @@ protected:
+ 
+   Result visitSubobject(QualType Type, Subobject Subobj) {
+     //   In that list, any subobject of array type is recursively expanded
+-    const ArrayType *AT = S.Context.getAsArrayType(Type);
++    const ArrayType_clang *AT = S.Context.getAsArrayType(Type);
+     if (auto *CAT = dyn_cast_or_null<ConstantArrayType>(AT))
+       return getDerived().visitSubobjectArray(CAT->getElementType(),
+                                               CAT->getSize(), Subobj);
+diff --git a/src/clang/lib/Sema/SemaExpr.cpp b/src/clang/lib/Sema/SemaExpr.cpp
+index 3ea21d1..9e45bb8 100644
+--- a/src/clang/lib/Sema/SemaExpr.cpp
++++ b/src/clang/lib/Sema/SemaExpr.cpp
+@@ -4430,7 +4430,7 @@ static void captureVariablyModifiedType(ASTContext &Context, QualType T,
+     case Type::ConstantArray:
+     case Type::IncompleteArray:
+       // Losing element qualification here is fine.
+-      T = cast<ArrayType>(Ty)->getElementType();
++      T = cast<ArrayType_clang>(Ty)->getElementType();
+       break;
+     case Type::VariableArray: {
+       // Losing element qualification here is fine.
+@@ -4785,12 +4785,12 @@ static QualType getDependentArraySubscriptType(Expr *LHS, Expr *RHS,
+   if (RTy->isIntegralOrUnscopedEnumerationType()) {
+     if (const PointerType *PT = LTy->getAs<PointerType>())
+       Result = PT->getPointeeType();
+-    else if (const ArrayType *AT = LTy->getAsArrayTypeUnsafe())
++    else if (const ArrayType_clang *AT = LTy->getAsArrayTypeUnsafe())
+       Result = AT->getElementType();
+   } else if (LTy->isIntegralOrUnscopedEnumerationType()) {
+     if (const PointerType *PT = RTy->getAs<PointerType>())
+       Result = PT->getPointeeType();
+-    else if (const ArrayType *AT = RTy->getAsArrayTypeUnsafe())
++    else if (const ArrayType_clang *AT = RTy->getAsArrayTypeUnsafe())
+       Result = AT->getElementType();
+   }
+   // Ensure we return a dependent type.
+@@ -5059,7 +5059,7 @@ void Sema::CheckSubscriptAccessOfNoDeref(const ArraySubscriptExpr *E) {
+   ExpressionEvaluationContextRecord &LastRecord = ExprEvalContexts.back();
+ 
+   // Bail if the element is an array since it is not memory access.
+-  if (isa<ArrayType>(ResultTy))
++  if (isa<ArrayType_clang>(ResultTy))
+     return;
+ 
+   if (ResultTy->hasAttr(attr::NoDeref)) {
+@@ -5071,7 +5071,7 @@ void Sema::CheckSubscriptAccessOfNoDeref(const ArraySubscriptExpr *E) {
+   // marked with noderef.
+   const Expr *Base = E->getBase();
+   QualType BaseTy = Base->getType();
+-  if (!(isa<ArrayType>(BaseTy) || isa<PointerType>(BaseTy)))
++  if (!(isa<ArrayType_clang>(BaseTy) || isa<PointerType>(BaseTy)))
+     // Not a pointer access
+     return;
+ 
+@@ -6014,7 +6014,7 @@ Sema::CheckStaticArrayArgument(SourceLocation CallLoc,
+ 
+   QualType OrigTy = Param->getOriginalType();
+ 
+-  const ArrayType *AT = Context.getAsArrayType(OrigTy);
++  const ArrayType_clang *AT = Context.getAsArrayType(OrigTy);
+   if (!AT || AT->getSizeModifier() != ArraySizeModifier::Static)
+     return;
+ 
+@@ -13012,8 +13012,8 @@ inline QualType Sema::CheckLogicalOperands(ExprResult &LHS, ExprResult &RHS,
+   // WebAssembly tables can't be used with logical operators.
+   QualType LHSTy = LHS.get()->getType();
+   QualType RHSTy = RHS.get()->getType();
+-  const auto *LHSATy = dyn_cast<ArrayType>(LHSTy);
+-  const auto *RHSATy = dyn_cast<ArrayType>(RHSTy);
++  const auto *LHSATy = dyn_cast<ArrayType_clang>(LHSTy);
++  const auto *RHSATy = dyn_cast<ArrayType_clang>(RHSTy);
+   if ((LHSATy && LHSATy->getElementType().isWebAssemblyReferenceType()) ||
+       (RHSATy && RHSATy->getElementType().isWebAssemblyReferenceType())) {
+     return InvalidOperands(Loc, LHS, RHS);
+@@ -15506,7 +15506,7 @@ ExprResult Sema::CreateBuiltinUnaryOp(SourceLocation OpLoc,
+                             OpLoc, CanOverflow, CurFPFeatureOverrides());
+ 
+   if (Opc == UO_Deref && UO->getType()->hasAttr(attr::NoDeref) &&
+-      !isa<ArrayType>(UO->getType().getDesugaredType(Context)) &&
++      !isa<ArrayType_clang>(UO->getType().getDesugaredType(Context)) &&
+       !isUnevaluatedContext())
+     ExprEvalContexts.back().PossibleDerefs.insert(UO);
+ 
+@@ -15735,7 +15735,7 @@ ExprResult Sema::BuildBuiltinOffsetOf(SourceLocation BuiltinLoc,
+     if (OC.isBrackets) {
+       // Offset of an array sub-field.  TODO: Should we allow vector elements?
+       if (!CurrentType->isDependentType()) {
+-        const ArrayType *AT = Context.getAsArrayType(CurrentType);
++        const ArrayType_clang *AT = Context.getAsArrayType(CurrentType);
+         if(!AT)
+           return ExprError(Diag(OC.LocEnd, diag::err_offsetof_array_type)
+                            << CurrentType);
+diff --git a/src/clang/lib/Sema/SemaExprCXX.cpp b/src/clang/lib/Sema/SemaExprCXX.cpp
+index 088f017..a24cdf1 100644
+--- a/src/clang/lib/Sema/SemaExprCXX.cpp
++++ b/src/clang/lib/Sema/SemaExprCXX.cpp
+@@ -2539,7 +2539,7 @@ bool Sema::CheckAllocatedType(QualType AllocType, SourceLocation Loc,
+       << AllocType.getUnqualifiedType()
+       << AllocType.getQualifiers().getAddressSpaceAttributePrintValue();
+   else if (getLangOpts().ObjCAutoRefCount) {
+-    if (const ArrayType *AT = Context.getAsArrayType(AllocType)) {
++    if (const ArrayType_clang *AT = Context.getAsArrayType(AllocType)) {
+       QualType BaseAllocType = Context.getBaseElementType(AT);
+       if (BaseAllocType.getObjCLifetime() == Qualifiers::OCL_None &&
+           BaseAllocType->isObjCLifetimeType())
+@@ -6191,7 +6191,7 @@ static uint64_t EvaluateArrayTypeTrait(Sema &Self, ArrayTypeTrait ATT,
+   case ATT_ArrayRank:
+     if (T->isArrayType()) {
+       unsigned Dim = 0;
+-      while (const ArrayType *AT = Self.Context.getAsArrayType(T)) {
++      while (const ArrayType_clang *AT = Self.Context.getAsArrayType(T)) {
+         ++Dim;
+         T = AT->getElementType();
+       }
+@@ -6216,7 +6216,7 @@ static uint64_t EvaluateArrayTypeTrait(Sema &Self, ArrayTypeTrait ATT,
+     if (T->isArrayType()) {
+       unsigned D = 0;
+       bool Matched = false;
+-      while (const ArrayType *AT = Self.Context.getAsArrayType(T)) {
++      while (const ArrayType_clang *AT = Self.Context.getAsArrayType(T)) {
+         if (Dim == D) {
+           Matched = true;
+           break;
+@@ -7271,7 +7271,7 @@ QualType Sema::FindCompositePointerType(SourceLocation Loc,
+ 
+     // FIXME: Can we unify the following with UnwrapSimilarTypes?
+ 
+-    const ArrayType *Arr1, *Arr2;
++    const ArrayType_clang *Arr1, *Arr2;
+     if ((Arr1 = Context.getAsArrayType(Composite1)) &&
+         (Arr2 = Context.getAsArrayType(Composite2))) {
+       auto *CAT1 = dyn_cast<ConstantArrayType>(Arr1);
+@@ -7609,7 +7609,7 @@ ExprResult Sema::MaybeBindToTemporary(Expr *E) {
+     case Type::IncompleteArray:
+     case Type::VariableArray:
+     case Type::DependentSizedArray:
+-      T = cast<ArrayType>(T)->getElementType().getTypePtr();
++      T = cast<ArrayType_clang>(T)->getElementType().getTypePtr();
+       break;
+     default:
+       return E;
+diff --git a/src/clang/lib/Sema/SemaExprObjC.cpp b/src/clang/lib/Sema/SemaExprObjC.cpp
+index 7e960c7..d1b77c0 100644
+--- a/src/clang/lib/Sema/SemaExprObjC.cpp
++++ b/src/clang/lib/Sema/SemaExprObjC.cpp
+@@ -3498,7 +3498,7 @@ static ARCConversionTypeClass classifyTypeForARCConversion(QualType type) {
+         if (type->isVoidType()) return ACTC_voidPtr;
+         if (type->isRecordType()) return ACTC_coreFoundation;
+       }
+-    } else if (const ArrayType *array = type->getAsArrayTypeUnsafe()) {
++    } else if (const ArrayType_clang *array = type->getAsArrayTypeUnsafe()) {
+       type = QualType(array->getElementType()->getBaseElementTypeUnsafe(), 0);
+     } else {
+       break;
+diff --git a/src/clang/lib/Sema/SemaInit.cpp b/src/clang/lib/Sema/SemaInit.cpp
+index 752378a..30391ed 100644
+--- a/src/clang/lib/Sema/SemaInit.cpp
++++ b/src/clang/lib/Sema/SemaInit.cpp
+@@ -72,7 +72,7 @@ enum StringInitFailureKind {
+ /// expression by means of string initialization. Returns SIF_None if so,
+ /// otherwise returns a StringInitFailureKind that describes why the
+ /// initialization would not work.
+-static StringInitFailureKind IsStringInit(Expr *Init, const ArrayType *AT,
++static StringInitFailureKind IsStringInit(Expr *Init, const ArrayType_clang *AT,
+                                           ASTContext &Context) {
+   if (!isa<ConstantArrayType>(AT) && !isa<IncompleteArrayType>(AT))
+     return SIF_Other;
+@@ -160,13 +160,13 @@ static StringInitFailureKind IsStringInit(Expr *Init, const ArrayType *AT,
+ 
+ static StringInitFailureKind IsStringInit(Expr *init, QualType declType,
+                                           ASTContext &Context) {
+-  const ArrayType *arrayType = Context.getAsArrayType(declType);
++  const ArrayType_clang *arrayType = Context.getAsArrayType(declType);
+   if (!arrayType)
+     return SIF_Other;
+   return IsStringInit(init, arrayType, Context);
+ }
+ 
+-bool Sema::IsStringInit(Expr *Init, const ArrayType *AT) {
++bool Sema::IsStringInit(Expr *Init, const ArrayType_clang *AT) {
+   return ::IsStringInit(Init, AT, Context) == SIF_None;
+ }
+ 
+@@ -211,7 +211,7 @@ static bool initializingConstexprVariable(const InitializedEntity &Entity) {
+ static void CheckC23ConstexprInitStringLiteral(const StringLiteral_clang *SE,
+                                                Sema &SemaRef, QualType &TT);
+ 
+-static void CheckStringInit(Expr *Str, QualType &DeclT, const ArrayType *AT,
++static void CheckStringInit(Expr *Str, QualType &DeclT, const ArrayType_clang *AT,
+                             Sema &S, bool CheckC23ConstexprInit = false) {
+   // Get the length of the string as parsed.
+   auto *ConstantArrayTy =
+@@ -910,7 +910,7 @@ InitListChecker::FillInEmptyInitializations(const InitializedEntity &Entity,
+   InitializedEntity ElementEntity = Entity;
+   unsigned NumInits = ILE->getNumInits();
+   uint64_t NumElements = NumInits;
+-  if (const ArrayType *AType = SemaRef.Context.getAsArrayType(ILE->getType())) {
++  if (const ArrayType_clang *AType = SemaRef.Context.getAsArrayType(ILE->getType())) {
+     ElementType = AType->getElementType();
+     if (const auto *CAType = dyn_cast<ConstantArrayType>(AType))
+       NumElements = CAType->getZExtSize();
+@@ -1541,7 +1541,7 @@ void InitListChecker::CheckSubElementType(const InitializedEntity &Entity,
+     // FIXME: Need to handle atomic aggregate types with implicit init lists.
+     return CheckScalarType(Entity, IList, ElemType, Index,
+                            StructuredList, StructuredIndex);
+-  } else if (const ArrayType *arrayType =
++  } else if (const ArrayType_clang *arrayType =
+                  SemaRef.Context.getAsArrayType(ElemType)) {
+     // arrayType can be incomplete if we're initializing a flexible
+     // array member.  There's nothing we can do with the completed
+@@ -2014,7 +2014,7 @@ canInitializeArrayWithEmbedDataString(ArrayRef<Expr *> ExprList,
+     return false;
+ 
+   if (InitType->isArrayType()) {
+-    const ArrayType *InitArrayType = InitType->getAsArrayTypeUnsafe();
++    const ArrayType_clang *InitArrayType = InitType->getAsArrayTypeUnsafe();
+     QualType InitElementTy = InitArrayType->getElementType();
+     QualType EmbedExprElementTy = EE->getDataStringLiteral()->getType();
+     const bool TypesMatch =
+@@ -2033,7 +2033,7 @@ void InitListChecker::CheckArrayType(const InitializedEntity &Entity,
+                                      unsigned &Index,
+                                      InitListExpr *StructuredList,
+                                      unsigned &StructuredIndex) {
+-  const ArrayType *arrayType = SemaRef.Context.getAsArrayType(DeclType);
++  const ArrayType_clang *arrayType = SemaRef.Context.getAsArrayType(DeclType);
+ 
+   if (!VerifyOnly) {
+     if (checkDestructorReference(arrayType->getElementType(),
+@@ -3128,7 +3128,7 @@ InitListChecker::CheckDesignatedInitializer(const InitializedEntity &Entity,
+   // designators of the form
+   //
+   //      [ constant-expression ... constant-expression ]
+-  const ArrayType *AT = SemaRef.Context.getAsArrayType(CurrentObjectType);
++  const ArrayType_clang *AT = SemaRef.Context.getAsArrayType(CurrentObjectType);
+   if (!AT) {
+     if (!VerifyOnly)
+       SemaRef.Diag(D->getLBracketLoc(), diag::err_array_designator_non_array)
+@@ -3394,7 +3394,7 @@ InitListChecker::createInitListExpr(QualType CurrentObjectType,
+   // Pre-allocate storage for the structured initializer list.
+   unsigned NumElements = 0;
+ 
+-  if (const ArrayType *AType
++  if (const ArrayType_clang *AType
+       = SemaRef.Context.getAsArrayType(CurrentObjectType)) {
+     if (const ConstantArrayType *CAType = dyn_cast<ConstantArrayType>(AType)) {
+       NumElements = CAType->getZExtSize();
+@@ -3559,7 +3559,7 @@ InitializedEntity::InitializedEntity(ASTContext &Context, unsigned Index,
+                                      const InitializedEntity &Parent)
+   : Parent(&Parent), Index(Index)
+ {
+-  if (const ArrayType *AT = Context.getAsArrayType(Parent.getType())) {
++  if (const ArrayType_clang *AT = Context.getAsArrayType(Parent.getType())) {
+     Kind = EK_ArrayElement;
+     Type = AT->getElementType();
+   } else if (const VectorType *VT = Parent.getType()->getAs<VectorType>()) {
+@@ -4734,7 +4734,7 @@ static void TryListInitialization(Sema &S,
+         return;
+       }
+     }
+-    if (const ArrayType *DestAT = S.Context.getAsArrayType(DestType)) {
++    if (const ArrayType_clang *DestAT = S.Context.getAsArrayType(DestType)) {
+       Expr *SubInit[1] = {InitList->getInit(0)};
+       if (!isa<VariableArrayType>(DestAT) &&
+           IsStringInit(SubInit[0], DestAT, S.Context) == SIF_None) {
+@@ -5597,7 +5597,7 @@ static void TryOrBuildParenListInitialization(
+     return true;
+   };
+ 
+-  if (const ArrayType *AT =
++  if (const ArrayType_clang *AT =
+           S.getASTContext().getAsArrayType(Entity.getType())) {
+     SmallVector<InitializedEntity, 4> ElementEntities;
+     uint64_t ArrayLength;
+@@ -6098,8 +6098,8 @@ static void checkIndirectCopyRestoreSource(Sema &S, Expr *src) {
+ 
+ /// Determine whether we have compatible array types for the
+ /// purposes of GNU by-copy array initialization.
+-static bool hasCompatibleArrayTypes(ASTContext &Context, const ArrayType *Dest,
+-                                    const ArrayType *Source) {
++static bool hasCompatibleArrayTypes(ASTContext &Context, const ArrayType_clang *Dest,
++                                    const ArrayType_clang *Source) {
+   // If the source and destination array types are equivalent, we're
+   // done.
+   if (Context.hasSameType(QualType(Dest, 0), QualType(Source, 0)))
+@@ -6121,7 +6121,7 @@ static bool tryObjCWritebackConversion(Sema &S,
+   bool ArrayDecay = false;
+   QualType ArgType = Initializer->getType();
+   QualType ArgPointee;
+-  if (const ArrayType *ArgArrayType = S.Context.getAsArrayType(ArgType)) {
++  if (const ArrayType_clang *ArgArrayType = S.Context.getAsArrayType(ArgType)) {
+     ArrayDecay = true;
+     ArgPointee = ArgArrayType->getElementType();
+     ArgType = S.Context.getPointerType(ArgPointee);
+@@ -6384,7 +6384,7 @@ void InitializationSequence::InitializeFrom(Sema &S,
+   //     - Except in HLSL, where non-decaying array parameters behave like
+   //       non-array types for initialization.
+   if (DestType->isArrayType() && !DestType->isArrayParameterType()) {
+-    const ArrayType *DestAT = Context.getAsArrayType(DestType);
++    const ArrayType_clang *DestAT = Context.getAsArrayType(DestType);
+     if (Initializer && isa<VariableArrayType>(DestAT)) {
+       SetFailed(FK_VariableLengthArrayHasInitializer);
+       return;
+@@ -6449,7 +6449,7 @@ void InitializationSequence::InitializeFrom(Sema &S,
+     if (!S.getLangOpts().CPlusPlus && Initializer &&
+         isa<CompoundLiteralExpr>(Initializer->IgnoreParens()) &&
+         Initializer->getType()->isArrayType()) {
+-      const ArrayType *SourceAT
++      const ArrayType_clang *SourceAT
+         = Context.getAsArrayType(Initializer->getType());
+       if (!hasCompatibleArrayTypes(S.Context, DestAT, SourceAT))
+         SetFailed(FK_ArrayTypeMismatch);
+@@ -7286,7 +7286,7 @@ PerformConstructorInitialization(Sema &S,
+   if (S.DiagnoseUseOfDecl(Step.Function.FoundDecl, Loc))
+     return ExprError();
+ 
+-  if (const ArrayType *AT = S.Context.getAsArrayType(Entity.getType()))
++  if (const ArrayType_clang *AT = S.Context.getAsArrayType(Entity.getType()))
+     if (checkDestructorReference(S.Context.getBaseElementType(AT), Loc, S))
+       return ExprError();
+ 
+@@ -9576,7 +9576,7 @@ static void CheckC23ConstexprInitStringLiteral(const StringLiteral_clang *SE,
+                                                Sema &SemaRef, QualType &TT) {
+   assert(SemaRef.getLangOpts().C23);
+   // character that string literal contains fits into TT - target type.
+-  const ArrayType *AT = SemaRef.Context.getAsArrayType(TT);
++  const ArrayType_clang *AT = SemaRef.Context.getAsArrayType(TT);
+   QualType CharType = AT->getElementType();
+   uint32_t BitWidth = SemaRef.Context.getTypeSize(CharType);
+   bool isUnsigned = CharType->isUnsignedIntegerType();
+diff --git a/src/clang/lib/Sema/SemaLookup.cpp b/src/clang/lib/Sema/SemaLookup.cpp
+index 183e18d..f36c34c 100644
+--- a/src/clang/lib/Sema/SemaLookup.cpp
++++ b/src/clang/lib/Sema/SemaLookup.cpp
+@@ -3091,7 +3091,7 @@ addAssociatedClassesAndNamespaces(AssociatedLookup &Result, QualType Ty) {
+     case Type::ConstantArray:
+     case Type::IncompleteArray:
+     case Type::VariableArray:
+-      T = cast<ArrayType>(T)->getElementType().getTypePtr();
++      T = cast<ArrayType_clang>(T)->getElementType().getTypePtr();
+       continue;
+ 
+     //     -- If T is a fundamental type, its associated sets of
+diff --git a/src/clang/lib/Sema/SemaOpenMP.cpp b/src/clang/lib/Sema/SemaOpenMP.cpp
+index be13b99..2dfb3c4 100644
+--- a/src/clang/lib/Sema/SemaOpenMP.cpp
++++ b/src/clang/lib/Sema/SemaOpenMP.cpp
+@@ -23078,7 +23078,7 @@ OMPClause *SemaOpenMP::ActOnOpenMPUsesAllocatorClause(
+         AllocatorTraitsExpr = D.AllocatorTraits->IgnoreParenImpCasts();
+         // Check that traits expr is a constant array.
+         QualType TraitTy;
+-        if (const ArrayType *Ty =
++        if (const ArrayType_clang *Ty =
+                 AllocatorTraitsExpr->getType()->getAsArrayTypeUnsafe())
+           if (const auto *ConstArrayTy = dyn_cast<ConstantArrayType>(Ty))
+             TraitTy = ConstArrayTy->getElementType();
+diff --git a/src/clang/lib/Sema/SemaOverload.cpp b/src/clang/lib/Sema/SemaOverload.cpp
+index 37ca37f..55e5b18 100644
+--- a/src/clang/lib/Sema/SemaOverload.cpp
++++ b/src/clang/lib/Sema/SemaOverload.cpp
+@@ -4441,9 +4441,9 @@ CompareStandardConversionSequences(Sema &S, SourceLocation Loc,
+ 
+       // If the type is an array type, promote the element qualifiers to the
+       // type for comparison.
+-      if (isa<ArrayType>(T1) && T1Quals)
++      if (isa<ArrayType_clang>(T1) && T1Quals)
+         T1 = S.Context.getQualifiedType(UnqualT1, T1Quals);
+-      if (isa<ArrayType>(T2) && T2Quals)
++      if (isa<ArrayType_clang>(T2) && T2Quals)
+         T2 = S.Context.getQualifiedType(UnqualT2, T2Quals);
+       if (T2.isMoreQualifiedThan(T1))
+         return ImplicitConversionSequence::Better;
+@@ -5314,7 +5314,7 @@ TryListConversion(Sema &S, InitListExpr *From, QualType ToType,
+   // We need a complete type for what follows.  With one C++20 exception,
+   // incomplete types can never be initialized from init lists.
+   QualType InitTy = ToType;
+-  const ArrayType *AT = S.Context.getAsArrayType(ToType);
++  const ArrayType_clang *AT = S.Context.getAsArrayType(ToType);
+   if (AT && S.getLangOpts().CPlusPlus20)
+     if (const auto *IAT = dyn_cast<IncompleteArrayType>(AT))
+       // C++20 allows list initialization of an incomplete array type.
+diff --git a/src/clang/lib/Sema/SemaStmt.cpp b/src/clang/lib/Sema/SemaStmt.cpp
+index 1057892..5cbf0ee 100644
+--- a/src/clang/lib/Sema/SemaStmt.cpp
++++ b/src/clang/lib/Sema/SemaStmt.cpp
+@@ -2672,7 +2672,7 @@ StmtResult Sema::BuildCXXForRangeStmt(
+ 
+     // Build begin-expr and end-expr and attach to __begin and __end variables.
+     ExprResult BeginExpr, EndExpr;
+-    if (const ArrayType *UnqAT = RangeType->getAsArrayTypeUnsafe()) {
++    if (const ArrayType_clang *UnqAT = RangeType->getAsArrayTypeUnsafe()) {
+       // - if _RangeT is an array type, begin-expr and end-expr are __range and
+       //   __range + __bound, respectively, where __bound is the array bound. If
+       //   _RangeT is an array of unknown size or an array of incomplete type,
+@@ -3832,7 +3832,7 @@ StmtResult Sema::BuildReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
+     return StmtError();
+ 
+   if (RetValExp) {
+-    const auto *ATy = dyn_cast<ArrayType>(RetValExp->getType());
++    const auto *ATy = dyn_cast<ArrayType_clang>(RetValExp->getType());
+     if (ATy && ATy->getElementType().isWebAssemblyReferenceType()) {
+       Diag(ReturnLoc, diag::err_wasm_table_art) << 1;
+       return StmtError();
+diff --git a/src/clang/lib/Sema/SemaTemplateDeduction.cpp b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+index 8168757..9702606 100644
+--- a/src/clang/lib/Sema/SemaTemplateDeduction.cpp
++++ b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+@@ -782,7 +782,7 @@ static bool IsPossiblyOpaquelyQualifiedTypeInternal(const Type *T) {
+   case Type::VariableArray:
+   case Type::DependentSizedArray:
+     return IsPossiblyOpaquelyQualifiedTypeInternal(
+-        cast<ArrayType>(T)->getElementType().getTypePtr());
++        cast<ArrayType_clang>(T)->getElementType().getTypePtr());
+ 
+   default:
+     return false;
+@@ -6407,7 +6407,7 @@ MarkUsedTemplateParameters(ASTContext &Ctx, QualType T,
+   case Type::IncompleteArray:
+   case Type::ArrayParameter:
+     MarkUsedTemplateParameters(Ctx,
+-                               cast<ArrayType>(T)->getElementType(),
++                               cast<ArrayType_clang>(T)->getElementType(),
+                                OnlyDeduced, Depth, Used);
+     break;
+   case Type::Vector:
+diff --git a/src/clang/lib/Sema/SemaTemplateInstantiate.cpp b/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
+index 34792a0..a5c0480 100644
+--- a/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
++++ b/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
+@@ -2989,7 +2989,7 @@ namespace {
+       return Visit(T->getPointeeType());
+     }
+ 
+-    TemplateTypeParmDecl *VisitArrayType(const ArrayType *T) {
++    TemplateTypeParmDecl *VisitArrayType(const ArrayType_clang *T) {
+       return Visit(T->getElementType());
+     }
+ 
+diff --git a/src/clang/lib/Sema/SemaType.cpp b/src/clang/lib/Sema/SemaType.cpp
+index 3dfb3b1..f39fc07 100644
+--- a/src/clang/lib/Sema/SemaType.cpp
++++ b/src/clang/lib/Sema/SemaType.cpp
+@@ -2074,7 +2074,7 @@ QualType Sema::BuildArrayType(QualType T, ArraySizeModifier ASM,
+ 
+   // Multi-dimensional arrays of WebAssembly references are not allowed.
+   if (Context.getTargetInfo().getTriple().isWasm() && T->isArrayType()) {
+-    const auto *ATy = dyn_cast<ArrayType>(T);
++    const auto *ATy = dyn_cast<ArrayType_clang>(T);
+     if (ATy && ATy->getElementType().isWebAssemblyReferenceType()) {
+       Diag(Loc, diag::err_wasm_reftype_multidimensional_array);
+       return QualType();
+@@ -6845,7 +6845,7 @@ namespace {
+           Stack.push_back(Parens);
+         } else if (isa<ConstantArrayType>(Ty) || isa<VariableArrayType>(Ty) ||
+                    isa<IncompleteArrayType>(Ty)) {
+-          T = cast<ArrayType>(Ty)->getElementType();
++          T = cast<ArrayType_clang>(Ty)->getElementType();
+           Stack.push_back(Array);
+         } else if (isa<PointerType>(Ty)) {
+           T = cast<PointerType>(Ty)->getPointeeType();
+diff --git a/src/clang/lib/Sema/SemaWasm.cpp b/src/clang/lib/Sema/SemaWasm.cpp
+index c0fa05b..44de9b5 100644
+--- a/src/clang/lib/Sema/SemaWasm.cpp
++++ b/src/clang/lib/Sema/SemaWasm.cpp
+@@ -29,7 +29,7 @@ SemaWasm::SemaWasm(Sema &S) : SemaBase(S) {}
+ static bool CheckWasmBuiltinArgIsTable(Sema &S, CallExpr *E, unsigned ArgIndex,
+                                        QualType &ElTy) {
+   Expr *ArgExpr = E->getArg(ArgIndex);
+-  const auto *ATy = dyn_cast<ArrayType>(ArgExpr->getType());
++  const auto *ATy = dyn_cast<ArrayType_clang>(ArgExpr->getType());
+   if (!ATy || !ATy->getElementType().isWebAssemblyReferenceType()) {
+     return S.Diag(ArgExpr->getBeginLoc(),
+                   diag::err_wasm_builtin_arg_must_be_table_type)
+diff --git a/src/clang/lib/Sema/TreeTransform.h b/src/clang/lib/Sema/TreeTransform.h
+index 8c3bc93..7d42a4b 100644
+--- a/src/clang/lib/Sema/TreeTransform.h
++++ b/src/clang/lib/Sema/TreeTransform.h
+@@ -13432,7 +13432,7 @@ TreeTransform<Derived>::TransformCXXNewExpr(CXXNewExpr *E) {
+     // instantiated with "int[4]"), extract the outer bound from the
+     // array type as our array size. We do this with constant and
+     // dependently-sized array types.
+-    const ArrayType *ArrayT = SemaRef.Context.getAsArrayType(AllocType);
++    const ArrayType_clang *ArrayT = SemaRef.Context.getAsArrayType(AllocType);
+     if (!ArrayT) {
+       // Do nothing
+     } else if (const ConstantArrayType *ConsArrayT
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/MallocSizeofChecker.cpp b/src/clang/lib/StaticAnalyzer/Checkers/MallocSizeofChecker.cpp
+index 967606f..84f9238 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/MallocSizeofChecker.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/MallocSizeofChecker.cpp
+@@ -166,7 +166,7 @@ static bool typesCompatible(ASTContext &C, QualType A, QualType B) {
+ 
+ static bool compatibleWithArrayType(ASTContext &C, QualType PT, QualType T) {
+   // Ex: 'int a[10][2]' is compatible with 'int', 'int[2]', 'int[10][2]'.
+-  while (const ArrayType *AT = T->getAsArrayTypeUnsafe()) {
++  while (const ArrayType_clang *AT = T->getAsArrayTypeUnsafe()) {
+     QualType ElemType = AT->getElementType();
+     if (typesCompatible(C, PT, AT->getElementType()))
+       return true;
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/PaddingChecker.cpp b/src/clang/lib/StaticAnalyzer/Checkers/PaddingChecker.cpp
+index 4f35d94..4a41ae4 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/PaddingChecker.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/PaddingChecker.cpp
+@@ -112,7 +112,7 @@ public:
+   /// Look for arrays of overly padded types. If the padding of the
+   /// array type exceeds AllowedPad, then generate a report.
+   void visitVariable(const VarDecl *VD) const {
+-    const ArrayType *ArrTy = VD->getType()->getAsArrayTypeUnsafe();
++    const ArrayType_clang *ArrTy = VD->getType()->getAsArrayTypeUnsafe();
+     if (ArrTy == nullptr)
+       return;
+     uint64_t Elts = 0;
+diff --git a/src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp b/src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp
+index e848191..caea270 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp
+@@ -1259,7 +1259,7 @@ ExprEngine::prepareStateForArrayDestruction(const ProgramStateRef State,
+   assert(Region != nullptr && "Not-null region expected");
+ 
+   QualType Ty = ElementTy.getDesugaredType(getContext());
+-  while (const auto *NTy = dyn_cast<ArrayType>(Ty))
++  while (const auto *NTy = dyn_cast<ArrayType_clang>(Ty))
+     Ty = NTy->getElementType().getDesugaredType(getContext());
+ 
+   auto ElementCount = getDynamicElementCount(State, Region, svalBuilder, Ty);
+@@ -1361,7 +1361,7 @@ void ExprEngine::ProcessAutomaticObjDtor(const CFGAutomaticObjDtor Dtor,
+   }
+ 
+   unsigned Idx = 0;
+-  if (isa<ArrayType>(varType)) {
++  if (isa<ArrayType_clang>(varType)) {
+     SVal ElementCount;
+     std::tie(state, Idx) = prepareStateForArrayDestruction(
+         state, Region, varType, LCtx, &ElementCount);
+@@ -1517,7 +1517,7 @@ void ExprEngine::ProcessMemberDtor(const CFGMemberDtor D,
+   SVal FieldVal = State->getLValue(Member, ThisLoc);
+ 
+   unsigned Idx = 0;
+-  if (isa<ArrayType>(T)) {
++  if (isa<ArrayType_clang>(T)) {
+     SVal ElementCount;
+     std::tie(State, Idx) = prepareStateForArrayDestruction(
+         State, FieldVal.getAsRegion(), T, LCtx, &ElementCount);
+@@ -1622,7 +1622,7 @@ void ExprEngine::ProcessTemporaryDtor(const CFGTemporaryDtor D,
+     // Now the 'std::initializer_list<>' is not an array either even though it
+     // has the type of an array. The point is, we only want to invoke the
+     // destructor for the initializer list once not twice or so.
+-    while (const ArrayType *AT = getContext().getAsArrayType(T)) {
++    while (const ArrayType_clang *AT = getContext().getAsArrayType(T)) {
+       T = AT->getElementType();
+ 
+       // FIXME: Enable this flag once we handle this case properly.
+diff --git a/src/clang/lib/StaticAnalyzer/Core/ExprEngineCXX.cpp b/src/clang/lib/StaticAnalyzer/Core/ExprEngineCXX.cpp
+index c50db1e..c895ed2 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/ExprEngineCXX.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/ExprEngineCXX.cpp
+@@ -102,10 +102,10 @@ SVal ExprEngine::makeElementRegion(ProgramStateRef State, SVal LValue,
+   SValBuilder &SVB = State->getStateManager().getSValBuilder();
+   ASTContext &Ctx = SVB.getContext();
+ 
+-  if (const ArrayType *AT = Ctx.getAsArrayType(Ty)) {
++  if (const ArrayType_clang *AT = Ctx.getAsArrayType(Ty)) {
+     while (AT) {
+       Ty = AT->getElementType();
+-      AT = dyn_cast<ArrayType>(AT->getElementType());
++      AT = dyn_cast<ArrayType_clang>(AT->getElementType());
+     }
+     LValue = State->getLValue(Ty, SVB.makeArrayIndex(Idx), LValue);
+     IsArray = true;
+diff --git a/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp b/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp
+index d227fca..c6b1b85 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp
+@@ -827,18 +827,18 @@ DefinedOrUnknownSVal MemRegionManager::getStaticSize(const MemRegion *MR,
+     //  - int array[1]; of ConstantArrayType with size 1
+     // https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html
+     const auto isFlexibleArrayMemberCandidate =
+-        [this](const ArrayType *AT) -> bool {
++        [this](const ArrayType_clang *AT) -> bool {
+       if (!AT)
+         return false;
+ 
+-      auto IsIncompleteArray = [](const ArrayType *AT) {
++      auto IsIncompleteArray = [](const ArrayType_clang *AT) {
+         return isa<IncompleteArrayType>(AT);
+       };
+-      auto IsArrayOfZero = [](const ArrayType *AT) {
++      auto IsArrayOfZero = [](const ArrayType_clang *AT) {
+         const auto *CAT = dyn_cast<ConstantArrayType>(AT);
+         return CAT && CAT->isZeroSize();
+       };
+-      auto IsArrayOfOne = [](const ArrayType *AT) {
++      auto IsArrayOfOne = [](const ArrayType_clang *AT) {
+         const auto *CAT = dyn_cast<ConstantArrayType>(AT);
+         return CAT && CAT->getSize() == 1;
+       };
+diff --git a/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp b/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp
+index a9708b9..42a2878 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp
+@@ -505,7 +505,7 @@ public: // Part of public interface to class.
+ 
+   std::optional<RegionBindingsRef>
+   tryBindSmallArray(RegionBindingsConstRef B, const TypedValueRegion *R,
+-                    const ArrayType *AT, nonloc::LazyCompoundVal LCV);
++                    const ArrayType_clang *AT, nonloc::LazyCompoundVal LCV);
+ 
+   RegionBindingsRef bindArray(RegionBindingsConstRef B,
+                               const TypedValueRegion* R,
+@@ -1154,7 +1154,7 @@ void InvalidateRegionsWorker::VisitCluster(const MemRegion *baseR,
+     return;
+   }
+ 
+-  if (const ArrayType *AT = Ctx.getAsArrayType(T)) {
++  if (const ArrayType_clang *AT = Ctx.getAsArrayType(T)) {
+     bool doNotInvalidateSuperRegion = ITraits.hasTrait(
+         baseR,
+         RegionAndSymbolInvalidationTraits::TK_DoNotInvalidateSuperRegion);
+@@ -2423,7 +2423,7 @@ RegionStoreManager::setImplicitDefaultValue(RegionBindingsConstRef B,
+ }
+ 
+ std::optional<RegionBindingsRef> RegionStoreManager::tryBindSmallArray(
+-    RegionBindingsConstRef B, const TypedValueRegion *R, const ArrayType *AT,
++    RegionBindingsConstRef B, const TypedValueRegion *R, const ArrayType_clang *AT,
+     nonloc::LazyCompoundVal LCV) {
+ 
+   auto CAT = dyn_cast<ConstantArrayType>(AT);
+@@ -2461,7 +2461,7 @@ RegionStoreManager::bindArray(RegionBindingsConstRef B,
+                               const TypedValueRegion* R,
+                               SVal Init) {
+ 
+-  const ArrayType *AT =cast<ArrayType>(Ctx.getCanonicalType(R->getValueType()));
++  const ArrayType_clang *AT =cast<ArrayType_clang>(Ctx.getCanonicalType(R->getValueType()));
+   QualType ElementTy = AT->getElementType();
+   std::optional<uint64_t> Size;
+ 
+diff --git a/src/clang/lib/StaticAnalyzer/Core/SValBuilder.cpp b/src/clang/lib/StaticAnalyzer/Core/SValBuilder.cpp
+index 6312234..18f5183 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/SValBuilder.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/SValBuilder.cpp
+@@ -703,7 +703,7 @@ public:
+     const bool IsUnknownOriginalType = OriginalTy.isNull();
+     if (!IsUnknownOriginalType) {
+       // Array to pointer.
+-      if (isa<ArrayType>(OriginalTy))
++      if (isa<ArrayType_clang>(OriginalTy))
+         if (CastTy->isPointerType() || CastTy->isReferenceType())
+           return UnknownVal();
+     }
+@@ -748,7 +748,7 @@ public:
+     const auto *ArrayTy =
+         IsUnknownOriginalType
+             ? nullptr
+-            : dyn_cast<ArrayType>(OriginalTy.getCanonicalType());
++            : dyn_cast<ArrayType_clang>(OriginalTy.getCanonicalType());
+ 
+     // Pointer to integer.
+     if (CastTy->isIntegralOrEnumerationType()) {
+diff --git a/src/clang/unittests/AST/ASTTypeTraitsTest.cpp b/src/clang/unittests/AST/ASTTypeTraitsTest.cpp
+index 88d6db9..0dab733 100644
+--- a/src/clang/unittests/AST/ASTTypeTraitsTest.cpp
++++ b/src/clang/unittests/AST/ASTTypeTraitsTest.cpp
+@@ -72,7 +72,7 @@ TEST(ASTNodeKind, SameBase) {
+ }
+ 
+ TEST(ASTNodeKind, DiffBase) {
+-  EXPECT_FALSE(DNT<Expr>().isBaseOf(DNT<ArrayType>()));
++  EXPECT_FALSE(DNT<Expr>().isBaseOf(DNT<ArrayType_clang>()));
+   EXPECT_FALSE(DNT<QualType>().isBaseOf(DNT<FunctionDecl>()));
+   EXPECT_FALSE(DNT<Type>().isSame(DNT<QualType>()));
+ }
+diff --git a/src/clang/unittests/StaticAnalyzer/SValTest.cpp b/src/clang/unittests/StaticAnalyzer/SValTest.cpp
+index d8897b0..2c523ba 100644
+--- a/src/clang/unittests/StaticAnalyzer/SValTest.cpp
++++ b/src/clang/unittests/StaticAnalyzer/SValTest.cpp
+@@ -293,7 +293,7 @@ void foo(int x) {
+ )") {
+   SVal A = getByName("a");
+   ASSERT_FALSE(A.getType(Context).isNull());
+-  const auto *AArrayType = dyn_cast<ArrayType>(A.getType(Context));
++  const auto *AArrayType = dyn_cast<ArrayType_clang>(A.getType(Context));
+   ASSERT_NE(AArrayType, nullptr);
+   EXPECT_EQ(Context.IntTy, AArrayType->getElementType());
+ 

@@ -1,0 +1,21 @@
+From 8b2bdf958ad1c26302799e656ef6fa8268a3f002 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:45 -0500
+Subject: [PATCH] VectorType is called VectorType_clang: by hand, in macro
+ bodies
+
+---
+ src/clang/include/clang/Basic/NodeNames.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/clang/include/clang/Basic/NodeNames.h b/src/clang/include/clang/Basic/NodeNames.h
+index b4c1bad..fe49bb9 100644
+--- a/src/clang/include/clang/Basic/NodeNames.h
++++ b/src/clang/include/clang/Basic/NodeNames.h
+@@ -23,6 +23,7 @@
+ #define CLANG_NODE_IS_ArrayType ~, ArrayType_clang
+ #define CLANG_NODE_IS_FunctionType ~, FunctionType_clang
+ #define CLANG_NODE_IS_PointerType ~, PointerType_clang
++#define CLANG_NODE_IS_VectorType ~, VectorType_clang
+ #define CLANG_NODE_NAME_2(Ignored, Name, ...) Name
+ #define CLANG_NODE_NAME_1(...) CLANG_NODE_NAME_2(__VA_ARGS__)
+ #define CLANG_NODE_NAME(Name) CLANG_NODE_NAME_1(CLANG_NODE_IS_##Name, Name, ~)

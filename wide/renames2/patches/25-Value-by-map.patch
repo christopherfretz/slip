@@ -1,0 +1,416 @@
+From 17f678dab6bf01a459f173ca4ee7f9b2afe00fa5 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:45 -0500
+Subject: [PATCH] Value is called Value_clang: the places that Slip's map found
+
+---
+ .../include/clang/Interpreter/Interpreter.h   |  4 +-
+ src/clang/include/clang/Interpreter/Value.h   | 22 +++++-----
+ src/clang/lib/Interpreter/Interpreter.cpp     | 12 ++---
+ src/clang/lib/Interpreter/Value.cpp           | 42 +++++++++---------
+ .../unittests/Interpreter/InterpreterTest.cpp | 44 +++++++++----------
+ 5 files changed, 62 insertions(+), 62 deletions(-)
+
+diff --git a/src/clang/include/clang/Interpreter/Interpreter.h b/src/clang/include/clang/Interpreter/Interpreter.h
+index 1234608..7c92d39 100644
+--- a/src/clang/include/clang/Interpreter/Interpreter.h
++++ b/src/clang/include/clang/Interpreter/Interpreter.h
+@@ -102,7 +102,7 @@ class Interpreter {
+   // This member holds the last result of the value printing. It's a class
+   // member because we might want to access it after more inputs. If no value
+   // printing happens, it's in an invalid state.
+-  Value LastValue;
++  Value_clang LastValue;
+ 
+   // Add a call to an Expr to report its result. We query the function from
+   // RuntimeInterfaceBuilder once and store it as a function pointer to avoid
+@@ -144,7 +144,7 @@ public:
+ 
+   llvm::Expected<PartialTranslationUnit &> Parse(llvm::StringRef Code);
+   llvm::Error Execute(PartialTranslationUnit &T);
+-  llvm::Error ParseAndExecute(llvm::StringRef Code, Value *V = nullptr);
++  llvm::Error ParseAndExecute(llvm::StringRef Code, Value_clang *V = nullptr);
+   llvm::Expected<llvm::orc::ExecutorAddr> CompileDtorCall(CXXRecordDecl *CXXRD);
+ 
+   /// Undo N previous incremental inputs.
+diff --git a/src/clang/include/clang/Interpreter/Value.h b/src/clang/include/clang/Interpreter/Value.h
+index d70e8f8..184736e 100644
+--- a/src/clang/include/clang/Interpreter/Value.h
++++ b/src/clang/include/clang/Interpreter/Value.h
+@@ -90,7 +90,7 @@ class QualType;
+   X(double, Double)                                                            \
+   X(long double, LongDouble)
+ 
+-class REPL_EXTERNAL_VISIBILITY Value {
++class REPL_EXTERNAL_VISIBILITY Value_clang {
+   union Storage {
+ #define X(type, name) type m_##name;
+     REPL_BUILTIN_TYPES
+@@ -109,13 +109,13 @@ public:
+     K_Unspecified
+   };
+ 
+-  Value() = default;
+-  Value(Interpreter *In, void *Ty);
+-  Value(const Value &RHS);
+-  Value(Value &&RHS) noexcept;
+-  Value &operator=(const Value &RHS);
+-  Value &operator=(Value &&RHS) noexcept;
+-  ~Value();
++  Value_clang() = default;
++  Value_clang(Interpreter *In, void *Ty);
++  Value_clang(const Value_clang &RHS);
++  Value_clang(Value_clang &&RHS) noexcept;
++  Value_clang &operator=(const Value_clang &RHS);
++  Value_clang &operator=(Value_clang &&RHS) noexcept;
++  ~Value_clang();
+ 
+   void printType(llvm::raw_ostream &Out) const;
+   void printData(llvm::raw_ostream &Out) const;
+@@ -174,7 +174,7 @@ protected:
+ 
+   // Allow convertTo to be partially specialized.
+   template <typename T> struct convertFwd {
+-    static T cast(const Value &V) {
++    static T cast(const Value_clang &V) {
+       if (V.isPointerOrObjectType())
+         return (T)(uintptr_t)V.as<void *>();
+       if (!V.isValid() || V.isVoid()) {
+@@ -185,7 +185,7 @@ protected:
+   };
+ 
+   template <typename T> struct convertFwd<T *> {
+-    static T *cast(const Value &V) {
++    static T *cast(const Value_clang &V) {
+       if (V.isPointerOrObjectType())
+         return (T *)(uintptr_t)V.as<void *>();
+       return nullptr;
+@@ -199,7 +199,7 @@ protected:
+   bool IsManuallyAlloc = false;
+ };
+ 
+-template <> inline void *Value::as() const {
++template <> inline void *Value_clang::as() const {
+   if (isPointerOrObjectType())
+     return Data.m_Ptr;
+   return (void *)as<uintptr_t>();
+diff --git a/src/clang/lib/Interpreter/Interpreter.cpp b/src/clang/lib/Interpreter/Interpreter.cpp
+index c51233e..5e96e7b 100644
+--- a/src/clang/lib/Interpreter/Interpreter.cpp
++++ b/src/clang/lib/Interpreter/Interpreter.cpp
+@@ -466,7 +466,7 @@ llvm::Error Interpreter::Execute(PartialTranslationUnit &T) {
+   return llvm::Error::success();
+ }
+ 
+-llvm::Error Interpreter::ParseAndExecute(llvm::StringRef Code, Value *V) {
++llvm::Error Interpreter::ParseAndExecute(llvm::StringRef Code, Value_clang *V) {
+ 
+   auto PTU = Parse(Code);
+   if (!PTU)
+@@ -870,16 +870,16 @@ Expr *Interpreter::SynthesizeExpr(Expr *E) {
+ REPL_EXTERNAL_VISIBILITY void *
+ __clang_Interpreter_SetValueWithAlloc(void *This, void *OutVal,
+                                       void *OpaqueType) {
+-  Value &VRef = *(Value *)OutVal;
+-  VRef = Value(static_cast<Interpreter *>(This), OpaqueType);
++  Value_clang &VRef = *(Value_clang *)OutVal;
++  VRef = Value_clang(static_cast<Interpreter *>(This), OpaqueType);
+   return VRef.getPtr();
+ }
+ 
+ extern "C" void REPL_EXTERNAL_VISIBILITY __clang_Interpreter_SetValueNoAlloc(
+     void *This, void *OutVal, void *OpaqueType, ...) {
+-  Value &VRef = *(Value *)OutVal;
++  Value_clang &VRef = *(Value_clang *)OutVal;
+   Interpreter *I = static_cast<Interpreter *>(This);
+-  VRef = Value(I, OpaqueType);
++  VRef = Value_clang(I, OpaqueType);
+   if (VRef.isVoid())
+     return;
+ 
+@@ -887,7 +887,7 @@ extern "C" void REPL_EXTERNAL_VISIBILITY __clang_Interpreter_SetValueNoAlloc(
+   va_start(args, /*last named param*/ OpaqueType);
+ 
+   QualType QT = VRef.getType();
+-  if (VRef.getKind() == Value::K_PtrOrObj) {
++  if (VRef.getKind() == Value_clang::K_PtrOrObj) {
+     VRef.setPtr(va_arg(args, void *));
+   } else {
+     if (const auto *ET = QT->getAs<EnumType>())
+diff --git a/src/clang/lib/Interpreter/Value.cpp b/src/clang/lib/Interpreter/Value.cpp
+index eb2ce9c..6a680c7 100644
+--- a/src/clang/lib/Interpreter/Value.cpp
++++ b/src/clang/lib/Interpreter/Value.cpp
+@@ -97,21 +97,21 @@ private:
+ 
+ namespace clang {
+ 
+-static Value::Kind ConvertQualTypeToKind(const ASTContext &Ctx, QualType QT) {
++static Value_clang::Kind ConvertQualTypeToKind(const ASTContext &Ctx, QualType QT) {
+   if (Ctx.hasSameType(QT, Ctx.VoidTy))
+-    return Value::K_Void;
++    return Value_clang::K_Void;
+ 
+   if (const auto *ET = QT->getAs<EnumType>())
+     QT = ET->getDecl()->getIntegerType();
+ 
+   const auto *BT = QT->getAs<BuiltinType>();
+   if (!BT || BT->isNullPtrType())
+-    return Value::K_PtrOrObj;
++    return Value_clang::K_PtrOrObj;
+ 
+   switch (QT->castAs<BuiltinType>()->getKind()) {
+   default:
+     assert(false && "Type not supported");
+-    return Value::K_Unspecified;
++    return Value_clang::K_Unspecified;
+ #define X(type, name)                                                          \
+   case BuiltinType::name:                                                      \
+     return Value::K_##name;
+@@ -120,7 +120,7 @@ static Value::Kind ConvertQualTypeToKind(const ASTContext &Ctx, QualType QT) {
+   }
+ }
+ 
+-Value::Value(Interpreter *In, void *Ty) : Interp(In), OpaqueType(Ty) {
++Value_clang::Value_clang(Interpreter *In, void *Ty) : Interp(In), OpaqueType(Ty) {
+   setKind(ConvertQualTypeToKind(getASTContext(), getType()));
+   if (ValueKind == K_PtrOrObj) {
+     QualType Canon = getType().getCanonicalType();
+@@ -166,14 +166,14 @@ Value::Value(Interpreter *In, void *Ty) : Interp(In), OpaqueType(Ty) {
+   }
+ }
+ 
+-Value::Value(const Value &RHS)
++Value_clang::Value_clang(const Value_clang &RHS)
+     : Interp(RHS.Interp), OpaqueType(RHS.OpaqueType), Data(RHS.Data),
+       ValueKind(RHS.ValueKind), IsManuallyAlloc(RHS.IsManuallyAlloc) {
+   if (IsManuallyAlloc)
+     ValueStorage::getFromPayload(getPtr())->Retain();
+ }
+ 
+-Value::Value(Value &&RHS) noexcept {
++Value_clang::Value_clang(Value_clang &&RHS) noexcept {
+   Interp = std::exchange(RHS.Interp, nullptr);
+   OpaqueType = std::exchange(RHS.OpaqueType, nullptr);
+   Data = RHS.Data;
+@@ -184,7 +184,7 @@ Value::Value(Value &&RHS) noexcept {
+     ValueStorage::getFromPayload(getPtr())->Release();
+ }
+ 
+-Value &Value::operator=(const Value &RHS) {
++Value_clang &Value_clang::operator=(const Value_clang &RHS) {
+   if (IsManuallyAlloc)
+     ValueStorage::getFromPayload(getPtr())->Release();
+ 
+@@ -200,7 +200,7 @@ Value &Value::operator=(const Value &RHS) {
+   return *this;
+ }
+ 
+-Value &Value::operator=(Value &&RHS) noexcept {
++Value_clang &Value_clang::operator=(Value_clang &&RHS) noexcept {
+   if (this != &RHS) {
+     if (IsManuallyAlloc)
+       ValueStorage::getFromPayload(getPtr())->Release();
+@@ -215,7 +215,7 @@ Value &Value::operator=(Value &&RHS) noexcept {
+   return *this;
+ }
+ 
+-void Value::clear() {
++void Value_clang::clear() {
+   if (IsManuallyAlloc)
+     ValueStorage::getFromPayload(getPtr())->Release();
+   ValueKind = K_Unspecified;
+@@ -224,44 +224,44 @@ void Value::clear() {
+   IsManuallyAlloc = false;
+ }
+ 
+-Value::~Value() { clear(); }
++Value_clang::~Value_clang() { clear(); }
+ 
+-void *Value::getPtr() const {
++void *Value_clang::getPtr() const {
+   assert(ValueKind == K_PtrOrObj);
+   return Data.m_Ptr;
+ }
+ 
+-QualType Value::getType() const {
++QualType Value_clang::getType() const {
+   return QualType::getFromOpaquePtr(OpaqueType);
+ }
+ 
+-Interpreter &Value::getInterpreter() {
++Interpreter &Value_clang::getInterpreter() {
+   assert(Interp != nullptr &&
+          "Can't get interpreter from a default constructed value");
+   return *Interp;
+ }
+ 
+-const Interpreter &Value::getInterpreter() const {
++const Interpreter &Value_clang::getInterpreter() const {
+   assert(Interp != nullptr &&
+          "Can't get interpreter from a default constructed value");
+   return *Interp;
+ }
+ 
+-ASTContext &Value::getASTContext() { return getInterpreter().getASTContext(); }
++ASTContext &Value_clang::getASTContext() { return getInterpreter().getASTContext(); }
+ 
+-const ASTContext &Value::getASTContext() const {
++const ASTContext &Value_clang::getASTContext() const {
+   return getInterpreter().getASTContext();
+ }
+ 
+-void Value::dump() const { print(llvm::outs()); }
++void Value_clang::dump() const { print(llvm::outs()); }
+ 
+-void Value::printType(llvm::raw_ostream &Out) const {
++void Value_clang::printType(llvm::raw_ostream &Out) const {
+   Out << "Not implement yet.\n";
+ }
+-void Value::printData(llvm::raw_ostream &Out) const {
++void Value_clang::printData(llvm::raw_ostream &Out) const {
+   Out << "Not implement yet.\n";
+ }
+-void Value::print(llvm::raw_ostream &Out) const {
++void Value_clang::print(llvm::raw_ostream &Out) const {
+   assert(OpaqueType != nullptr && "Can't print default Value");
+   Out << "Not implement yet.\n";
+ }
+diff --git a/src/clang/unittests/Interpreter/InterpreterTest.cpp b/src/clang/unittests/Interpreter/InterpreterTest.cpp
+index 24493a4..2551a19 100644
+--- a/src/clang/unittests/Interpreter/InterpreterTest.cpp
++++ b/src/clang/unittests/Interpreter/InterpreterTest.cpp
+@@ -221,9 +221,9 @@ TEST_F(InterpreterTest, FindMangledNameSymbol) {
+ #endif // _WIN32
+ }
+ 
+-static Value AllocateObject(TypeDecl *TD, Interpreter &Interp) {
++static Value_clang AllocateObject(TypeDecl *TD, Interpreter &Interp) {
+   std::string Name = TD->getQualifiedNameAsString();
+-  Value Addr;
++  Value_clang Addr;
+   // FIXME: Consider providing an option in clang::Value to take ownership of
+   // the memory created from the interpreter.
+   // cantFail(Interp.ParseAndExecute("new " + Name + "()", &Addr));
+@@ -268,7 +268,7 @@ TEST_F(InterpreterTest, InstantiateTemplate) {
+   }
+ 
+   TypeDecl *TD = cast<TypeDecl>(LookupSingleName(*Interp, "A"));
+-  Value NewA = AllocateObject(TD, *Interp);
++  Value_clang NewA = AllocateObject(TD, *Interp);
+ 
+   // Find back the template specialization
+   VarDecl *VD = static_cast<VarDecl *>(*PTUDeclRange.begin());
+@@ -286,7 +286,7 @@ TEST_F(InterpreterTest, Value) {
+   std::vector<const char *> Args = {"-fno-sized-deallocation"};
+   std::unique_ptr<Interpreter> Interp = createInterpreter(Args);
+ 
+-  Value V1;
++  Value_clang V1;
+   llvm::cantFail(Interp->ParseAndExecute("int x = 42;"));
+   llvm::cantFail(Interp->ParseAndExecute("x", &V1));
+   EXPECT_TRUE(V1.isValid());
+@@ -294,16 +294,16 @@ TEST_F(InterpreterTest, Value) {
+   EXPECT_EQ(V1.getInt(), 42);
+   EXPECT_EQ(V1.convertTo<int>(), 42);
+   EXPECT_TRUE(V1.getType()->isIntegerType());
+-  EXPECT_EQ(V1.getKind(), Value::K_Int);
++  EXPECT_EQ(V1.getKind(), Value_clang::K_Int);
+   EXPECT_FALSE(V1.isManuallyAlloc());
+ 
+-  Value V1b;
++  Value_clang V1b;
+   llvm::cantFail(Interp->ParseAndExecute("char c = 42;"));
+   llvm::cantFail(Interp->ParseAndExecute("c", &V1b));
+-  EXPECT_TRUE(V1b.getKind() == Value::K_Char_S ||
+-              V1b.getKind() == Value::K_Char_U);
++  EXPECT_TRUE(V1b.getKind() == Value_clang::K_Char_S ||
++              V1b.getKind() == Value_clang::K_Char_U);
+ 
+-  Value V2;
++  Value_clang V2;
+   llvm::cantFail(Interp->ParseAndExecute("double y = 3.14;"));
+   llvm::cantFail(Interp->ParseAndExecute("y", &V2));
+   EXPECT_TRUE(V2.isValid());
+@@ -311,27 +311,27 @@ TEST_F(InterpreterTest, Value) {
+   EXPECT_EQ(V2.getDouble(), 3.14);
+   EXPECT_EQ(V2.convertTo<double>(), 3.14);
+   EXPECT_TRUE(V2.getType()->isFloatingType());
+-  EXPECT_EQ(V2.getKind(), Value::K_Double);
++  EXPECT_EQ(V2.getKind(), Value_clang::K_Double);
+   EXPECT_FALSE(V2.isManuallyAlloc());
+ 
+-  Value V3;
++  Value_clang V3;
+   llvm::cantFail(Interp->ParseAndExecute(
+       "struct S { int* p; S() { p = new int(42); } ~S() { delete p; }};"));
+   llvm::cantFail(Interp->ParseAndExecute("S{}", &V3));
+   EXPECT_TRUE(V3.isValid());
+   EXPECT_TRUE(V3.hasValue());
+   EXPECT_TRUE(V3.getType()->isRecordType());
+-  EXPECT_EQ(V3.getKind(), Value::K_PtrOrObj);
++  EXPECT_EQ(V3.getKind(), Value_clang::K_PtrOrObj);
+   EXPECT_TRUE(V3.isManuallyAlloc());
+ 
+-  Value V4;
++  Value_clang V4;
+   llvm::cantFail(Interp->ParseAndExecute("int getGlobal();"));
+   llvm::cantFail(Interp->ParseAndExecute("void setGlobal(int);"));
+   llvm::cantFail(Interp->ParseAndExecute("getGlobal()", &V4));
+   EXPECT_EQ(V4.getInt(), 42);
+   EXPECT_TRUE(V4.getType()->isIntegerType());
+ 
+-  Value V5;
++  Value_clang V5;
+   // Change the global from the compiled code.
+   setGlobal(43);
+   llvm::cantFail(Interp->ParseAndExecute("getGlobal()", &V5));
+@@ -342,33 +342,33 @@ TEST_F(InterpreterTest, Value) {
+   llvm::cantFail(Interp->ParseAndExecute("setGlobal(44);"));
+   EXPECT_EQ(getGlobal(), 44);
+ 
+-  Value V6;
++  Value_clang V6;
+   llvm::cantFail(Interp->ParseAndExecute("void foo() {}"));
+   llvm::cantFail(Interp->ParseAndExecute("foo()", &V6));
+   EXPECT_TRUE(V6.isValid());
+   EXPECT_FALSE(V6.hasValue());
+   EXPECT_TRUE(V6.getType()->isVoidType());
+-  EXPECT_EQ(V6.getKind(), Value::K_Void);
++  EXPECT_EQ(V6.getKind(), Value_clang::K_Void);
+   EXPECT_FALSE(V2.isManuallyAlloc());
+ 
+-  Value V7;
++  Value_clang V7;
+   llvm::cantFail(Interp->ParseAndExecute("foo", &V7));
+   EXPECT_TRUE(V7.isValid());
+   EXPECT_TRUE(V7.hasValue());
+   EXPECT_TRUE(V7.getType()->isFunctionProtoType());
+-  EXPECT_EQ(V7.getKind(), Value::K_PtrOrObj);
++  EXPECT_EQ(V7.getKind(), Value_clang::K_PtrOrObj);
+   EXPECT_FALSE(V7.isManuallyAlloc());
+ 
+-  Value V8;
++  Value_clang V8;
+   llvm::cantFail(Interp->ParseAndExecute("struct SS{ void f() {} };"));
+   llvm::cantFail(Interp->ParseAndExecute("&SS::f", &V8));
+   EXPECT_TRUE(V8.isValid());
+   EXPECT_TRUE(V8.hasValue());
+   EXPECT_TRUE(V8.getType()->isMemberFunctionPointerType());
+-  EXPECT_EQ(V8.getKind(), Value::K_PtrOrObj);
++  EXPECT_EQ(V8.getKind(), Value_clang::K_PtrOrObj);
+   EXPECT_TRUE(V8.isManuallyAlloc());
+ 
+-  Value V9;
++  Value_clang V9;
+   llvm::cantFail(Interp->ParseAndExecute("struct A { virtual int f(); };"));
+   llvm::cantFail(
+       Interp->ParseAndExecute("struct B : A { int f() { return 42; }};"));
+@@ -377,7 +377,7 @@ TEST_F(InterpreterTest, Value) {
+   EXPECT_TRUE(V9.isValid());
+   EXPECT_TRUE(V9.hasValue());
+   EXPECT_TRUE(V9.getType()->isMemberFunctionPointerType());
+-  EXPECT_EQ(V9.getKind(), Value::K_PtrOrObj);
++  EXPECT_EQ(V9.getKind(), Value_clang::K_PtrOrObj);
+   EXPECT_TRUE(V9.isManuallyAlloc());
+ }
+ 

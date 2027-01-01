@@ -1,0 +1,1168 @@
+From 1e187739e47d5c0d17bdce25b2ba29a6c8103223 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:35 -0500
+Subject: [PATCH] ConstantExpr is called ConstantExpr_clang: the places that
+ Slip's map found
+
+---
+ src/clang/include/clang/AST/Expr.h            | 18 +++++-----
+ src/clang/include/clang/AST/ExprCXX.h         |  2 +-
+ src/clang/include/clang/AST/JSONNodeDumper.h  |  2 +-
+ src/clang/include/clang/AST/Stmt.h            |  2 +-
+ src/clang/include/clang/AST/TextNodeDumper.h  |  2 +-
+ .../include/clang/ASTMatchers/ASTMatchers.h   |  2 +-
+ src/clang/include/clang/Sema/Sema.h           |  4 +--
+ src/clang/lib/AST/ASTImporter.cpp             |  6 ++--
+ src/clang/lib/AST/Expr.cpp                    | 34 +++++++++----------
+ src/clang/lib/AST/ExprCXX.cpp                 |  2 +-
+ src/clang/lib/AST/ExprClassification.cpp      |  2 +-
+ src/clang/lib/AST/ExprConstant.cpp            |  6 ++--
+ src/clang/lib/AST/Interp/Compiler.cpp         |  2 +-
+ src/clang/lib/AST/Interp/Compiler.h           |  2 +-
+ src/clang/lib/AST/Interp/EvalEmitter.cpp      |  4 +--
+ src/clang/lib/AST/ItaniumMangle.cpp           |  4 +--
+ src/clang/lib/AST/JSONNodeDumper.cpp          |  2 +-
+ src/clang/lib/AST/StmtPrinter.cpp             |  2 +-
+ src/clang/lib/AST/StmtProfile.cpp             |  2 +-
+ src/clang/lib/AST/TextNodeDumper.cpp          |  2 +-
+ src/clang/lib/AST/Type.cpp                    |  2 +-
+ .../lib/ASTMatchers/ASTMatchersInternal.cpp   |  2 +-
+ src/clang/lib/Analysis/CFG.cpp                |  8 ++---
+ .../lib/Analysis/FlowSensitive/ASTOps.cpp     |  2 +-
+ src/clang/lib/Analysis/ThreadSafetyCommon.cpp |  2 +-
+ src/clang/lib/CodeGen/CGExpr.cpp              |  4 +--
+ src/clang/lib/CodeGen/CGExprAgg.cpp           |  2 +-
+ src/clang/lib/CodeGen/CGExprComplex.cpp       |  2 +-
+ src/clang/lib/CodeGen/CGExprConstant.cpp      |  8 ++---
+ src/clang/lib/CodeGen/CGExprScalar.cpp        |  2 +-
+ src/clang/lib/CodeGen/CGLoopInfo.cpp          |  2 +-
+ src/clang/lib/CodeGen/CGStmt.cpp              |  6 ++--
+ src/clang/lib/CodeGen/CodeGenModule.cpp       |  4 +--
+ src/clang/lib/CodeGen/ConstantEmitter.h       |  2 +-
+ src/clang/lib/Sema/SemaAttr.cpp               |  2 +-
+ src/clang/lib/Sema/SemaChecking.cpp           |  2 +-
+ src/clang/lib/Sema/SemaDecl.cpp               |  2 +-
+ src/clang/lib/Sema/SemaExceptionSpec.cpp      |  4 +--
+ src/clang/lib/Sema/SemaExpr.cpp               | 30 ++++++++--------
+ src/clang/lib/Sema/SemaExprCXX.cpp            |  2 +-
+ src/clang/lib/Sema/SemaOpenMP.cpp             |  2 +-
+ src/clang/lib/Sema/SemaOverload.cpp           |  4 +--
+ src/clang/lib/Sema/SemaStmtAttr.cpp           |  4 +--
+ src/clang/lib/Sema/SemaTemplate.cpp           |  2 +-
+ src/clang/lib/Sema/SemaTemplateDeduction.cpp  |  2 +-
+ .../lib/Sema/SemaTemplateInstantiate.cpp      |  2 +-
+ src/clang/lib/Sema/TreeTransform.h            |  2 +-
+ src/clang/lib/Serialization/ASTReaderStmt.cpp |  4 +--
+ src/clang/lib/Serialization/ASTWriterStmt.cpp |  2 +-
+ .../Checkers/WebKit/PtrTypesSemantics.cpp     |  2 +-
+ .../lib/StaticAnalyzer/Core/Environment.cpp   |  2 +-
+ src/clang/tools/libclang/CXCursor.cpp         |  2 +-
+ src/clang/unittests/AST/TypePrinterTest.cpp   |  4 +--
+ 53 files changed, 113 insertions(+), 113 deletions(-)
+
+diff --git a/src/clang/include/clang/AST/Expr.h b/src/clang/include/clang/AST/Expr.h
+index 3c4db3e..f280354 100644
+--- a/src/clang/include/clang/AST/Expr.h
++++ b/src/clang/include/clang/AST/Expr.h
+@@ -1072,9 +1072,9 @@ enum class ConstantResultStorageKind { None, Int64, APValue };
+ 
+ /// ConstantExpr - An expression that occurs in a constant context and
+ /// optionally the result of evaluating the expression.
+-class ConstantExpr final
++class ConstantExpr_clang final
+     : public FullExpr,
+-      private llvm::TrailingObjects<ConstantExpr, APValue, uint64_t> {
++      private llvm::TrailingObjects<ConstantExpr_clang, APValue, uint64_t> {
+   static_assert(std::is_same<uint64_t, llvm::APInt::WordType>::value,
+                 "ConstantExpr assumes that llvm::APInt::WordType is uint64_t "
+                 "for tail-allocated storage");
+@@ -1095,7 +1095,7 @@ class ConstantExpr final
+     return *getTrailingObjects<uint64_t>();
+   }
+   const uint64_t &Int64Result() const {
+-    return const_cast<ConstantExpr *>(this)->Int64Result();
++    return const_cast<ConstantExpr_clang *>(this)->Int64Result();
+   }
+   APValue &APValueResult() {
+     assert(getResultStorageKind() == ConstantResultStorageKind::APValue &&
+@@ -1103,21 +1103,21 @@ class ConstantExpr final
+     return *getTrailingObjects<APValue>();
+   }
+   APValue &APValueResult() const {
+-    return const_cast<ConstantExpr *>(this)->APValueResult();
++    return const_cast<ConstantExpr_clang *>(this)->APValueResult();
+   }
+ 
+-  ConstantExpr(Expr *SubExpr, ConstantResultStorageKind StorageKind,
++  ConstantExpr_clang(Expr *SubExpr, ConstantResultStorageKind StorageKind,
+                bool IsImmediateInvocation);
+-  ConstantExpr(EmptyShell Empty, ConstantResultStorageKind StorageKind);
++  ConstantExpr_clang(EmptyShell Empty, ConstantResultStorageKind StorageKind);
+ 
+ public:
+-  static ConstantExpr *Create(const ASTContext &Context, Expr *E,
++  static ConstantExpr_clang *Create(const ASTContext &Context, Expr *E,
+                               const APValue &Result);
+-  static ConstantExpr *
++  static ConstantExpr_clang *
+   Create(const ASTContext &Context, Expr *E,
+          ConstantResultStorageKind Storage = ConstantResultStorageKind::None,
+          bool IsImmediateInvocation = false);
+-  static ConstantExpr *CreateEmpty(const ASTContext &Context,
++  static ConstantExpr_clang *CreateEmpty(const ASTContext &Context,
+                                    ConstantResultStorageKind StorageKind);
+ 
+   static ConstantResultStorageKind getStorageKind(const APValue &Value);
+diff --git a/src/clang/include/clang/AST/ExprCXX.h b/src/clang/include/clang/AST/ExprCXX.h
+index 45cfd7b..fceb282 100644
+--- a/src/clang/include/clang/AST/ExprCXX.h
++++ b/src/clang/include/clang/AST/ExprCXX.h
+@@ -4449,7 +4449,7 @@ public:
+   std::optional<unsigned> getSelectedIndex() const {
+     if (isInstantiationDependent())
+       return std::nullopt;
+-    ConstantExpr *CE = cast<ConstantExpr>(getIndexExpr());
++    ConstantExpr_clang *CE = cast<ConstantExpr_clang>(getIndexExpr());
+     auto Index = CE->getResultAsAPSInt();
+     assert(Index.isNonNegative() && "Invalid index");
+     return static_cast<unsigned>(Index.getExtValue());
+diff --git a/src/clang/include/clang/AST/JSONNodeDumper.h b/src/clang/include/clang/AST/JSONNodeDumper.h
+index fd72839..9ea6b55 100644
+--- a/src/clang/include/clang/AST/JSONNodeDumper.h
++++ b/src/clang/include/clang/AST/JSONNodeDumper.h
+@@ -300,7 +300,7 @@ public:
+   void VisitUnresolvedLookupExpr(const UnresolvedLookupExpr *ULE);
+   void VisitAddrLabelExpr(const AddrLabelExpr *ALE);
+   void VisitCXXTypeidExpr(const CXXTypeidExpr *CTE);
+-  void VisitConstantExpr(const ConstantExpr *CE);
++  void VisitConstantExpr(const ConstantExpr_clang *CE);
+   void VisitInitListExpr(const InitListExpr *ILE);
+   void VisitGenericSelectionExpr(const GenericSelectionExpr *GSE);
+   void VisitCXXUnresolvedConstructExpr(const CXXUnresolvedConstructExpr *UCE);
+diff --git a/src/clang/include/clang/AST/Stmt.h b/src/clang/include/clang/AST/Stmt.h
+index c9089f6..f7e7e09 100644
+--- a/src/clang/include/clang/AST/Stmt.h
++++ b/src/clang/include/clang/AST/Stmt.h
+@@ -366,7 +366,7 @@ protected:
+   class ConstantExprBitfields {
+     friend class ASTStmtReader;
+     friend class ASTStmtWriter;
+-    friend class ConstantExpr;
++    friend class ConstantExpr_clang;
+ 
+     LLVM_PREFERRED_TYPE(ExprBitfields)
+     unsigned : NumExprBits;
+diff --git a/src/clang/include/clang/AST/TextNodeDumper.h b/src/clang/include/clang/AST/TextNodeDumper.h
+index 79c5192..c3adb9c 100644
+--- a/src/clang/include/clang/AST/TextNodeDumper.h
++++ b/src/clang/include/clang/AST/TextNodeDumper.h
+@@ -264,7 +264,7 @@ public:
+   void VisitCoawaitExpr(const CoawaitExpr *Node);
+   void VisitCoreturnStmt(const CoreturnStmt *Node);
+   void VisitCompoundStmt(const CompoundStmt *Node);
+-  void VisitConstantExpr(const ConstantExpr *Node);
++  void VisitConstantExpr(const ConstantExpr_clang *Node);
+   void VisitCallExpr(const CallExpr *Node);
+   void VisitCXXOperatorCallExpr(const CXXOperatorCallExpr *Node);
+   void VisitCastExpr(const CastExpr *Node);
+diff --git a/src/clang/include/clang/ASTMatchers/ASTMatchers.h b/src/clang/include/clang/ASTMatchers/ASTMatchers.h
+index 0a3dc91..7605f26 100644
+--- a/src/clang/include/clang/ASTMatchers/ASTMatchers.h
++++ b/src/clang/include/clang/ASTMatchers/ASTMatchers.h
+@@ -1862,7 +1862,7 @@ extern const internal::VariadicDynCastAllOfMatcher<Decl,
+ ///   case 37: break;
+ ///   }
+ /// \endcode
+-extern const internal::VariadicDynCastAllOfMatcher<Stmt, ConstantExpr>
++extern const internal::VariadicDynCastAllOfMatcher<Stmt, ConstantExpr_clang>
+     constantExpr;
+ 
+ /// Matches parentheses used in expressions.
+diff --git a/src/clang/include/clang/Sema/Sema.h b/src/clang/include/clang/Sema/Sema.h
+index 3ab9152..5948b0a 100644
+--- a/src/clang/include/clang/Sema/Sema.h
++++ b/src/clang/include/clang/Sema/Sema.h
+@@ -6280,7 +6280,7 @@ public:
+   using MaybeODRUseExprSet = llvm::SmallSetVector<Expr *, 4>;
+   MaybeODRUseExprSet MaybeODRUseExprs;
+ 
+-  using ImmediateInvocationCandidate = llvm::PointerIntPair<ConstantExpr *, 1>;
++  using ImmediateInvocationCandidate = llvm::PointerIntPair<ConstantExpr_clang *, 1>;
+ 
+   /// Data structure used to record current or nested
+   /// expression evaluation contexts.
+@@ -7930,7 +7930,7 @@ public:
+   SmallVector<ExpressionEvaluationContextRecord, 8> ExprEvalContexts;
+ 
+   // Set of failed immediate invocations to avoid double diagnosing.
+-  llvm::SmallPtrSet<ConstantExpr *, 4> FailedImmediateInvocations;
++  llvm::SmallPtrSet<ConstantExpr_clang *, 4> FailedImmediateInvocations;
+ 
+   /// List of SourceLocations where 'self' is implicitly retained inside a
+   /// block.
+diff --git a/src/clang/lib/AST/ASTImporter.cpp b/src/clang/lib/AST/ASTImporter.cpp
+index de881fd..7becb3b 100644
+--- a/src/clang/lib/AST/ASTImporter.cpp
++++ b/src/clang/lib/AST/ASTImporter.cpp
+@@ -588,7 +588,7 @@ namespace clang {
+     ExpectedStmt VisitCompoundLiteralExpr(CompoundLiteralExpr *E);
+     ExpectedStmt VisitAtomicExpr(AtomicExpr *E);
+     ExpectedStmt VisitAddrLabelExpr(AddrLabelExpr *E);
+-    ExpectedStmt VisitConstantExpr(ConstantExpr *E);
++    ExpectedStmt VisitConstantExpr(ConstantExpr_clang *E);
+     ExpectedStmt VisitParenExpr(ParenExpr *E);
+     ExpectedStmt VisitParenListExpr(ParenListExpr *E);
+     ExpectedStmt VisitStmtExpr(StmtExpr *E);
+@@ -7640,14 +7640,14 @@ ExpectedStmt ASTNodeImporter::VisitAddrLabelExpr(AddrLabelExpr *E) {
+   return new (Importer.getToContext()) AddrLabelExpr(
+       ToAmpAmpLoc, ToLabelLoc, ToLabel, ToType);
+ }
+-ExpectedStmt ASTNodeImporter::VisitConstantExpr(ConstantExpr *E) {
++ExpectedStmt ASTNodeImporter::VisitConstantExpr(ConstantExpr_clang *E) {
+   Error Err = Error::success();
+   auto ToSubExpr = importChecked(Err, E->getSubExpr());
+   auto ToResult = importChecked(Err, E->getAPValueResult());
+   if (Err)
+     return std::move(Err);
+ 
+-  return ConstantExpr::Create(Importer.getToContext(), ToSubExpr, ToResult);
++  return ConstantExpr_clang::Create(Importer.getToContext(), ToSubExpr, ToResult);
+ }
+ ExpectedStmt ASTNodeImporter::VisitParenExpr(ParenExpr *E) {
+   Error Err = Error::success();
+diff --git a/src/clang/lib/AST/Expr.cpp b/src/clang/lib/AST/Expr.cpp
+index 1014a13..e2aa144 100644
+--- a/src/clang/lib/AST/Expr.cpp
++++ b/src/clang/lib/AST/Expr.cpp
+@@ -299,7 +299,7 @@ static void AssertResultStorageKind(ConstantResultStorageKind Kind) {
+   (void)Kind;
+ }
+ 
+-ConstantResultStorageKind ConstantExpr::getStorageKind(const APValue &Value) {
++ConstantResultStorageKind ConstantExpr_clang::getStorageKind(const APValue &Value) {
+   switch (Value.getKind()) {
+   case APValue::None:
+   case APValue::Indeterminate:
+@@ -314,13 +314,13 @@ ConstantResultStorageKind ConstantExpr::getStorageKind(const APValue &Value) {
+ }
+ 
+ ConstantResultStorageKind
+-ConstantExpr::getStorageKind(const Type *T, const ASTContext &Context) {
++ConstantExpr_clang::getStorageKind(const Type *T, const ASTContext &Context) {
+   if (T->isIntegralOrEnumerationType() && Context.getTypeInfo(T).Width <= 64)
+     return ConstantResultStorageKind::Int64;
+   return ConstantResultStorageKind::APValue;
+ }
+ 
+-ConstantExpr::ConstantExpr(Expr *SubExpr, ConstantResultStorageKind StorageKind,
++ConstantExpr_clang::ConstantExpr_clang(Expr *SubExpr, ConstantResultStorageKind StorageKind,
+                            bool IsImmediateInvocation)
+     : FullExpr(ConstantExprClass, SubExpr) {
+   ConstantExprBits.ResultKind = llvm::to_underlying(StorageKind);
+@@ -334,7 +334,7 @@ ConstantExpr::ConstantExpr(Expr *SubExpr, ConstantResultStorageKind StorageKind,
+     ::new (getTrailingObjects<APValue>()) APValue();
+ }
+ 
+-ConstantExpr *ConstantExpr::Create(const ASTContext &Context, Expr *E,
++ConstantExpr_clang *ConstantExpr_clang::Create(const ASTContext &Context, Expr *E,
+                                    ConstantResultStorageKind StorageKind,
+                                    bool IsImmediateInvocation) {
+   assert(!isa<ConstantExpr>(E));
+@@ -343,19 +343,19 @@ ConstantExpr *ConstantExpr::Create(const ASTContext &Context, Expr *E,
+   unsigned Size = totalSizeToAlloc<APValue, uint64_t>(
+       StorageKind == ConstantResultStorageKind::APValue,
+       StorageKind == ConstantResultStorageKind::Int64);
+-  void *Mem = Context.Allocate(Size, alignof(ConstantExpr));
+-  return new (Mem) ConstantExpr(E, StorageKind, IsImmediateInvocation);
++  void *Mem = Context.Allocate(Size, alignof(ConstantExpr_clang));
++  return new (Mem) ConstantExpr_clang(E, StorageKind, IsImmediateInvocation);
+ }
+ 
+-ConstantExpr *ConstantExpr::Create(const ASTContext &Context, Expr *E,
++ConstantExpr_clang *ConstantExpr_clang::Create(const ASTContext &Context, Expr *E,
+                                    const APValue &Result) {
+   ConstantResultStorageKind StorageKind = getStorageKind(Result);
+-  ConstantExpr *Self = Create(Context, E, StorageKind);
++  ConstantExpr_clang *Self = Create(Context, E, StorageKind);
+   Self->SetResult(Result, Context);
+   return Self;
+ }
+ 
+-ConstantExpr::ConstantExpr(EmptyShell Empty,
++ConstantExpr_clang::ConstantExpr_clang(EmptyShell Empty,
+                            ConstantResultStorageKind StorageKind)
+     : FullExpr(ConstantExprClass, Empty) {
+   ConstantExprBits.ResultKind = llvm::to_underlying(StorageKind);
+@@ -364,18 +364,18 @@ ConstantExpr::ConstantExpr(EmptyShell Empty,
+     ::new (getTrailingObjects<APValue>()) APValue();
+ }
+ 
+-ConstantExpr *ConstantExpr::CreateEmpty(const ASTContext &Context,
++ConstantExpr_clang *ConstantExpr_clang::CreateEmpty(const ASTContext &Context,
+                                         ConstantResultStorageKind StorageKind) {
+   AssertResultStorageKind(StorageKind);
+ 
+   unsigned Size = totalSizeToAlloc<APValue, uint64_t>(
+       StorageKind == ConstantResultStorageKind::APValue,
+       StorageKind == ConstantResultStorageKind::Int64);
+-  void *Mem = Context.Allocate(Size, alignof(ConstantExpr));
+-  return new (Mem) ConstantExpr(EmptyShell(), StorageKind);
++  void *Mem = Context.Allocate(Size, alignof(ConstantExpr_clang));
++  return new (Mem) ConstantExpr_clang(EmptyShell(), StorageKind);
+ }
+ 
+-void ConstantExpr::MoveIntoResult(APValue &Value, const ASTContext &Context) {
++void ConstantExpr_clang::MoveIntoResult(APValue &Value, const ASTContext &Context) {
+   assert((unsigned)getStorageKind(Value) <= ConstantExprBits.ResultKind &&
+          "Invalid storage for this value kind");
+   ConstantExprBits.APValueKind = Value.getKind();
+@@ -398,7 +398,7 @@ void ConstantExpr::MoveIntoResult(APValue &Value, const ASTContext &Context) {
+   llvm_unreachable("Invalid ResultKind Bits");
+ }
+ 
+-llvm::APSInt ConstantExpr::getResultAsAPSInt() const {
++llvm::APSInt ConstantExpr_clang::getResultAsAPSInt() const {
+   switch (getResultStorageKind()) {
+   case ConstantResultStorageKind::APValue:
+     return APValueResult().getInt();
+@@ -410,7 +410,7 @@ llvm::APSInt ConstantExpr::getResultAsAPSInt() const {
+   }
+ }
+ 
+-APValue ConstantExpr::getAPValueResult() const {
++APValue ConstantExpr_clang::getAPValueResult() const {
+ 
+   switch (getResultStorageKind()) {
+   case ConstantResultStorageKind::APValue:
+@@ -3349,7 +3349,7 @@ bool Expr::isConstantInitializer(ASTContext &Ctx, bool IsForRef,
+   case ConstantExprClass: {
+     // FIXME: We should be able to return "true" here, but it can lead to extra
+     // error messages. E.g. in Sema/array-init.c.
+-    const Expr *Exp = cast<ConstantExpr>(this)->getSubExpr();
++    const Expr *Exp = cast<ConstantExpr_clang>(this)->getSubExpr();
+     return Exp->isConstantInitializer(Ctx, false, Culprit);
+   }
+   case CompoundLiteralExprClass: {
+@@ -3636,7 +3636,7 @@ bool Expr::HasSideEffects(const ASTContext &Ctx,
+ 
+   case ConstantExprClass:
+     // FIXME: Move this into the "return false;" block above.
+-    return cast<ConstantExpr>(this)->getSubExpr()->HasSideEffects(
++    return cast<ConstantExpr_clang>(this)->getSubExpr()->HasSideEffects(
+         Ctx, IncludePossibleEffects);
+ 
+   case CallExprClass:
+diff --git a/src/clang/lib/AST/ExprCXX.cpp b/src/clang/lib/AST/ExprCXX.cpp
+index 45e2bad..2b7ec34 100644
+--- a/src/clang/lib/AST/ExprCXX.cpp
++++ b/src/clang/lib/AST/ExprCXX.cpp
+@@ -1037,7 +1037,7 @@ Expr *CXXDefaultArgExpr::getAdjustedRewrittenExpr() {
+          "expected this CXXDefaultArgExpr to have a rewritten init.");
+   Expr *Init = getRewrittenExpr();
+   if (auto *E = dyn_cast_if_present<FullExpr>(Init))
+-    if (!isa<ConstantExpr>(E))
++    if (!isa<ConstantExpr_clang>(E))
+       return E->getSubExpr();
+   return Init;
+ }
+diff --git a/src/clang/lib/AST/ExprClassification.cpp b/src/clang/lib/AST/ExprClassification.cpp
+index 6482cb6..b67b1b7 100644
+--- a/src/clang/lib/AST/ExprClassification.cpp
++++ b/src/clang/lib/AST/ExprClassification.cpp
+@@ -214,7 +214,7 @@ static Cl::Kinds ClassifyInternal(ASTContext &Ctx, const Expr *E) {
+     return Lang.HLSL ? Cl::CL_LValue : Cl::CL_PRValue;
+ 
+   case Expr::ConstantExprClass:
+-    return ClassifyInternal(Ctx, cast<ConstantExpr>(E)->getSubExpr());
++    return ClassifyInternal(Ctx, cast<ConstantExpr_clang>(E)->getSubExpr());
+ 
+     // Next come the complicated cases.
+   case Expr::SubstNonTypeTemplateParmExprClass:
+diff --git a/src/clang/lib/AST/ExprConstant.cpp b/src/clang/lib/AST/ExprConstant.cpp
+index 20b116d..0b9255d 100644
+--- a/src/clang/lib/AST/ExprConstant.cpp
++++ b/src/clang/lib/AST/ExprConstant.cpp
+@@ -7753,7 +7753,7 @@ public:
+   bool VisitPredefinedExpr(const PredefinedExpr *E) {
+     return StmtVisitorTy::Visit(E->getFunctionName());
+   }
+-  bool VisitConstantExpr(const ConstantExpr *E) {
++  bool VisitConstantExpr(const ConstantExpr_clang *E) {
+     if (E->hasAPValueResult())
+       return DerivedSuccess(E->getAPValueResult(), E);
+ 
+@@ -15894,7 +15894,7 @@ static bool FastEvaluateAsRValue(const Expr *Exp, Expr::EvalResult &Result,
+     return true;
+   }
+ 
+-  if (const auto *CE = dyn_cast<ConstantExpr>(Exp)) {
++  if (const auto *CE = dyn_cast<ConstantExpr_clang>(Exp)) {
+     if (CE->hasAPValueResult()) {
+       APValue APV = CE->getAPValueResult();
+       if (!APV.isLValue()) {
+@@ -16492,7 +16492,7 @@ static ICEDiag CheckICE(const Expr* E, const ASTContext &Ctx) {
+       CheckICE(cast<SubstNonTypeTemplateParmExpr>(E)->getReplacement(), Ctx);
+ 
+   case Expr::ConstantExprClass:
+-    return CheckICE(cast<ConstantExpr>(E)->getSubExpr(), Ctx);
++    return CheckICE(cast<ConstantExpr_clang>(E)->getSubExpr(), Ctx);
+ 
+   case Expr::ParenExprClass:
+     return CheckICE(cast<ParenExpr>(E)->getSubExpr(), Ctx);
+diff --git a/src/clang/lib/AST/Interp/Compiler.cpp b/src/clang/lib/AST/Interp/Compiler.cpp
+index 0c2eb55..c71f88f 100644
+--- a/src/clang/lib/AST/Interp/Compiler.cpp
++++ b/src/clang/lib/AST/Interp/Compiler.cpp
+@@ -1585,7 +1585,7 @@ bool Compiler<Emitter>::VisitSubstNonTypeTemplateParmExpr(
+ }
+ 
+ template <class Emitter>
+-bool Compiler<Emitter>::VisitConstantExpr(const ConstantExpr *E) {
++bool Compiler<Emitter>::VisitConstantExpr(const ConstantExpr_clang *E) {
+   std::optional<PrimType> T = classify(E->getType());
+   if (T && E->hasAPValueResult()) {
+     // Try to emit the APValue directly, without visiting the subexpr.
+diff --git a/src/clang/lib/AST/Interp/Compiler.h b/src/clang/lib/AST/Interp/Compiler.h
+index 679af71..96df090 100644
+--- a/src/clang/lib/AST/Interp/Compiler.h
++++ b/src/clang/lib/AST/Interp/Compiler.h
+@@ -140,7 +140,7 @@ public:
+   bool VisitArraySubscriptExpr(const ArraySubscriptExpr *E);
+   bool VisitInitListExpr(const InitListExpr *E);
+   bool VisitCXXParenListInitExpr(const CXXParenListInitExpr *E);
+-  bool VisitConstantExpr(const ConstantExpr *E);
++  bool VisitConstantExpr(const ConstantExpr_clang *E);
+   bool VisitUnaryExprOrTypeTraitExpr(const UnaryExprOrTypeTraitExpr *E);
+   bool VisitMemberExpr(const MemberExpr *E);
+   bool VisitArrayInitIndexExpr(const ArrayInitIndexExpr *E);
+diff --git a/src/clang/lib/AST/Interp/EvalEmitter.cpp b/src/clang/lib/AST/Interp/EvalEmitter.cpp
+index 0853653..d615689 100644
+--- a/src/clang/lib/AST/Interp/EvalEmitter.cpp
++++ b/src/clang/lib/AST/Interp/EvalEmitter.cpp
+@@ -40,8 +40,8 @@ void EvalEmitter::cleanup() { S.cleanup(); }
+ EvaluationResult EvalEmitter::interpretExpr(const Expr *E,
+                                             bool ConvertResultToRValue) {
+   S.setEvalLocation(E->getExprLoc());
+-  this->ConvertResultToRValue = ConvertResultToRValue && !isa<ConstantExpr>(E);
+-  this->CheckFullyInitialized = isa<ConstantExpr>(E);
++  this->ConvertResultToRValue = ConvertResultToRValue && !isa<ConstantExpr_clang>(E);
++  this->CheckFullyInitialized = isa<ConstantExpr_clang>(E);
+   EvalResult.setSource(E);
+ 
+   if (!this->visitExpr(E)) {
+diff --git a/src/clang/lib/AST/ItaniumMangle.cpp b/src/clang/lib/AST/ItaniumMangle.cpp
+index 38f13a0..3e1a9ca 100644
+--- a/src/clang/lib/AST/ItaniumMangle.cpp
++++ b/src/clang/lib/AST/ItaniumMangle.cpp
+@@ -4729,7 +4729,7 @@ recurse:
+     llvm_unreachable("unexpected statement kind");
+ 
+   case Expr::ConstantExprClass:
+-    E = cast<ConstantExpr>(E)->getSubExpr();
++    E = cast<ConstantExpr_clang>(E)->getSubExpr();
+     goto recurse;
+ 
+   // FIXME: invent manglings for all these.
+@@ -4869,7 +4869,7 @@ recurse:
+     // Mangle a substituted parameter the same way we mangle the template
+     // argument.
+     auto *SNTTPE = cast<SubstNonTypeTemplateParmExpr>(E);
+-    if (auto *CE = dyn_cast<ConstantExpr>(SNTTPE->getReplacement())) {
++    if (auto *CE = dyn_cast<ConstantExpr_clang>(SNTTPE->getReplacement())) {
+       // Pull out the constant value and mangle it as a template argument.
+       QualType ParamType = SNTTPE->getParameterType(Context.getASTContext());
+       assert(CE->hasAPValueResult() && "expected the NTTP to have an APValue");
+diff --git a/src/clang/lib/AST/JSONNodeDumper.cpp b/src/clang/lib/AST/JSONNodeDumper.cpp
+index c4c7b87..b1cb3c4 100644
+--- a/src/clang/lib/AST/JSONNodeDumper.cpp
++++ b/src/clang/lib/AST/JSONNodeDumper.cpp
+@@ -1476,7 +1476,7 @@ void JSONNodeDumper::VisitCXXTypeidExpr(const CXXTypeidExpr *CTE) {
+   }
+ }
+ 
+-void JSONNodeDumper::VisitConstantExpr(const ConstantExpr *CE) {
++void JSONNodeDumper::VisitConstantExpr(const ConstantExpr_clang *CE) {
+   if (CE->getResultAPValueKind() != APValue::None)
+     Visit(CE->getAPValueResult(), CE->getType());
+ }
+diff --git a/src/clang/lib/AST/StmtPrinter.cpp b/src/clang/lib/AST/StmtPrinter.cpp
+index 1e2ae6d..bcbb72c 100644
+--- a/src/clang/lib/AST/StmtPrinter.cpp
++++ b/src/clang/lib/AST/StmtPrinter.cpp
+@@ -1191,7 +1191,7 @@ void StmtPrinter::VisitEmbedExpr(EmbedExpr *Node) {
+   llvm::report_fatal_error("Not implemented");
+ }
+ 
+-void StmtPrinter::VisitConstantExpr(ConstantExpr *Node) {
++void StmtPrinter::VisitConstantExpr(ConstantExpr_clang *Node) {
+   PrintExpr(Node->getSubExpr());
+ }
+ 
+diff --git a/src/clang/lib/AST/StmtProfile.cpp b/src/clang/lib/AST/StmtProfile.cpp
+index dfbbaa5..bba2440 100644
+--- a/src/clang/lib/AST/StmtProfile.cpp
++++ b/src/clang/lib/AST/StmtProfile.cpp
+@@ -1317,7 +1317,7 @@ void StmtProfiler::VisitExpr(const Expr *S) {
+   VisitStmt(S);
+ }
+ 
+-void StmtProfiler::VisitConstantExpr(const ConstantExpr *S) {
++void StmtProfiler::VisitConstantExpr(const ConstantExpr_clang *S) {
+   VisitExpr(S);
+ }
+ 
+diff --git a/src/clang/lib/AST/TextNodeDumper.cpp b/src/clang/lib/AST/TextNodeDumper.cpp
+index f7de0b2..af5763e 100644
+--- a/src/clang/lib/AST/TextNodeDumper.cpp
++++ b/src/clang/lib/AST/TextNodeDumper.cpp
+@@ -1324,7 +1324,7 @@ void clang::TextNodeDumper::VisitCoreturnStmt(const CoreturnStmt *Node) {
+     OS << " implicit";
+ }
+ 
+-void TextNodeDumper::VisitConstantExpr(const ConstantExpr *Node) {
++void TextNodeDumper::VisitConstantExpr(const ConstantExpr_clang *Node) {
+   if (Node->hasAPValueResult())
+     AddChild("value",
+              [=] { Visit(Node->getAPValueResult(), Node->getType()); });
+diff --git a/src/clang/lib/AST/Type.cpp b/src/clang/lib/AST/Type.cpp
+index 4e72e50..0a8efa3 100644
+--- a/src/clang/lib/AST/Type.cpp
++++ b/src/clang/lib/AST/Type.cpp
+@@ -4000,7 +4000,7 @@ std::optional<unsigned> PackIndexingType::getSelectedIndex() const {
+   if (isInstantiationDependentType())
+     return std::nullopt;
+   // Should only be not a constant for error recovery.
+-  ConstantExpr *CE = dyn_cast<ConstantExpr>(getIndexExpr());
++  ConstantExpr_clang *CE = dyn_cast<ConstantExpr_clang>(getIndexExpr());
+   if (!CE)
+     return std::nullopt;
+   auto Index = CE->getResultAsAPSInt();
+diff --git a/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp b/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
+index abaabd3..a98a430 100644
+--- a/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
++++ b/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
+@@ -866,7 +866,7 @@ const internal::VariadicDynCastAllOfMatcher<Decl, UnresolvedUsingValueDecl>
+     unresolvedUsingValueDecl;
+ const internal::VariadicDynCastAllOfMatcher<Decl, UnresolvedUsingTypenameDecl>
+     unresolvedUsingTypenameDecl;
+-const internal::VariadicDynCastAllOfMatcher<Stmt, ConstantExpr> constantExpr;
++const internal::VariadicDynCastAllOfMatcher<Stmt, ConstantExpr_clang> constantExpr;
+ const internal::VariadicDynCastAllOfMatcher<Stmt, ParenExpr> parenExpr;
+ const internal::VariadicDynCastAllOfMatcher<Stmt, CXXConstructExpr>
+     cxxConstructExpr;
+diff --git a/src/clang/lib/Analysis/CFG.cpp b/src/clang/lib/Analysis/CFG.cpp
+index 64e6155..8e2c610 100644
+--- a/src/clang/lib/Analysis/CFG.cpp
++++ b/src/clang/lib/Analysis/CFG.cpp
+@@ -593,7 +593,7 @@ private:
+   CFGBlock *VisitGCCAsmStmt(GCCAsmStmt *G, AddStmtChoice asc);
+   CFGBlock *VisitIfStmt(IfStmt *I);
+   CFGBlock *VisitImplicitCastExpr(ImplicitCastExpr *E, AddStmtChoice asc);
+-  CFGBlock *VisitConstantExpr(ConstantExpr *E, AddStmtChoice asc);
++  CFGBlock *VisitConstantExpr(ConstantExpr_clang *E, AddStmtChoice asc);
+   CFGBlock *VisitIndirectGotoStmt(IndirectGotoStmt *I);
+   CFGBlock *VisitLabelStmt(LabelStmt *L);
+   CFGBlock *VisitBlockExpr(BlockExpr *E, AddStmtChoice asc);
+@@ -2320,7 +2320,7 @@ CFGBlock *CFGBuilder::Visit(Stmt * S, AddStmtChoice asc,
+       return VisitImplicitCastExpr(cast<ImplicitCastExpr>(S), asc);
+ 
+     case Stmt::ConstantExprClass:
+-      return VisitConstantExpr(cast<ConstantExpr>(S), asc);
++      return VisitConstantExpr(cast<ConstantExpr_clang>(S), asc);
+ 
+     case Stmt::IndirectGotoStmtClass:
+       return VisitIndirectGotoStmt(cast<IndirectGotoStmt>(S));
+@@ -4914,7 +4914,7 @@ CFGBlock *CFGBuilder::VisitImplicitCastExpr(ImplicitCastExpr *E,
+   return Visit(E->getSubExpr(), AddStmtChoice());
+ }
+ 
+-CFGBlock *CFGBuilder::VisitConstantExpr(ConstantExpr *E, AddStmtChoice asc) {
++CFGBlock *CFGBuilder::VisitConstantExpr(ConstantExpr_clang *E, AddStmtChoice asc) {
+   return Visit(E->getSubExpr(), AddStmtChoice());
+ }
+ 
+@@ -4979,7 +4979,7 @@ tryAgain:
+       goto tryAgain;
+ 
+     case Stmt::ConstantExprClass:
+-      E = cast<ConstantExpr>(E)->getSubExpr();
++      E = cast<ConstantExpr_clang>(E)->getSubExpr();
+       goto tryAgain;
+ 
+     case Stmt::ParenExprClass:
+diff --git a/src/clang/lib/Analysis/FlowSensitive/ASTOps.cpp b/src/clang/lib/Analysis/FlowSensitive/ASTOps.cpp
+index 27d42a7..b8ea000 100644
+--- a/src/clang/lib/Analysis/FlowSensitive/ASTOps.cpp
++++ b/src/clang/lib/Analysis/FlowSensitive/ASTOps.cpp
+@@ -40,7 +40,7 @@ const Expr &ignoreCFGOmittedNodes(const Expr &E) {
+       Current = EWC->getSubExpr();
+       assert(Current != nullptr);
+     }
+-    if (auto *CE = dyn_cast<ConstantExpr>(Current)) {
++    if (auto *CE = dyn_cast<ConstantExpr_clang>(Current)) {
+       Current = CE->getSubExpr();
+       assert(Current != nullptr);
+     }
+diff --git a/src/clang/lib/Analysis/ThreadSafetyCommon.cpp b/src/clang/lib/Analysis/ThreadSafetyCommon.cpp
+index b8851fc..7c6733c 100644
+--- a/src/clang/lib/Analysis/ThreadSafetyCommon.cpp
++++ b/src/clang/lib/Analysis/ThreadSafetyCommon.cpp
+@@ -272,7 +272,7 @@ til::SExpr *SExprBuilder::translate(const Stmt *S, CallingContext *Ctx) {
+ 
+   // We treat these as no-ops
+   case Stmt::ConstantExprClass:
+-    return translate(cast<ConstantExpr>(S)->getSubExpr(), Ctx);
++    return translate(cast<ConstantExpr_clang>(S)->getSubExpr(), Ctx);
+   case Stmt::ParenExprClass:
+     return translate(cast<ParenExpr>(S)->getSubExpr(), Ctx);
+   case Stmt::ExprWithCleanupsClass:
+diff --git a/src/clang/lib/CodeGen/CGExpr.cpp b/src/clang/lib/CodeGen/CGExpr.cpp
+index 3767b8c..cd7fe1e 100644
+--- a/src/clang/lib/CodeGen/CGExpr.cpp
++++ b/src/clang/lib/CodeGen/CGExpr.cpp
+@@ -1552,12 +1552,12 @@ LValue CodeGenFunction::EmitLValueHelper(const Expr *E,
+   case Expr::DeclRefExprClass:
+     return EmitDeclRefLValue(cast<DeclRefExpr>(E));
+   case Expr::ConstantExprClass: {
+-    const ConstantExpr *CE = cast<ConstantExpr>(E);
++    const ConstantExpr_clang *CE = cast<ConstantExpr_clang>(E);
+     if (llvm::Value *Result = ConstantEmitter(*this).tryEmitConstantExpr(CE)) {
+       QualType RetType = getConstantExprReferredType(CE, getContext());
+       return MakeNaturalAlignAddrLValue(Result, RetType);
+     }
+-    return EmitLValue(cast<ConstantExpr>(E)->getSubExpr(), IsKnownNonNull);
++    return EmitLValue(cast<ConstantExpr_clang>(E)->getSubExpr(), IsKnownNonNull);
+   }
+   case Expr::ParenExprClass:
+     return EmitLValue(cast<ParenExpr>(E)->getSubExpr(), IsKnownNonNull);
+diff --git a/src/clang/lib/CodeGen/CGExprAgg.cpp b/src/clang/lib/CodeGen/CGExprAgg.cpp
+index 77782aa..136f3d1 100644
+--- a/src/clang/lib/CodeGen/CGExprAgg.cpp
++++ b/src/clang/lib/CodeGen/CGExprAgg.cpp
+@@ -127,7 +127,7 @@ public:
+     return Visit(E->getReplacement());
+   }
+ 
+-  void VisitConstantExpr(ConstantExpr *E) {
++  void VisitConstantExpr(ConstantExpr_clang *E) {
+     EnsureDest(E->getType());
+ 
+     if (llvm::Value *Result = ConstantEmitter(CGF).tryEmitConstantExpr(E)) {
+diff --git a/src/clang/lib/CodeGen/CGExprComplex.cpp b/src/clang/lib/CodeGen/CGExprComplex.cpp
+index 4d45f6d..f94f4ab 100644
+--- a/src/clang/lib/CodeGen/CGExprComplex.cpp
++++ b/src/clang/lib/CodeGen/CGExprComplex.cpp
+@@ -107,7 +107,7 @@ public:
+     llvm_unreachable("Stmt can't have complex result type!");
+   }
+   ComplexPairTy VisitExpr(Expr *S);
+-  ComplexPairTy VisitConstantExpr(ConstantExpr *E) {
++  ComplexPairTy VisitConstantExpr(ConstantExpr_clang *E) {
+     if (llvm::Constant *Result = ConstantEmitter(CGF).tryEmitConstantExpr(E))
+       return ComplexPairTy(Result->getAggregateElement(0U),
+                            Result->getAggregateElement(1U));
+diff --git a/src/clang/lib/CodeGen/CGExprConstant.cpp b/src/clang/lib/CodeGen/CGExprConstant.cpp
+index 2ef991d..21c9369 100644
+--- a/src/clang/lib/CodeGen/CGExprConstant.cpp
++++ b/src/clang/lib/CodeGen/CGExprConstant.cpp
+@@ -1049,7 +1049,7 @@ public:
+ 
+   llvm::Constant *VisitStmt(const Stmt *S, QualType T) { return nullptr; }
+ 
+-  llvm::Constant *VisitConstantExpr(const ConstantExpr *CE, QualType T) {
++  llvm::Constant *VisitConstantExpr(const ConstantExpr_clang *CE, QualType T) {
+     if (llvm::Constant *Result = Emitter.tryEmitConstantExpr(CE))
+       return Result;
+     return Visit(CE->getSubExpr(), T);
+@@ -1527,7 +1527,7 @@ ConstantEmitter::tryEmitAbstract(const APValue &value, QualType destType) {
+   return validateAndPopAbstract(C, state);
+ }
+ 
+-llvm::Constant *ConstantEmitter::tryEmitConstantExpr(const ConstantExpr *CE) {
++llvm::Constant *ConstantEmitter::tryEmitConstantExpr(const ConstantExpr_clang *CE) {
+   if (!CE->hasAPValueResult())
+     return nullptr;
+ 
+@@ -1992,7 +1992,7 @@ private:
+   ConstantLValue tryEmitBase(const APValue::LValueBase &base);
+ 
+   ConstantLValue VisitStmt(const Stmt *S) { return nullptr; }
+-  ConstantLValue VisitConstantExpr(const ConstantExpr *E);
++  ConstantLValue VisitConstantExpr(const ConstantExpr_clang *E);
+   ConstantLValue VisitCompoundLiteralExpr(const CompoundLiteralExpr *E);
+   ConstantLValue VisitStringLiteral(const StringLiteral_clang *E);
+   ConstantLValue VisitObjCBoxedExpr(const ObjCBoxedExpr *E);
+@@ -2163,7 +2163,7 @@ ConstantLValueEmitter::tryEmitBase(const APValue::LValueBase &base) {
+ }
+ 
+ ConstantLValue
+-ConstantLValueEmitter::VisitConstantExpr(const ConstantExpr *E) {
++ConstantLValueEmitter::VisitConstantExpr(const ConstantExpr_clang *E) {
+   if (llvm::Constant *Result = Emitter.tryEmitConstantExpr(E))
+     return Result;
+   return Visit(E->getSubExpr());
+diff --git a/src/clang/lib/CodeGen/CGExprScalar.cpp b/src/clang/lib/CodeGen/CGExprScalar.cpp
+index 6e212e7..a909024 100644
+--- a/src/clang/lib/CodeGen/CGExprScalar.cpp
++++ b/src/clang/lib/CodeGen/CGExprScalar.cpp
+@@ -428,7 +428,7 @@ public:
+   }
+   Value *VisitExpr(Expr *S);
+ 
+-  Value *VisitConstantExpr(ConstantExpr *E) {
++  Value *VisitConstantExpr(ConstantExpr_clang *E) {
+     // A constant expression of type 'void' generates no code and produces no
+     // value.
+     if (E->getType()->isVoidType())
+diff --git a/src/clang/lib/CodeGen/CGLoopInfo.cpp b/src/clang/lib/CodeGen/CGLoopInfo.cpp
+index 6b886bd..653ee18 100644
+--- a/src/clang/lib/CodeGen/CGLoopInfo.cpp
++++ b/src/clang/lib/CodeGen/CGLoopInfo.cpp
+@@ -812,7 +812,7 @@ void LoopInfoStack::push(BasicBlock *Header, clang::ASTContext &Ctx,
+   // For attribute code_align:
+   // n - 'llvm.loop.align i32 n' metadata will be emitted.
+   if (const auto *CodeAlign = getSpecificAttr<const CodeAlignAttr>(Attrs)) {
+-    const auto *CE = cast<ConstantExpr>(CodeAlign->getAlignment());
++    const auto *CE = cast<ConstantExpr_clang>(CodeAlign->getAlignment());
+     llvm::APSInt ArgVal = CE->getResultAsAPSInt();
+     setCodeAlign(ArgVal.getSExtValue());
+   }
+diff --git a/src/clang/lib/CodeGen/CGStmt.cpp b/src/clang/lib/CodeGen/CGStmt.cpp
+index 5eb8a70..4a90eb1 100644
+--- a/src/clang/lib/CodeGen/CGStmt.cpp
++++ b/src/clang/lib/CodeGen/CGStmt.cpp
+@@ -1719,11 +1719,11 @@ void CodeGenFunction::EmitCaseStmt(const CaseStmt &S,
+     Builder.getInt(S.getLHS()->EvaluateKnownConstInt(getContext()));
+ 
+   // Emit debuginfo for the case value if it is an enum value.
+-  const ConstantExpr *CE;
++  const ConstantExpr_clang *CE;
+   if (auto ICE = dyn_cast<ImplicitCastExpr>(S.getLHS()))
+-    CE = dyn_cast<ConstantExpr>(ICE->getSubExpr());
++    CE = dyn_cast<ConstantExpr_clang>(ICE->getSubExpr());
+   else
+-    CE = dyn_cast<ConstantExpr>(S.getLHS());
++    CE = dyn_cast<ConstantExpr_clang>(S.getLHS());
+   if (CE) {
+     if (auto DE = dyn_cast<DeclRefExpr>(CE->getSubExpr()))
+       if (CGDebugInfo *Dbg = getDebugInfo())
+diff --git a/src/clang/lib/CodeGen/CodeGenModule.cpp b/src/clang/lib/CodeGen/CodeGenModule.cpp
+index cd4764e..dd0b356 100644
+--- a/src/clang/lib/CodeGen/CodeGenModule.cpp
++++ b/src/clang/lib/CodeGen/CodeGenModule.cpp
+@@ -3322,7 +3322,7 @@ llvm::Constant *CodeGenModule::EmitAnnotationArgs(const AnnotateAttr *Attr) {
+ 
+   llvm::FoldingSetNodeID ID;
+   for (Expr *E : Exprs) {
+-    ID.Add(cast<clang::ConstantExpr>(E)->getAPValueResult());
++    ID.Add(cast<clang::ConstantExpr_clang>(E)->getAPValueResult());
+   }
+   llvm::Constant *&Lookup = AnnotationArgs[ID.ComputeHash()];
+   if (Lookup)
+@@ -3332,7 +3332,7 @@ llvm::Constant *CodeGenModule::EmitAnnotationArgs(const AnnotateAttr *Attr) {
+   LLVMArgs.reserve(Exprs.size());
+   ConstantEmitter ConstEmiter(*this);
+   llvm::transform(Exprs, std::back_inserter(LLVMArgs), [&](const Expr *E) {
+-    const auto *CE = cast<clang::ConstantExpr>(E);
++    const auto *CE = cast<clang::ConstantExpr_clang>(E);
+     return ConstEmiter.emitAbstract(CE->getBeginLoc(), CE->getAPValueResult(),
+                                     CE->getType());
+   });
+diff --git a/src/clang/lib/CodeGen/ConstantEmitter.h b/src/clang/lib/CodeGen/ConstantEmitter.h
+index 581b05a..5ea08d9 100644
+--- a/src/clang/lib/CodeGen/ConstantEmitter.h
++++ b/src/clang/lib/CodeGen/ConstantEmitter.h
+@@ -117,7 +117,7 @@ public:
+   llvm::Constant *tryEmitConstantSignedPointer(llvm::Constant *Ptr,
+                                                PointerAuthQualifier Auth);
+ 
+-  llvm::Constant *tryEmitConstantExpr(const ConstantExpr *CE);
++  llvm::Constant *tryEmitConstantExpr(const ConstantExpr_clang *CE);
+ 
+   llvm::Constant *emitNullForMemory(QualType T) {
+     return emitNullForMemory(CGM, T);
+diff --git a/src/clang/lib/Sema/SemaAttr.cpp b/src/clang/lib/Sema/SemaAttr.cpp
+index 06298b3..6b465e0 100644
+--- a/src/clang/lib/Sema/SemaAttr.cpp
++++ b/src/clang/lib/Sema/SemaAttr.cpp
+@@ -440,7 +440,7 @@ bool Sema::ConstantFoldAttrArgs(const AttributeCommonInfo &CI,
+       return false;
+     }
+     assert(Eval.Val.hasValue());
+-    E = ConstantExpr::Create(Context, E, Eval.Val);
++    E = ConstantExpr_clang::Create(Context, E, Eval.Val);
+   }
+ 
+   return true;
+diff --git a/src/clang/lib/Sema/SemaChecking.cpp b/src/clang/lib/Sema/SemaChecking.cpp
+index cdab8af..308375a 100644
+--- a/src/clang/lib/Sema/SemaChecking.cpp
++++ b/src/clang/lib/Sema/SemaChecking.cpp
+@@ -12652,7 +12652,7 @@ void Sema::CheckUnsequencedOperations(const Expr *E) {
+ void Sema::CheckCompletedExpr(Expr *E, SourceLocation CheckLoc,
+                               bool IsConstexpr) {
+   llvm::SaveAndRestore ConstantContext(isConstantEvaluatedOverride,
+-                                       IsConstexpr || isa<ConstantExpr>(E));
++                                       IsConstexpr || isa<ConstantExpr_clang>(E));
+   CheckImplicitConversions(E, CheckLoc);
+   if (!E->isInstantiationDependent())
+     CheckUnsequencedOperations(E);
+diff --git a/src/clang/lib/Sema/SemaDecl.cpp b/src/clang/lib/Sema/SemaDecl.cpp
+index efd313f..0beb3be 100644
+--- a/src/clang/lib/Sema/SemaDecl.cpp
++++ b/src/clang/lib/Sema/SemaDecl.cpp
+@@ -12975,7 +12975,7 @@ void Sema::checkNonTrivialCUnionInInitializer(const Expr *Init,
+   if (auto *EWC = dyn_cast<ExprWithCleanups>(Init))
+     Init = EWC->getSubExpr();
+ 
+-  if (auto *CE = dyn_cast<ConstantExpr>(Init))
++  if (auto *CE = dyn_cast<ConstantExpr_clang>(Init))
+     Init = CE->getSubExpr();
+ 
+   QualType InitType = Init->getType();
+diff --git a/src/clang/lib/Sema/SemaExceptionSpec.cpp b/src/clang/lib/Sema/SemaExceptionSpec.cpp
+index 427ffd9..a2b3a78 100644
+--- a/src/clang/lib/Sema/SemaExceptionSpec.cpp
++++ b/src/clang/lib/Sema/SemaExceptionSpec.cpp
+@@ -99,7 +99,7 @@ ExprResult Sema::ActOnNoexceptSpec(Expr *NoexceptExpr,
+         CXXBoolLiteralExpr(false, Context.BoolTy, NoexceptExpr->getBeginLoc());
+     llvm::APSInt Value{1};
+     Value = 0;
+-    return ConstantExpr::Create(Context, BoolExpr, APValue{Value});
++    return ConstantExpr_clang::Create(Context, BoolExpr, APValue{Value});
+   }
+ 
+   if (Converted.get()->isValueDependent()) {
+@@ -1114,7 +1114,7 @@ CanThrowResult Sema::canThrow(const Stmt *S) {
+   //   contain:
+   switch (S->getStmtClass()) {
+   case Expr::ConstantExprClass:
+-    return canThrow(cast<ConstantExpr>(S)->getSubExpr());
++    return canThrow(cast<ConstantExpr_clang>(S)->getSubExpr());
+ 
+   case Expr::CXXThrowExprClass:
+     //   - a potentially evaluated throw-expression
+diff --git a/src/clang/lib/Sema/SemaExpr.cpp b/src/clang/lib/Sema/SemaExpr.cpp
+index fcab2bb..8c2af4d 100644
+--- a/src/clang/lib/Sema/SemaExpr.cpp
++++ b/src/clang/lib/Sema/SemaExpr.cpp
+@@ -7061,7 +7061,7 @@ Sema::BuildCompoundLiteralExpr(SourceLocation LParenLoc, TypeSourceInfo *TInfo,
+     if (auto ILE = dyn_cast<InitListExpr>(LiteralExpr))
+       for (unsigned i = 0, j = ILE->getNumInits(); i != j; i++) {
+         Expr *Init = ILE->getInit(i);
+-        ILE->setInit(i, ConstantExpr::Create(Context, Init));
++        ILE->setInit(i, ConstantExpr_clang::Create(Context, Init));
+       }
+ 
+   auto *E = new (Context) CompoundLiteralExpr(LParenLoc, TInfo, literalType,
+@@ -17017,9 +17017,9 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
+     SmallVector<PartialDiagnosticAt, 8> Notes;
+     if (Result)
+       *Result = E->EvaluateKnownConstIntCheckOverflow(Context, &Notes);
+-    if (!isa<ConstantExpr>(E))
+-      E = Result ? ConstantExpr::Create(Context, E, APValue(*Result))
+-                 : ConstantExpr::Create(Context, E);
++    if (!isa<ConstantExpr_clang>(E))
++      E = Result ? ConstantExpr_clang::Create(Context, E, APValue(*Result))
++                 : ConstantExpr_clang::Create(Context, E);
+     
+     if (Notes.empty())
+       return E;
+@@ -17060,8 +17060,8 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
+       EvalResult.Val.isInt() && !EvalResult.HasSideEffects &&
+       (!getLangOpts().CPlusPlus || !EvalResult.HasUndefinedBehavior);
+ 
+-  if (!isa<ConstantExpr>(E))
+-    E = ConstantExpr::Create(Context, E, EvalResult.Val);
++  if (!isa<ConstantExpr_clang>(E))
++    E = ConstantExpr_clang::Create(Context, E, EvalResult.Val);
+ 
+   // In C++11, we can rely on diagnostics being produced for any expression
+   // which is not a constant expression. If no diagnostics were produced, then
+@@ -17347,9 +17347,9 @@ ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
+                                  Cleanup.cleanupsHaveSideEffects(), {});
+   }
+ 
+-  ConstantExpr *Res = ConstantExpr::Create(
++  ConstantExpr_clang *Res = ConstantExpr_clang::Create(
+       getASTContext(), E.get(),
+-      ConstantExpr::getStorageKind(Decl->getReturnType().getTypePtr(),
++      ConstantExpr_clang::getStorageKind(Decl->getReturnType().getTypePtr(),
+                                    getASTContext()),
+       /*IsImmediateInvocation*/ true);
+   if (Cached.hasValue())
+@@ -17366,7 +17366,7 @@ static void EvaluateAndDiagnoseImmediateInvocation(
+   llvm::SmallVector<PartialDiagnosticAt, 8> Notes;
+   Expr::EvalResult Eval;
+   Eval.Diag = &Notes;
+-  ConstantExpr *CE = Candidate.getPointer();
++  ConstantExpr_clang *CE = Candidate.getPointer();
+   bool Result = CE->EvaluateAsConstantExpr(
+       Eval, SemaRef.getASTContext(), ConstantExprKind::ImmediateInvocation);
+   if (!Result || !Notes.empty()) {
+@@ -17417,7 +17417,7 @@ static void RemoveNestedImmediateInvocation(
+                   SmallVector<Sema::ImmediateInvocationCandidate,
+                               4>::reverse_iterator Current)
+         : Base(SemaRef), DRSet(DR), IISet(II), CurrentII(Current) {}
+-    void RemoveImmediateInvocation(ConstantExpr* E) {
++    void RemoveImmediateInvocation(ConstantExpr_clang* E) {
+       auto It = std::find_if(CurrentII, IISet.rend(),
+                              [E](Sema::ImmediateInvocationCandidate Elem) {
+                                return Elem.getPointer() == E;
+@@ -17433,7 +17433,7 @@ static void RemoveNestedImmediateInvocation(
+         It->setInt(1); // Mark as deleted
+       }
+     }
+-    ExprResult TransformConstantExpr(ConstantExpr *E) {
++    ExprResult TransformConstantExpr(ConstantExpr_clang *E) {
+       if (!E->isImmediateInvocation())
+         return Base::TransformConstantExpr(E);
+       RemoveImmediateInvocation(E);
+@@ -17455,7 +17455,7 @@ static void RemoveNestedImmediateInvocation(
+         return Init;
+       /// ConstantExpr are the first layer of implicit node to be removed so if
+       /// Init isn't a ConstantExpr, no ConstantExpr will be skipped.
+-      if (auto *CE = dyn_cast<ConstantExpr>(Init))
++      if (auto *CE = dyn_cast<ConstantExpr_clang>(Init))
+         if (CE->isImmediateInvocation())
+           RemoveImmediateInvocation(CE);
+       return Base::TransformInitializer(Init, NotCopyInit);
+@@ -19324,11 +19324,11 @@ static ExprResult rebuildPotentialResultsAsNonOdrUsed(Sema &S, Expr *E,
+ 
+   // Step through non-syntactic nodes.
+   case Expr::ConstantExprClass: {
+-    auto *CE = cast<ConstantExpr>(E);
++    auto *CE = cast<ConstantExpr_clang>(E);
+     ExprResult Sub = Rebuild(CE->getSubExpr());
+     if (!Sub.isUsable())
+       return Sub;
+-    return ConstantExpr::Create(S.Context, Sub.get());
++    return ConstantExpr_clang::Create(S.Context, Sub.get());
+   }
+ 
+   // We could mostly rely on the recursive rebuilding to rebuild implicit
+@@ -19880,7 +19880,7 @@ public:
+     Inherited::Visit(E);
+   }
+ 
+-  void VisitConstantExpr(ConstantExpr *E) {
++  void VisitConstantExpr(ConstantExpr_clang *E) {
+     // Don't mark declarations within a ConstantExpression, as this expression
+     // will be evaluated and folded to a value.
+   }
+diff --git a/src/clang/lib/Sema/SemaExprCXX.cpp b/src/clang/lib/Sema/SemaExprCXX.cpp
+index 4287cd9..115b8ec 100644
+--- a/src/clang/lib/Sema/SemaExprCXX.cpp
++++ b/src/clang/lib/Sema/SemaExprCXX.cpp
+@@ -1665,7 +1665,7 @@ Sema::BuildCXXTypeConstructExpr(TypeSourceInfo *TInfo,
+   Expr *Inner = Result.get();
+   if (CXXBindTemporaryExpr *BTE = dyn_cast_or_null<CXXBindTemporaryExpr>(Inner))
+     Inner = BTE->getSubExpr();
+-  if (auto *CE = dyn_cast<ConstantExpr>(Inner);
++  if (auto *CE = dyn_cast<ConstantExpr_clang>(Inner);
+       CE && CE->isImmediateInvocation())
+     Inner = CE->getSubExpr();
+   if (!isa<CXXTemporaryObjectExpr>(Inner) &&
+diff --git a/src/clang/lib/Sema/SemaOpenMP.cpp b/src/clang/lib/Sema/SemaOpenMP.cpp
+index 5ecfa2a..58edec9 100644
+--- a/src/clang/lib/Sema/SemaOpenMP.cpp
++++ b/src/clang/lib/Sema/SemaOpenMP.cpp
+@@ -14215,7 +14215,7 @@ StmtResult SemaOpenMP::ActOnOpenMPTileDirective(ArrayRef<OMPClause *> Clauses,
+   auto MakeDimTileSize = [&SemaRef = this->SemaRef, &CopyTransformer, &Context,
+                           SizesClause, CurScope](int I) -> Expr * {
+     Expr *DimTileSizeExpr = SizesClause->getSizesRefs()[I];
+-    if (isa<ConstantExpr>(DimTileSizeExpr))
++    if (isa<ConstantExpr_clang>(DimTileSizeExpr))
+       return AssertSuccess(CopyTransformer.TransformExpr(DimTileSizeExpr));
+ 
+     // When the tile size is not a constant but a variable, it is possible to
+diff --git a/src/clang/lib/Sema/SemaOverload.cpp b/src/clang/lib/Sema/SemaOverload.cpp
+index 07481d1..2813f0b 100644
+--- a/src/clang/lib/Sema/SemaOverload.cpp
++++ b/src/clang/lib/Sema/SemaOverload.cpp
+@@ -6231,14 +6231,14 @@ Sema::EvaluateConvertedConstantExpression(Expr *E, QualType T, APValue &Value,
+     if (Notes.empty()) {
+       // It's a constant expression.
+       Expr *E = Result.get();
+-      if (const auto *CE = dyn_cast<ConstantExpr>(E)) {
++      if (const auto *CE = dyn_cast<ConstantExpr_clang>(E)) {
+         // We expect a ConstantExpr to have a value associated with it
+         // by this point.
+         assert(CE->getResultStorageKind() != ConstantResultStorageKind::None &&
+                "ConstantExpr has no value associated with it");
+         (void)CE;
+       } else {
+-        E = ConstantExpr::Create(Context, Result.get(), Value);
++        E = ConstantExpr_clang::Create(Context, Result.get(), Value);
+       }
+       if (!PreNarrowingValue.isAbsent())
+         Value = std::move(PreNarrowingValue);
+diff --git a/src/clang/lib/Sema/SemaStmtAttr.cpp b/src/clang/lib/Sema/SemaStmtAttr.cpp
+index 7f452d1..8dd19e1 100644
+--- a/src/clang/lib/Sema/SemaStmtAttr.cpp
++++ b/src/clang/lib/Sema/SemaStmtAttr.cpp
+@@ -393,7 +393,7 @@ static void CheckForDuplicateLoopAttrs(Sema &S, ArrayRef<const Attr *> Attrs) {
+   std::optional<llvm::APSInt> FirstValue;
+ 
+   const auto *CAFA =
+-      dyn_cast<ConstantExpr>(cast<LoopAttrT>(*FirstItr)->getAlignment());
++      dyn_cast<ConstantExpr_clang>(cast<LoopAttrT>(*FirstItr)->getAlignment());
+   // Return early if first alignment expression is dependent (since we don't
+   // know what the effective size will be), and skip the loop entirely.
+   if (!CAFA)
+@@ -402,7 +402,7 @@ static void CheckForDuplicateLoopAttrs(Sema &S, ArrayRef<const Attr *> Attrs) {
+   while (Attrs.end() != (LastFoundItr = std::find_if(LastFoundItr + 1,
+                                                      Attrs.end(), FindFunc))) {
+     const auto *CASA =
+-        dyn_cast<ConstantExpr>(cast<LoopAttrT>(*LastFoundItr)->getAlignment());
++        dyn_cast<ConstantExpr_clang>(cast<LoopAttrT>(*LastFoundItr)->getAlignment());
+     // If the value is dependent, we can not test anything.
+     if (!CASA)
+       return;
+diff --git a/src/clang/lib/Sema/SemaTemplate.cpp b/src/clang/lib/Sema/SemaTemplate.cpp
+index 8038c14..19fc37b 100644
+--- a/src/clang/lib/Sema/SemaTemplate.cpp
++++ b/src/clang/lib/Sema/SemaTemplate.cpp
+@@ -7466,7 +7466,7 @@ static Expr *BuildExpressionFromNonTypeTemplateArgumentValue(
+       VK = VK_LValue;
+     }
+     auto *OVE = new (S.Context) OpaqueValueExpr(Loc, T, VK);
+-    return ConstantExpr::Create(S.Context, OVE, Val);
++    return ConstantExpr_clang::Create(S.Context, OVE, Val);
+   }
+   llvm_unreachable("Unhandled APValue::ValueKind enum");
+ }
+diff --git a/src/clang/lib/Sema/SemaTemplateDeduction.cpp b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+index 230f45d..8168757 100644
+--- a/src/clang/lib/Sema/SemaTemplateDeduction.cpp
++++ b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+@@ -168,7 +168,7 @@ getDeducedParameterFromExpr(const Expr *E, unsigned Depth) {
+   while (true) {
+     if (const auto *IC = dyn_cast<ImplicitCastExpr>(E))
+       E = IC->getSubExpr();
+-    else if (const auto *CE = dyn_cast<ConstantExpr>(E))
++    else if (const auto *CE = dyn_cast<ConstantExpr_clang>(E))
+       E = CE->getSubExpr();
+     else if (const auto *Subst = dyn_cast<SubstNonTypeTemplateParmExpr>(E))
+       E = Subst->getReplacement();
+diff --git a/src/clang/lib/Sema/SemaTemplateInstantiate.cpp b/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
+index 0b26a3c..34792a0 100644
+--- a/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
++++ b/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
+@@ -2260,7 +2260,7 @@ ExprResult
+ TemplateInstantiator::TransformSubstNonTypeTemplateParmExpr(
+                                           SubstNonTypeTemplateParmExpr *E) {
+   ExprResult SubstReplacement = E->getReplacement();
+-  if (!isa<ConstantExpr>(SubstReplacement.get()))
++  if (!isa<ConstantExpr_clang>(SubstReplacement.get()))
+     SubstReplacement = TransformExpr(E->getReplacement());
+   if (SubstReplacement.isInvalid())
+     return true;
+diff --git a/src/clang/lib/Sema/TreeTransform.h b/src/clang/lib/Sema/TreeTransform.h
+index ec11562..6569f45 100644
+--- a/src/clang/lib/Sema/TreeTransform.h
++++ b/src/clang/lib/Sema/TreeTransform.h
+@@ -11706,7 +11706,7 @@ TreeTransform<Derived>::TransformOpenACCLoopConstruct(OpenACCLoopConstruct *C) {
+ //===----------------------------------------------------------------------===//
+ template<typename Derived>
+ ExprResult
+-TreeTransform<Derived>::TransformConstantExpr(ConstantExpr *E) {
++TreeTransform<Derived>::TransformConstantExpr(ConstantExpr_clang *E) {
+   return TransformExpr(E->getSubExpr());
+ }
+ 
+diff --git a/src/clang/lib/Serialization/ASTReaderStmt.cpp b/src/clang/lib/Serialization/ASTReaderStmt.cpp
+index 20251aa..b612d3b 100644
+--- a/src/clang/lib/Serialization/ASTReaderStmt.cpp
++++ b/src/clang/lib/Serialization/ASTReaderStmt.cpp
+@@ -543,7 +543,7 @@ void ASTStmtReader::VisitExpr(Expr *E) {
+          "Incorrect expression field count");
+ }
+ 
+-void ASTStmtReader::VisitConstantExpr(ConstantExpr *E) {
++void ASTStmtReader::VisitConstantExpr(ConstantExpr_clang *E) {
+   VisitExpr(E);
+ 
+   auto StorageKind = static_cast<ConstantResultStorageKind>(Record.readInt());
+@@ -3028,7 +3028,7 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
+       break;
+ 
+     case EXPR_CONSTANT:
+-      S = ConstantExpr::CreateEmpty(
++      S = ConstantExpr_clang::CreateEmpty(
+           Context, static_cast<ConstantResultStorageKind>(
+                        /*StorageKind=*/Record[ASTStmtReader::NumExprFields]));
+       break;
+diff --git a/src/clang/lib/Serialization/ASTWriterStmt.cpp b/src/clang/lib/Serialization/ASTWriterStmt.cpp
+index d6ba614..9552871 100644
+--- a/src/clang/lib/Serialization/ASTWriterStmt.cpp
++++ b/src/clang/lib/Serialization/ASTWriterStmt.cpp
+@@ -618,7 +618,7 @@ void ASTStmtWriter::VisitExpr(Expr *E) {
+   Record.AddTypeRef(E->getType());
+ }
+ 
+-void ASTStmtWriter::VisitConstantExpr(ConstantExpr *E) {
++void ASTStmtWriter::VisitConstantExpr(ConstantExpr_clang *E) {
+   VisitExpr(E);
+   Record.push_back(E->ConstantExprBits.ResultKind);
+ 
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/WebKit/PtrTypesSemantics.cpp b/src/clang/lib/StaticAnalyzer/Checkers/WebKit/PtrTypesSemantics.cpp
+index 1b97f92..6ed446d 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/WebKit/PtrTypesSemantics.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/WebKit/PtrTypesSemantics.cpp
+@@ -543,7 +543,7 @@ public:
+   bool VisitStringLiteral(const StringLiteral_clang *E) { return true; }
+   bool VisitCXXBoolLiteralExpr(const CXXBoolLiteralExpr *E) { return true; }
+ 
+-  bool VisitConstantExpr(const ConstantExpr *CE) {
++  bool VisitConstantExpr(const ConstantExpr_clang *CE) {
+     // Constant expressions are trivial.
+     return true;
+   }
+diff --git a/src/clang/lib/StaticAnalyzer/Core/Environment.cpp b/src/clang/lib/StaticAnalyzer/Core/Environment.cpp
+index 427f511..8ea0d4d 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/Environment.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/Environment.cpp
+@@ -49,7 +49,7 @@ static const Expr *ignoreTransparentExprs(const Expr *E) {
+     E = cast<ExprWithCleanups>(E)->getSubExpr();
+     break;
+   case Stmt::ConstantExprClass:
+-    E = cast<ConstantExpr>(E)->getSubExpr();
++    E = cast<ConstantExpr_clang>(E)->getSubExpr();
+     break;
+   case Stmt::CXXBindTemporaryExprClass:
+     E = cast<CXXBindTemporaryExpr>(E)->getSubExpr();
+diff --git a/src/clang/tools/libclang/CXCursor.cpp b/src/clang/tools/libclang/CXCursor.cpp
+index 782c0c2..1fed9fa 100644
+--- a/src/clang/tools/libclang/CXCursor.cpp
++++ b/src/clang/tools/libclang/CXCursor.cpp
+@@ -398,7 +398,7 @@ CXCursor cxcursor::MakeCXCursor(const Stmt *S, const Decl *Parent,
+     break;
+ 
+   case Stmt::ConstantExprClass:
+-    return MakeCXCursor(cast<ConstantExpr>(S)->getSubExpr(), Parent, TU,
++    return MakeCXCursor(cast<ConstantExpr_clang>(S)->getSubExpr(), Parent, TU,
+                         RegionOfInterest);
+ 
+   case Stmt::ParenExprClass:
+diff --git a/src/clang/unittests/AST/TypePrinterTest.cpp b/src/clang/unittests/AST/TypePrinterTest.cpp
+index 494085a..da93f80 100644
+--- a/src/clang/unittests/AST/TypePrinterTest.cpp
++++ b/src/clang/unittests/AST/TypePrinterTest.cpp
+@@ -202,7 +202,7 @@ TEST(TypePrinter, TemplateArgumentsSubstitution_Expressions) {
+   auto const &ArgList = CTSD->getTemplateArgs();
+ 
+   auto createBinOpExpr = [&](uint32_t LHS, uint32_t RHS,
+-                             uint32_t Result) -> ConstantExpr * {
++                             uint32_t Result) -> ConstantExpr_clang * {
+     const int numBits = 32;
+     clang::APValue ResultVal{llvm::APSInt(llvm::APInt(numBits, Result))};
+     auto *LHSInt = IntegerLiteral::Create(Ctx, llvm::APInt(numBits, LHS),
+@@ -212,7 +212,7 @@ TEST(TypePrinter, TemplateArgumentsSubstitution_Expressions) {
+     auto *BinOp = BinaryOperator::Create(
+         Ctx, LHSInt, RHSInt, BinaryOperatorKind::BO_Add, Ctx.UnsignedIntTy,
+         ExprValueKind::VK_PRValue, ExprObjectKind::OK_Ordinary, {}, {});
+-    return ConstantExpr::Create(Ctx, dyn_cast<Expr>(BinOp), ResultVal);
++    return ConstantExpr_clang::Create(Ctx, dyn_cast<Expr>(BinOp), ResultVal);
+   };
+ 
+   {

@@ -1,0 +1,229 @@
+# Hand edits
+
+Line numbers are of the tree after the patches `00` to `07`. Beside these lines: the new header `clang/Basic/NodeNames.h` and its two
+`#include` lines (`ASTFwd.h`, `Type.h`), and one line in it for each of the nine classes that stand in a node list.
+
+| Kind | Edits |
+|---|---:|
+| paste changed | 82 |
+| other: macro body | 79 |
+| other: code not parsed | 43 |
+| list entry changed | 0 |
+| forward declaration | 0 |
+| specialization | 0 |
+
+Slip would also have edited 70 arguments of pasting macros (`Type` 46, `StringLiteral` 4, `BinaryOperator` 4, `ArrayType` 4, `UnaryOperator` 3, `VectorType` 3, `ConstantExpr` 2, `FunctionType` 2, `PointerType` 2). They keep the old name on purpose: the pasted names
+(`VisitBinaryOperator`, `PointerTypeLoc`) are made from them.
+
+Why `slip rename` did not make the edit:
+
+- **P**: the class name is made by `##`; the list entry is `site_refused pasted`.
+- **A**: the macro uses one argument both as the class and in a paste. Slip edits the list entry, so the pasted names change too and the units
+  do not parse. Here the entry keeps the old name and the macro asks for the class.
+- **B**: the name is a token of the macro's own body: `site_refused macro_body`.
+- **N**: no unit of this build parses the line (an `assert` in a build without assertions), so the map knows nothing of it.
+
+- `src/clang/include/clang/AST/ASTFwd.h:23`, every listed name, paste changed, A (`DERIVED` in `STMT`): `` #define STMT(DERIVED, BASE) class DERIVED; ``
+- `src/clang/include/clang/AST/ASTFwd.h:26`, every listed name, paste changed, P (`DERIVED##Type` in `TYPE`): `` #define TYPE(DERIVED, BASE) class DERIVED##Type; ``
+- `src/clang/include/clang/AST/ASTTypeTraits.h:205`, every listed name, paste changed, A (`Class` in `KIND_TO_KIND_ID`): `` template <> struct ASTNodeKind::KindToKindId<Class> { ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:353`, every listed name, paste changed, A (`CLASS` in `TRAVERSE_STMT_BASE`): `` .Traverse##NAME(static_cast<CLASS *>(VAR), QUEUE) ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:354`, every listed name, paste changed, A (`CLASS` in `TRAVERSE_STMT_BASE`): `` : getDerived().Traverse##NAME(static_cast<CLASS *>(VAR))) ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:369`, every listed name, paste changed, A (`CLASS` in `STMT`): `` bool Traverse##CLASS(CLASS *S, DataRecursionQueue *Queue = nullptr); ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:377`, every listed name, paste changed, A (`CLASS` in `STMT`): `` bool WalkUpFrom##CLASS(CLASS *S) { ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:382`, every listed name, paste changed, A (`CLASS` in `STMT`): `` bool Visit##CLASS(CLASS *S) { return true; } ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:390`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` #define TYPE(CLASS, BASE) bool Traverse##CLASS##Type(CLASS##Type *T); ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:398`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` bool WalkUpFrom##CLASS##Type(CLASS##Type *T) { ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:403`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` bool Visit##CLASS##Type(CLASS##Type *T) { return true; } ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:633`, every listed name, paste changed, A (`CLASS` in `STMT`): `` TRY_TO(WalkUpFrom##CLASS(static_cast<CLASS *>(S))); ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:706`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` static_cast<CLASS##Type *>(const_cast<Type *>(T.getTypePtr()))); ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:978`, every listed name, paste changed, A (`TYPE` in `DEF_TRAVERSE_TYPE`): `` bool RecursiveASTVisitor<Derived>::Traverse##TYPE(TYPE *T) { ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:1211`, every listed name, paste changed, A (`TYPE` in `DEF_TRAVERSE_TYPELOC`): `` TRY_TO(WalkUpFrom##TYPE(const_cast<TYPE *>(TL.getTypePtr()))); ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:1217`, every listed name, paste changed, A (`TYPE` in `DEF_TRAVERSE_TYPELOC`): `` TRY_TO(WalkUpFrom##TYPE(const_cast<TYPE *>(TL.getTypePtr()))); ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:2365`, every listed name, paste changed, A (`STMT` in `DEF_TRAVERSE_STMT`): `` STMT *S, DataRecursionQueue *Queue) { ``
+- `src/clang/include/clang/AST/StmtVisitor.h:39`, every listed name, paste changed, A (`CLASS` in `PTR`): `` #define PTR(CLASS) typename Ptr<CLASS>::type ``
+- `src/clang/include/clang/AST/Type.h:142`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` #define TYPE(Class, Base) class Class##Type; ``
+- `src/clang/include/clang/AST/Type.h:2990`, every listed name, paste changed, P (`Class##Type` in `LEAF_TYPE`): `` template <> inline const Class##Type *Type::getAs() const { ``
+- `src/clang/include/clang/AST/Type.h:2991`, every listed name, paste changed, P (`Class##Type` in `LEAF_TYPE`): `` return dyn_cast<Class##Type>(CanonicalType); ``
+- `src/clang/include/clang/AST/Type.h:2993`, every listed name, paste changed, P (`Class##Type` in `LEAF_TYPE`): `` template <> inline const Class##Type *Type::castAs() const { ``
+- `src/clang/include/clang/AST/Type.h:2994`, every listed name, paste changed, P (`Class##Type` in `LEAF_TYPE`): `` return cast<Class##Type>(CanonicalType); ``
+- `src/clang/include/clang/AST/TypeVisitor.h:22`, every listed name, paste changed, A (`CLASS` in `DISPATCH`): `` Visit##CLASS(static_cast<const CLASS*>(T)) ``
+- `src/clang/include/clang/AST/TypeVisitor.h:80`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` #define TYPE(CLASS, PARENT) RetTy Visit##CLASS##Type(const CLASS##Type *T) { ``
+- `src/clang/lib/AST/ASTContext.cpp:974`, every listed name, paste changed, P (`Name##Type` in `TYPE`): `` << " types, " << sizeof(Name##Type) << " each " ``
+- `src/clang/lib/AST/ASTContext.cpp:975`, every listed name, paste changed, P (`Name##Type` in `TYPE`): `` << "(" << counts[Idx] * sizeof(Name##Type) ``
+- `src/clang/lib/AST/ASTContext.cpp:977`, every listed name, paste changed, P (`Name##Type` in `TYPE`): `` TotalBytes += counts[Idx] * sizeof(Name##Type); ``
+- `src/clang/lib/AST/ASTContext.cpp:1926`, every listed name, paste changed, P (`Class##Type` in `NON_CANONICAL_UNLESS_DEPENDENT_TYPE`): `` return getTypeInfo(cast<Class##Type>(T)->desugar().getTypePtr()); ``
+- `src/clang/lib/AST/ASTDiagnostic.cpp:181`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` const Class##Type *CTy = cast<Class##Type>(Ty); ``
+- `src/clang/lib/AST/ASTDiagnostic.cpp:181`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` const Class##Type *CTy = cast<Class##Type>(Ty); ``
+- `src/clang/lib/AST/ASTImporter.cpp:372`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` ExpectedType Visit##Class##Type(const Class##Type *T); ``
+- `src/clang/lib/AST/ASTStructuralEquivalence.cpp:414`, every listed name, paste changed, A (`CLASS` in `STMT`): `` bool TraverseStmt(const CLASS *S1, const CLASS *S2) { ``
+- `src/clang/lib/AST/ASTStructuralEquivalence.cpp:414`, every listed name, paste changed, A (`CLASS` in `STMT`): `` bool TraverseStmt(const CLASS *S1, const CLASS *S2) { ``
+- `src/clang/lib/AST/ASTStructuralEquivalence.cpp:415`, every listed name, paste changed, A (`PARENT` in `STMT`): `` if (!TraverseStmt(static_cast<const PARENT *>(S1), ``
+- `src/clang/lib/AST/ASTStructuralEquivalence.cpp:416`, every listed name, paste changed, A (`PARENT` in `STMT`): `` static_cast<const PARENT *>(S2))) ``
+- `src/clang/lib/AST/ASTStructuralEquivalence.cpp:442`, every listed name, paste changed, A (`CLASS` in `STMT`): `` return TraverseStmt(static_cast<const CLASS *>(S1), ``
+- `src/clang/lib/AST/ASTStructuralEquivalence.cpp:443`, every listed name, paste changed, A (`CLASS` in `STMT`): `` static_cast<const CLASS *>(S2)); ``
+- `src/clang/lib/AST/Expr.cpp:284`, every listed name, paste changed, A (`type` in `EXPR`): `` case Stmt::type##Class: return getExprLocImpl<type>(this, &type::getExprLoc); ``
+- `src/clang/lib/AST/Expr.cpp:284`, every listed name, paste changed, A (`type` in `EXPR`): `` case Stmt::type##Class: return getExprLocImpl<type>(this, &type::getExprLoc); ``
+- `src/clang/lib/AST/ExprConstant.cpp:7517`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` return visit(cast<Class##Type>(Can.getTypePtr()), Offset); ``
+- `src/clang/lib/AST/ItaniumMangle.cpp:570`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` #define TYPE(CLASS, PARENT) void mangleType(const CLASS##Type *T); ``
+- `src/clang/lib/AST/ItaniumMangle.cpp:3013`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` mangleType(static_cast<const CLASS##Type*>(ty)); ``
+- `src/clang/lib/AST/MicrosoftMangle.cpp:444`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` #define TYPE(CLASS, PARENT) void mangleType(const CLASS##Type *T, ``
+- `src/clang/lib/AST/MicrosoftMangle.cpp:2522`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` mangleType(cast<CLASS##Type>(ty), Quals, Range); ``
+- `src/clang/lib/AST/Stmt.cpp:68`, every listed name, paste changed, A (`CLASS` in `STMT`): `` StmtClassInfo[(unsigned)Stmt::CLASS##Class].Size = sizeof(CLASS); ``
+- `src/clang/lib/AST/Stmt.cpp:87`, every listed name, paste changed, A (`CLASS` in `STMT`): `` static_assert(!std::is_polymorphic<CLASS>::value, ``
+- `src/clang/lib/AST/Stmt.cpp:95`, every listed name, paste changed, A (`CLASS` in `STMT`): `` static_assert(std::is_trivially_destructible<CLASS>::value, ``
+- `src/clang/lib/AST/Stmt.cpp:281`, every listed name, paste changed, A (`type` in `STMT`): `` ASSERT_IMPLEMENTS_children(type); ``
+- `src/clang/lib/AST/Stmt.cpp:282`, every listed name, paste changed, A (`type` in `STMT`): `` ASSERT_IMPLEMENTS_getBeginLoc(type); ``
+- `src/clang/lib/AST/Stmt.cpp:283`, every listed name, paste changed, A (`type` in `STMT`): `` ASSERT_IMPLEMENTS_getEndLoc(type); ``
+- `src/clang/lib/AST/Stmt.cpp:293`, every listed name, paste changed, A (`type` in `STMT`): `` return static_cast<type*>(this)->children(); ``
+- `src/clang/lib/AST/Stmt.cpp:332`, every listed name, paste changed, A (`type` in `STMT`): `` return getSourceRangeImpl<type>(this, &type::getSourceRange); ``
+- `src/clang/lib/AST/Stmt.cpp:332`, every listed name, paste changed, A (`type` in `STMT`): `` return getSourceRangeImpl<type>(this, &type::getSourceRange); ``
+- `src/clang/lib/AST/Stmt.cpp:344`, every listed name, paste changed, A (`type` in `STMT`): `` return static_cast<const type *>(this)->getBeginLoc(); ``
+- `src/clang/lib/AST/Stmt.cpp:356`, every listed name, paste changed, A (`type` in `STMT`): `` return static_cast<const type *>(this)->getEndLoc(); ``
+- `src/clang/lib/AST/StmtPrinter.cpp:165`, every listed name, paste changed, A (`CLASS` in `STMT`): `` void Visit##CLASS(CLASS *Node); ``
+- `src/clang/lib/AST/StmtProfile.cpp:49`, every listed name, paste changed, A (`Node` in `STMT`): `` #define STMT(Node, Base) void Visit##Node(const Node *S); ``
+- `src/clang/lib/AST/Type.cpp:464`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` static_assert(!std::is_polymorphic<CLASS##Type>::value, ``
+- `src/clang/lib/AST/Type.cpp:472`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` static_assert(std::is_trivially_destructible<CLASS##Type>::value, ``
+- `src/clang/lib/AST/Type.cpp:481`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` const auto *ty = cast<Class##Type>(this); ``
+- `src/clang/lib/AST/Type.cpp:500`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` const auto *Ty = cast<Class##Type>(CurTy); ``
+- `src/clang/lib/AST/Type.cpp:529`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` const auto *ty = cast<Class##Type>(split.Ty); ``
+- `src/clang/lib/AST/Type.cpp:568`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` const auto *Ty = cast<Class##Type>(Cur); ``
+- `src/clang/lib/AST/Type.cpp:613`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` const auto *Ty = cast<Class##Type>(Cur); ``
+- `src/clang/lib/AST/Type.cpp:948`, every listed name, paste changed, P (`Class##Type` in `DEPENDENT_TYPE`): `` QualType Visit##Class##Type(const Class##Type *T) { return QualType(T, 0); } ``
+- `src/clang/lib/AST/TypePrinter.cpp:141`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` void print##CLASS##Before(const CLASS##Type *T, raw_ostream &OS); ``
+- `src/clang/lib/AST/TypePrinter.cpp:142`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` void print##CLASS##After(const CLASS##Type *T, raw_ostream &OS); ``
+- `src/clang/lib/AST/TypePrinter.cpp:356`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` print##CLASS##Before(cast<CLASS##Type>(T), OS); ``
+- `src/clang/lib/AST/TypePrinter.cpp:382`, every listed name, paste changed, P (`CLASS##Type` in `TYPE`): `` print##CLASS##After(cast<CLASS##Type>(T), OS); ``
+- `src/clang/lib/Analysis/CloneDetection.cpp:201`, every listed name, paste changed, A (`CLASS` in `DEF_ADD_DATA`): `` template <class = void> void Visit##CLASS(const CLASS *S) { ``
+- `src/clang/lib/Analysis/CloneDetection.cpp:210`, every listed name, paste changed, A (`CLASS` in `SKIP`): `` void Visit##CLASS(const CLASS *S) { ``
+- `src/clang/lib/Sema/SemaTemplate.cpp:5619`, every listed name, paste changed, P (`Class##Type` in `TYPE`): `` bool Visit##Class##Type(const Class##Type *); ``
+- `src/clang/lib/Sema/SemaTemplate.cpp:5621`, every listed name, paste changed, P (`Class##Type` in `ABSTRACT_TYPE`): `` bool Visit##Class##Type(const Class##Type *) { return false; } ``
+- `src/clang/lib/Sema/SemaTemplate.cpp:5623`, every listed name, paste changed, P (`Class##Type` in `NON_CANONICAL_TYPE`): `` bool Visit##Class##Type(const Class##Type *) { return false; } ``
+- `src/clang/lib/Sema/TreeTransform.h:810`, every listed name, paste changed, A (`Node` in `STMT`): `` StmtResult Transform##Node(Node *S); ``
+- `src/clang/lib/Sema/TreeTransform.h:816`, every listed name, paste changed, A (`Node` in `EXPR`): `` ExprResult Transform##Node(Node *E); ``
+- `src/clang/lib/Sema/TreeTransform.h:4096`, every listed name, paste changed, A (`Node` in `STMT`): `` case Stmt::Node##Class: return getDerived().Transform##Node(cast<Node>(S)); ``
+- `src/clang/lib/Sema/TreeTransform.h:4150`, every listed name, paste changed, A (`Node` in `EXPR`): `` case Stmt::Node##Class: return getDerived().Transform##Node(cast<Node>(E)); ``
+- `src/clang/lib/Serialization/ASTReaderStmt.cpp:125`, every listed name, paste changed, A (`Type` in `STMT`): `` void Visit##Type(Type *); ``
+- `src/clang/lib/Serialization/ASTWriterStmt.cpp:114`, every listed name, paste changed, A (`Type` in `STMT`): `` void Visit##Type(Type *); ``
+- `src/clang/unittests/AST/DataCollectionTest.cpp:43`, every listed name, paste changed, A (`CLASS` in `DEF_ADD_DATA`): `` template <class Dummy = void> Dummy Visit##CLASS(const CLASS *S) { ``
+- `src/clang/include/clang/AST/StmtVisitor.h:124`, `BinaryOperator`, other: macro body, B: `` RetTy VisitBin ## NAME(PTR(BinaryOperator) S, ParamTys... P) { ``
+- `src/clang/include/clang/AST/StmtVisitor.h:125`, `BinaryOperator`, other: macro body, B: `` DISPATCH(BinaryOperator, BinaryOperator); ``
+- `src/clang/lib/CodeGen/CGExprComplex.cpp:356`, `BinaryOperator`, other: macro body, B: `` ComplexPairTy VisitBin##OP(const BinaryOperator *E) { ``
+- `src/clang/lib/CodeGen/CGExprScalar.cpp:856`, `BinaryOperator`, other: macro body, B: `` Value *VisitBin##OP(const BinaryOperator *E) { ``
+- `src/clang/lib/CodeGen/CGExprScalar.cpp:883`, `BinaryOperator`, other: macro body, B: `` Value *VisitBin##CODE(const BinaryOperator *E) { ``
+- `src/clang/include/clang/AST/StmtVisitor.h:158`, `UnaryOperator`, other: macro body, B: `` RetTy VisitUnary ## NAME(PTR(UnaryOperator) S, ParamTys... P) { ``
+- `src/clang/include/clang/AST/StmtVisitor.h:159`, `UnaryOperator`, other: macro body, B: `` DISPATCH(UnaryOperator, UnaryOperator); ``
+- `src/clang/include/clang/Interpreter/Value.h:168`, `Value`, other: macro body, B: `` case Value::K_##name: ``
+- `src/clang/lib/Interpreter/Value.cpp:117`, `Value`, other: macro body, B: `` return Value::K_##name; ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:704`, `Type`, other: macro body, B: `` case Type::CLASS: ``
+- `src/clang/include/clang/AST/RecursiveASTVisitor.h:706`, `Type`, other: macro body, B: `` static_cast<CLASS##Type *>(const_cast<Type *>(T.getTypePtr()))); ``
+- `src/clang/include/clang/AST/Type.h:2990`, `Type`, other: macro body, B: `` template <> inline const Class##Type *Type::getAs() const { ``
+- `src/clang/include/clang/AST/Type.h:2993`, `Type`, other: macro body, B: `` template <> inline const Class##Type *Type::castAs() const { ``
+- `src/clang/include/clang/AST/Type.h:8197`, `Type`, other: macro body, B: `` inline bool Type::is##Id##Type() const { ``
+- `src/clang/include/clang/AST/Type.h:8238`, `Type`, other: macro body, B: `` inline bool Type::is##Id##Type() const { ``
+- `src/clang/include/clang/AST/TypeLoc.h:111`, `Type`, other: macro body, B: `` Class = Type::Class, ``
+- `src/clang/include/clang/AST/TypeVisitor.h:72`, `Type`, other: macro body, B: `` #define TYPE(CLASS, PARENT) case Type::CLASS: DISPATCH(CLASS##Type); ``
+- `src/clang/lib/AST/ASTContext.cpp:1922`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:1924`, `Type`, other: macro body, B: `` case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:3399`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:3400`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:3401`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:3981`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:8978`, `Type`, other: macro body, B: `` case Type::KIND: ``
+- `src/clang/lib/AST/ASTContext.cpp:8980`, `Type`, other: macro body, B: `` case Type::KIND: ``
+- `src/clang/lib/AST/ASTContext.cpp:8982`, `Type`, other: macro body, B: `` case Type::KIND: ``
+- `src/clang/lib/AST/ASTContext.cpp:11117`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:11118`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:11119`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:13169`, `Type`, other: macro body, B: `` case Type::Class: ``
+- `src/clang/lib/AST/ASTContext.cpp:13501`, `Type`, other: macro body, B: `` case Type::Class: ``
+- `src/clang/lib/AST/ASTDiagnostic.cpp:180`, `Type`, other: macro body, B: `` case Type::Class: { ``
+- `src/clang/lib/AST/ASTTypeTraits.cpp:144`, `Type`, other: macro body, B: `` case Type::Class: return ASTNodeKind(NKI_##Class##Type); ``
+- `src/clang/lib/AST/ExprConstant.cpp:7516`, `Type`, other: macro body, B: `` case Type::Class: ``
+- `src/clang/lib/AST/ExprConstant.cpp:7520`, `Type`, other: macro body, B: `` case Type::Class: ``
+- `src/clang/lib/AST/ExprConstant.cpp:7523`, `Type`, other: macro body, B: `` case Type::Class: ``
+- `src/clang/lib/AST/ExprConstant.cpp:11799`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(ID, BASE) case Type::ID: ``
+- `src/clang/lib/AST/ExprConstant.cpp:11800`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(ID, BASE) case Type::ID: ``
+- `src/clang/lib/AST/ExprConstant.cpp:11801`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(ID, BASE) case Type::ID: ``
+- `src/clang/lib/AST/ItaniumMangle.cpp:3008`, `Type`, other: macro body, B: `` case Type::CLASS: ``
+- `src/clang/lib/AST/ItaniumMangle.cpp:3012`, `Type`, other: macro body, B: `` case Type::CLASS: ``
+- `src/clang/lib/AST/MicrosoftMangle.cpp:2517`, `Type`, other: macro body, B: `` case Type::CLASS: ``
+- `src/clang/lib/AST/MicrosoftMangle.cpp:2521`, `Type`, other: macro body, B: `` case Type::CLASS: ``
+- `src/clang/lib/AST/Type.cpp:480`, `Type`, other: macro body, B: `` case Type::Class: { ``
+- `src/clang/lib/AST/Type.cpp:499`, `Type`, other: macro body, B: `` case Type::Class: { ``
+- `src/clang/lib/AST/Type.cpp:528`, `Type`, other: macro body, B: `` case Type::Class: { ``
+- `src/clang/lib/AST/Type.cpp:567`, `Type`, other: macro body, B: `` case Type::Class: { ``
+- `src/clang/lib/AST/Type.cpp:4481`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class,Base) case Type::Class: ``
+- `src/clang/lib/AST/Type.cpp:4486`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class,Base) case Type::Class: ``
+- `src/clang/lib/AST/Type.cpp:4487`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class,Base) case Type::Class: ``
+- `src/clang/lib/AST/Type.cpp:4588`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class,Base) case Type::Class: ``
+- `src/clang/lib/AST/Type.cpp:4593`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class,Base) case Type::Class: ``
+- `src/clang/lib/AST/Type.cpp:4594`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class,Base) case Type::Class: ``
+- `src/clang/lib/AST/Type.cpp:4705`, `Type`, other: macro body, B: `` case Type::Class: ``
+- `src/clang/lib/AST/TypePrinter.cpp:355`, `Type`, other: macro body, B: `` #define TYPE(CLASS, PARENT) case Type::CLASS: ``
+- `src/clang/lib/AST/TypePrinter.cpp:381`, `Type`, other: macro body, B: `` #define TYPE(CLASS, PARENT) case Type::CLASS: ``
+- `src/clang/lib/CodeGen/CGDebugInfo.cpp:3747`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/CodeGenFunction.cpp:259`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(name, parent) case Type::name: ``
+- `src/clang/lib/CodeGen/CodeGenFunction.cpp:260`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(name, parent) case Type::name: ``
+- `src/clang/lib/CodeGen/CodeGenFunction.cpp:261`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(name, parent) case Type::name: ``
+- `src/clang/lib/CodeGen/CodeGenFunction.cpp:2370`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/CodeGenTypes.cpp:386`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/CodeGenTypes.cpp:387`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/CodeGenTypes.cpp:388`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/ItaniumCXXABI.cpp:3838`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/ItaniumCXXABI.cpp:3839`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/ItaniumCXXABI.cpp:3840`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/ItaniumCXXABI.cpp:4112`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/ItaniumCXXABI.cpp:4113`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/CodeGen/ItaniumCXXABI.cpp:4114`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/Sema/SemaExpr.cpp:4384`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/Sema/SemaLookup.cpp:3074`, `Type`, other: macro body, B: `` #define DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/Sema/SemaLookup.cpp:3075`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/Sema/SemaLookup.cpp:3076`, `Type`, other: macro body, B: `` #define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/Sema/SemaTemplateDeduction.cpp:1767`, `Type`, other: macro body, B: `` case Type::Class: llvm_unreachable("deducing non-canonical type: " #Class); ``
+- `src/clang/lib/Sema/SemaTemplateDeduction.cpp:6648`, `Type`, other: macro body, B: `` #define NON_CANONICAL_TYPE(Class, Base) case Type::Class: ``
+- `src/clang/lib/Serialization/ASTReader.cpp:6682`, `Type`, other: macro body, B: `` case TYPE_##CODE_ID: return Type::CLASS_ID; ``
+- `src/clang/lib/Serialization/ASTWriter.cpp:158`, `Type`, other: macro body, B: `` case Type::CLASS_ID: return TYPE_##CODE_ID; ``
+- `src/clang/tools/libclang/CXType.cpp:91`, `Type`, other: macro body, B: `` #define TKCASE(K) case Type::K: return CXType_##K ``
+- `src/clang/include/clang/AST/ExprCXX.h:3051`, `UnaryOperator`, other: code not parsed, N: `` assert(cast<UnaryOperator>(E)->getOpcode() == UO_AddrOf); ``
+- `src/clang/include/clang/AST/Type.h:8608`, `PointerType`, other: code not parsed, N: `` #endif ``
+- `src/clang/include/clang/AST/Type.h:8597`, `ArrayType`, other: code not parsed, N: `` if (const auto *arr = dyn_cast<ArrayType>(this)) return arr; ``
+- `src/clang/lib/AST/ASTContext.cpp:9830`, `ArrayType`, other: code not parsed, N: `` while (const auto *AT = dyn_cast<ArrayType>(CT)) ``
+- `src/clang/lib/AST/Expr.cpp:340`, `ConstantExpr`, other: code not parsed, N: `` assert(!isa<ConstantExpr>(E)); ``
+- `src/clang/lib/AST/ExprConstant.cpp:10890`, `VectorType`, other: code not parsed, N: `` assert(LHS->getType()->castAs<VectorType>()->getNumElements() == ``
+- `src/clang/lib/AST/ExprConstant.cpp:10722`, `VectorType`, other: code not parsed, N: `` assert(V.size() == E->getType()->castAs<VectorType>()->getNumElements()); ``
+- `src/clang/lib/AST/Interp/Compiler.cpp:3121`, `VectorType`, other: code not parsed, N: `` assert(Indices.size() == E->getType()->getAs<VectorType>()->getNumElements()); ``
+- `src/clang/lib/AST/Interp/Compiler.cpp:3085`, `PointerType`, other: code not parsed, N: `` Base->getType()->getAs<PointerType>()->getPointeeType()->isVectorType()); ``
+- `src/clang/lib/Analysis/BodyFarm.cpp:130`, `BinaryOperator`, other: code not parsed, N: `` BinaryOperator::isComparisonOp(Op)); ``
+- `src/clang/lib/Analysis/BodyFarm.cpp:129`, `BinaryOperator`, other: code not parsed, N: `` assert(BinaryOperator::isLogicalOp(Op) || ``
+- `src/clang/lib/Analysis/UnsafeBufferUsage.cpp:46`, `UnaryOperator`, other: code not parsed, N: `` std::string VisitUnaryOperator(const UnaryOperator *UO) { ``
+- `src/clang/lib/Analysis/UnsafeBufferUsage.cpp:42`, `BinaryOperator`, other: code not parsed, N: `` std::string VisitBinaryOperator(const BinaryOperator *BO) { ``
+- `src/clang/lib/Sema/SemaExpr.cpp:13985`, `UnaryOperator`, other: code not parsed, N: `` assert(cast<UnaryOperator>(E)->getOpcode() == UO_AddrOf); ``
+- `src/clang/lib/Sema/SemaOverload.cpp:2672`, `Type`, other: code not parsed, N: `` FromPtr->getTypeClass() == Type::ObjCObjectPointer) && ``
+- `src/clang/lib/Sema/SemaOverload.cpp:2671`, `Type`, other: code not parsed, N: `` assert((FromPtr->getTypeClass() == Type::Pointer || ``
+- `src/clang/lib/Sema/SemaOverload.cpp:2140`, `UnaryOperator`, other: code not parsed, N: `` assert(cast<UnaryOperator>(From->IgnoreParens())->getOpcode() == ``
+- `src/clang/lib/Sema/SemaOverload.cpp:2131`, `UnaryOperator`, other: code not parsed, N: `` assert(isa<UnaryOperator>(From->IgnoreParens()) && ``
+- `src/clang/lib/Sema/SemaPseudoObject.cpp:1483`, `UnaryOperator`, other: code not parsed, N: `` assert(UnaryOperator::isIncrementDecrementOp(opcode)); ``
+- `src/clang/lib/Sema/SemaPseudoObject.cpp:1004`, `BinaryOperator`, other: code not parsed, N: `` assert(BinaryOperator::isAssignmentOp(opcode)); ``
+- `src/clang/lib/Sema/SemaPseudoObject.cpp:896`, `BinaryOperator`, other: code not parsed, N: `` assert(BinaryOperator::isAssignmentOp(opcode)); ``
+- `src/clang/lib/Sema/SemaPseudoObject.cpp:496`, `UnaryOperator`, other: code not parsed, N: `` assert(UnaryOperator::isIncrementDecrementOp(opcode)); ``
+- `src/clang/lib/Sema/SemaPseudoObject.cpp:434`, `BinaryOperator`, other: code not parsed, N: `` assert(BinaryOperator::isAssignmentOp(opcode)); ``
+- `src/clang/lib/StaticAnalyzer/Checkers/IteratorModeling.cpp:808`, `BinaryOperator`, other: code not parsed, N: `` assert(BinaryOperator::isComparisonOp( ``
+- `src/clang/lib/StaticAnalyzer/Core/ExprEngine.cpp:2622`, `BinaryOperator`, other: code not parsed, N: `` const auto *BO = dyn_cast<BinaryOperator>(Condition); ``
+- `src/clang/lib/StaticAnalyzer/Core/RangedConstraintManager.cpp:156`, `BinaryOperator`, other: code not parsed, N: `` assert(BinaryOperator::isComparisonOp(Op) && ``
+- `src/clang/lib/StaticAnalyzer/Core/SimpleSValBuilder.cpp:1108`, `BinaryOperator`, other: code not parsed, N: `` assert(!BinaryOperator::isComparisonOp(op) && ``
+- `src/clang/lib/StaticAnalyzer/Core/SimpleSValBuilder.cpp:874`, `BinaryOperator`, other: code not parsed, N: `` assert(BinaryOperator::isComparisonOp(op) || op == BO_Sub); ``
+- `src/clang/lib/AST/ExprConstant.cpp:10891`, `VectorType`, other: code not parsed, N: `` E->getType()->castAs<VectorType>()->getNumElements() && ``
+- `src/clang/lib/CodeGen/CGCall.cpp:469`, `FunctionType`, other: code not parsed, N: `` assert(isa<FunctionType>(FTy)); ``
+- `src/clang/lib/CodeGen/CGExprScalar.cpp:190`, `BinaryOperator`, other: code not parsed, N: `` assert((isa<UnaryOperator>(Op.E) || isa<BinaryOperator>(Op.E)) && ``
+- `src/clang/lib/CodeGen/CGExprScalar.cpp:190`, `UnaryOperator`, other: code not parsed, N: `` assert((isa<UnaryOperator>(Op.E) || isa<BinaryOperator>(Op.E)) && ``
+- `src/clang/lib/CodeGen/CGOpenMPRuntime.cpp:7230`, `BinaryOperator`, other: code not parsed, N: `` isa<BinaryOperator>(Next->getAssociatedExpression())) && ``
+- `src/clang/lib/CodeGen/CGOpenMPRuntime.cpp:7229`, `UnaryOperator`, other: code not parsed, N: `` isa<UnaryOperator>(Next->getAssociatedExpression()) || ``
+- `src/clang/lib/CodeGen/CGStmtOpenMP.cpp:6471`, `BinaryOperator`, other: code not parsed, N: `` assert(isa<BinaryOperator>(CE) && "CE is not a BinaryOperator"); ``
+- `src/clang/lib/CodeGen/CGStmtOpenMP.cpp:6370`, `BinaryOperator`, other: code not parsed, N: `` assert(isa<BinaryOperator>(UE->IgnoreImpCasts()) && ``
+- `src/clang/lib/CodeGen/CGStmtOpenMP.cpp:6294`, `BinaryOperator`, other: code not parsed, N: `` assert(isa<BinaryOperator>(UE->IgnoreImpCasts()) && ``
+- `src/clang/lib/CodeGen/CGVTables.cpp:65`, `PointerType`, other: code not parsed, N: `` (isa<PointerType>(typeL) && isa<PointerType>(typeR)) || ``
+- `src/clang/lib/Sema/SemaOverload.cpp:2133`, `UnaryOperator`, other: code not parsed, N: `` assert(cast<UnaryOperator>(From->IgnoreParens())->getOpcode() ``
+- `src/clang/lib/Serialization/ASTReaderStmt.cpp:681`, `StringLiteral`, other: code not parsed, N: `` StringLiteral::mapCharByteWidth(Record.getContext().getTargetInfo(), ``
+- `src/clang/lib/AST/ExprConstant.cpp:10892`, `VectorType`, other: code not parsed, N: `` RHS->getType()->castAs<VectorType>()->getNumElements() == ``
+- `src/clang/lib/CodeGen/CGVTables.cpp:65`, `PointerType`, other: code not parsed, N: `` (isa<PointerType>(typeL) && isa<PointerType>(typeR)) || ``
+- `src/clang/lib/AST/ExprConstant.cpp:10893`, `VectorType`, other: code not parsed, N: `` E->getType()->castAs<VectorType>()->getNumElements() && ``

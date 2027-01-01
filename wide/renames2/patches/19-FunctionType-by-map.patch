@@ -1,0 +1,3612 @@
+From 04e607096d43a57c03debec202c869b5ed693312 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:42 -0500
+Subject: [PATCH] FunctionType is called FunctionType_clang: the places that
+ Slip's map found
+
+---
+ .../include/clang/AST/AbstractTypeReader.inc  |  4 +-
+ src/clang/include/clang/AST/ASTContext.h      |  8 +-
+ .../include/clang/AST/ASTNodeTraverser.h      |  2 +-
+ src/clang/include/clang/AST/CanonicalType.h   |  8 +-
+ src/clang/include/clang/AST/Decl.h            |  6 +-
+ src/clang/include/clang/AST/DeclBase.h        |  4 +-
+ src/clang/include/clang/AST/DeclCXX.h         |  6 +-
+ src/clang/include/clang/AST/JSONNodeDumper.h  |  2 +-
+ src/clang/include/clang/AST/TextNodeDumper.h  |  2 +-
+ src/clang/include/clang/AST/Type.h            | 36 ++++-----
+ src/clang/include/clang/AST/TypeLoc.h         |  2 +-
+ .../include/clang/ASTMatchers/ASTMatchers.h   |  2 +-
+ .../clang/Analysis/RetainSummaryManager.h     |  4 +-
+ .../include/clang/CodeGen/CGFunctionInfo.h    |  8 +-
+ .../include/clang/CodeGen/CodeGenABITypes.h   |  2 +-
+ src/clang/include/clang/Sema/Attr.h           | 10 +--
+ .../include/clang/Sema/CodeCompleteConsumer.h |  6 +-
+ src/clang/lib/AST/ASTContext.cpp              | 38 ++++-----
+ src/clang/lib/AST/ASTDiagnostic.cpp           |  2 +-
+ .../lib/AST/ASTStructuralEquivalence.cpp      |  8 +-
+ src/clang/lib/AST/Decl.cpp                    |  6 +-
+ src/clang/lib/AST/DeclBase.cpp                |  4 +-
+ src/clang/lib/AST/DeclCXX.cpp                 |  4 +-
+ src/clang/lib/AST/DeclPrinter.cpp             |  4 +-
+ src/clang/lib/AST/Expr.cpp                    |  4 +-
+ src/clang/lib/AST/ItaniumMangle.cpp           | 10 +--
+ src/clang/lib/AST/JSONNodeDumper.cpp          |  6 +-
+ src/clang/lib/AST/Mangle.cpp                  |  4 +-
+ src/clang/lib/AST/MicrosoftMangle.cpp         | 10 +--
+ src/clang/lib/AST/ODRHash.cpp                 |  2 +-
+ src/clang/lib/AST/StmtPrinter.cpp             |  2 +-
+ src/clang/lib/AST/TextNodeDumper.cpp          |  4 +-
+ src/clang/lib/AST/Type.cpp                    | 14 ++--
+ src/clang/lib/AST/TypePrinter.cpp             | 34 ++++----
+ src/clang/lib/AST/VTableBuilder.cpp           |  4 +-
+ .../lib/ASTMatchers/ASTMatchersInternal.cpp   |  2 +-
+ src/clang/lib/Analysis/BodyFarm.cpp           |  2 +-
+ src/clang/lib/Analysis/CFG.cpp                |  2 +-
+ src/clang/lib/Analysis/CalledOnceCheck.cpp    |  2 +-
+ src/clang/lib/Analysis/IssueHash.cpp          |  2 +-
+ .../lib/Analysis/RetainSummaryManager.cpp     |  6 +-
+ src/clang/lib/CodeGen/CGBlocks.cpp            |  2 +-
+ src/clang/lib/CodeGen/CGCXX.cpp               |  4 +-
+ src/clang/lib/CodeGen/CGCall.cpp              | 52 ++++++------
+ src/clang/lib/CodeGen/CGDebugInfo.cpp         | 10 +--
+ src/clang/lib/CodeGen/CGDebugInfo.h           |  2 +-
+ src/clang/lib/CodeGen/CGDeclCXX.cpp           |  2 +-
+ src/clang/lib/CodeGen/CGExpr.cpp              |  2 +-
+ src/clang/lib/CodeGen/CGExprComplex.cpp       |  2 +-
+ src/clang/lib/CodeGen/CGStmt.cpp              |  8 +-
+ src/clang/lib/CodeGen/CGVTables.cpp           |  2 +-
+ src/clang/lib/CodeGen/CodeGenABITypes.cpp     |  2 +-
+ src/clang/lib/CodeGen/CodeGenFunction.cpp     |  2 +-
+ src/clang/lib/CodeGen/CodeGenModule.cpp       |  2 +-
+ src/clang/lib/CodeGen/CodeGenTypes.cpp        |  4 +-
+ src/clang/lib/CodeGen/CodeGenTypes.h          |  8 +-
+ src/clang/lib/CodeGen/TargetInfo.h            |  2 +-
+ src/clang/lib/CodeGen/Targets/AArch64.cpp     |  2 +-
+ src/clang/lib/CodeGen/Targets/AMDGPU.cpp      |  4 +-
+ src/clang/lib/CodeGen/Targets/SPIR.cpp        |  4 +-
+ src/clang/lib/CodeGen/Targets/SystemZ.cpp     |  2 +-
+ src/clang/lib/CodeGen/Targets/XCore.cpp       |  4 +-
+ .../Frontend/Rewrite/RewriteModernObjC.cpp    | 34 ++++----
+ .../lib/Frontend/Rewrite/RewriteObjC.cpp      | 28 +++----
+ src/clang/lib/Sema/AnalysisBasedWarnings.cpp  |  4 +-
+ src/clang/lib/Sema/CodeCompleteConsumer.cpp   |  6 +-
+ src/clang/lib/Sema/Sema.cpp                   |  6 +-
+ src/clang/lib/Sema/SemaAPINotes.cpp           |  2 +-
+ src/clang/lib/Sema/SemaARM.cpp                | 36 ++++-----
+ src/clang/lib/Sema/SemaCast.cpp               | 22 ++---
+ src/clang/lib/Sema/SemaChecking.cpp           | 38 ++++-----
+ src/clang/lib/Sema/SemaCodeComplete.cpp       |  6 +-
+ src/clang/lib/Sema/SemaDecl.cpp               | 66 +++++++--------
+ src/clang/lib/Sema/SemaDeclAttr.cpp           |  6 +-
+ src/clang/lib/Sema/SemaDeclCXX.cpp            | 10 +--
+ src/clang/lib/Sema/SemaExpr.cpp               | 44 +++++-----
+ src/clang/lib/Sema/SemaExprCXX.cpp            |  2 +-
+ src/clang/lib/Sema/SemaLookup.cpp             |  2 +-
+ src/clang/lib/Sema/SemaOverload.cpp           | 44 +++++-----
+ src/clang/lib/Sema/SemaStmt.cpp               |  8 +-
+ src/clang/lib/Sema/SemaSwift.cpp              |  2 +-
+ src/clang/lib/Sema/SemaTemplateDeduction.cpp  |  6 +-
+ .../lib/Sema/SemaTemplateInstantiate.cpp      |  2 +-
+ .../lib/Sema/SemaTemplateInstantiateDecl.cpp  |  2 +-
+ src/clang/lib/Sema/SemaType.cpp               | 80 +++++++++----------
+ src/clang/lib/Serialization/ASTReaderDecl.cpp |  2 +-
+ .../Checkers/NullabilityChecker.cpp           |  2 +-
+ .../lib/StaticAnalyzer/Core/CallEvent.cpp     |  2 +-
+ .../lib/StaticAnalyzer/Core/MemRegion.cpp     |  2 +-
+ src/clang/tools/libclang/CIndex.cpp           |  2 +-
+ src/clang/tools/libclang/CXType.cpp           |  4 +-
+ 91 files changed, 440 insertions(+), 440 deletions(-)
+
+diff --git a/build/tools/clang/include/clang/AST/AbstractTypeReader.inc b/build/tools/clang/include/clang/AST/AbstractTypeReader.inc
+index b22f0bb..594bff3 100644
+--- a/build/tools/clang/include/clang/AST/AbstractTypeReader.inc
++++ b/build/tools/clang/include/clang/AST/AbstractTypeReader.inc
+@@ -448,7 +448,7 @@ public:
+     bool noCfCheck = R.find("noCfCheck").readBool();
+     bool cmseNSCall = R.find("cmseNSCall").readBool();
+     
+-    auto extInfo = FunctionType::ExtInfo(noReturn, hasRegParm, regParm,
++    auto extInfo = FunctionType_clang::ExtInfo(noReturn, hasRegParm, regParm,
+                                          callingConvention, producesResult,
+                                          noCallerSavedRegs, noCfCheck,
+                                          cmseNSCall);
+@@ -483,7 +483,7 @@ public:
+     bool noCfCheck = R.find("noCfCheck").readBool();
+     bool cmseNSCall = R.find("cmseNSCall").readBool();
+     
+-    auto extInfo = FunctionType::ExtInfo(noReturn, hasRegParm, regParm,
++    auto extInfo = FunctionType_clang::ExtInfo(noReturn, hasRegParm, regParm,
+                                          callingConvention, producesResult,
+                                          noCallerSavedRegs, noCfCheck,
+                                          cmseNSCall);
+diff --git a/src/clang/include/clang/AST/ASTContext.h b/src/clang/include/clang/AST/ASTContext.h
+index 22d1c28..303e90c 100644
+--- a/src/clang/include/clang/AST/ASTContext.h
++++ b/src/clang/include/clang/AST/ASTContext.h
+@@ -1342,8 +1342,8 @@ public:
+   QualType getConstType(QualType T) const { return T.withConst(); }
+ 
+   /// Change the ExtInfo on a function type.
+-  const FunctionType *adjustFunctionType(const FunctionType *Fn,
+-                                         FunctionType::ExtInfo EInfo);
++  const FunctionType_clang *adjustFunctionType(const FunctionType_clang *Fn,
++                                         FunctionType_clang::ExtInfo EInfo);
+ 
+   /// Adjust the given function result type.
+   CanQualType getCanonicalFunctionResultType(QualType ResultType) const;
+@@ -1602,10 +1602,10 @@ public:
+ 
+   /// Return a K&R style C function type like 'int()'.
+   QualType getFunctionNoProtoType(QualType ResultTy,
+-                                  const FunctionType::ExtInfo &Info) const;
++                                  const FunctionType_clang::ExtInfo &Info) const;
+ 
+   QualType getFunctionNoProtoType(QualType ResultTy) const {
+-    return getFunctionNoProtoType(ResultTy, FunctionType::ExtInfo());
++    return getFunctionNoProtoType(ResultTy, FunctionType_clang::ExtInfo());
+   }
+ 
+   /// Return a normal function type with a typed argument list.
+diff --git a/src/clang/include/clang/AST/ASTNodeTraverser.h b/src/clang/include/clang/AST/ASTNodeTraverser.h
+index cc08711..722025c 100644
+--- a/src/clang/include/clang/AST/ASTNodeTraverser.h
++++ b/src/clang/include/clang/AST/ASTNodeTraverser.h
+@@ -410,7 +410,7 @@ public:
+     Visit(T->getSizeExpr());
+   }
+   void VisitVectorType(const VectorType *T) { Visit(T->getElementType()); }
+-  void VisitFunctionType(const FunctionType *T) { Visit(T->getReturnType()); }
++  void VisitFunctionType(const FunctionType_clang *T) { Visit(T->getReturnType()); }
+   void VisitFunctionProtoType(const FunctionProtoType *T) {
+     VisitFunctionType(T);
+     for (const QualType &PT : T->getParamTypes())
+diff --git a/src/clang/include/clang/AST/CanonicalType.h b/src/clang/include/clang/AST/CanonicalType.h
+index 825d07a..957dfd5 100644
+--- a/src/clang/include/clang/AST/CanonicalType.h
++++ b/src/clang/include/clang/AST/CanonicalType.h
+@@ -483,23 +483,23 @@ struct CanProxyAdaptor<ExtVectorType> : public CanProxyBase<ExtVectorType> {
+ };
+ 
+ template<>
+-struct CanProxyAdaptor<FunctionType> : public CanProxyBase<FunctionType> {
++struct CanProxyAdaptor<FunctionType_clang> : public CanProxyBase<FunctionType_clang> {
+   LLVM_CLANG_CANPROXY_TYPE_ACCESSOR(getReturnType)
+-  LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(FunctionType::ExtInfo, getExtInfo)
++  LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(FunctionType_clang::ExtInfo, getExtInfo)
+ };
+ 
+ template<>
+ struct CanProxyAdaptor<FunctionNoProtoType>
+   : public CanProxyBase<FunctionNoProtoType> {
+   LLVM_CLANG_CANPROXY_TYPE_ACCESSOR(getReturnType)
+-  LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(FunctionType::ExtInfo, getExtInfo)
++  LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(FunctionType_clang::ExtInfo, getExtInfo)
+ };
+ 
+ template<>
+ struct CanProxyAdaptor<FunctionProtoType>
+   : public CanProxyBase<FunctionProtoType> {
+   LLVM_CLANG_CANPROXY_TYPE_ACCESSOR(getReturnType)
+-  LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(FunctionType::ExtInfo, getExtInfo)
++  LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(FunctionType_clang::ExtInfo, getExtInfo)
+   LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(unsigned, getNumParams)
+   LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(bool, hasExtParameterInfos)
+   LLVM_CLANG_CANPROXY_SIMPLE_ACCESSOR(
+diff --git a/src/clang/include/clang/AST/Decl.h b/src/clang/include/clang/AST/Decl.h
+index b432d3d..cb4c3c9 100644
+--- a/src/clang/include/clang/AST/Decl.h
++++ b/src/clang/include/clang/AST/Decl.h
+@@ -2715,7 +2715,7 @@ public:
+   FunctionTypeLoc getFunctionTypeLoc() const;
+ 
+   QualType getReturnType() const {
+-    return getType()->castAs<FunctionType>()->getReturnType();
++    return getType()->castAs<FunctionType_clang>()->getReturnType();
+   }
+ 
+   /// Attempt to compute an informative source range covering the
+@@ -2734,7 +2734,7 @@ public:
+   QualType getDeclaredReturnType() const {
+     auto *TSI = getTypeSourceInfo();
+     QualType T = TSI ? TSI->getType() : getType();
+-    return T->castAs<FunctionType>()->getReturnType();
++    return T->castAs<FunctionType_clang>()->getReturnType();
+   }
+ 
+   /// Gets the ExceptionSpecificationType as declared.
+@@ -2751,7 +2751,7 @@ public:
+ 
+   /// Determine the type of an expression that calls this function.
+   QualType getCallResultType() const {
+-    return getType()->castAs<FunctionType>()->getCallResultType(
++    return getType()->castAs<FunctionType_clang>()->getCallResultType(
+         getASTContext());
+   }
+ 
+diff --git a/src/clang/include/clang/AST/DeclBase.h b/src/clang/include/clang/AST/DeclBase.h
+index ed7ba92..e6efd40 100644
+--- a/src/clang/include/clang/AST/DeclBase.h
++++ b/src/clang/include/clang/AST/DeclBase.h
+@@ -49,7 +49,7 @@ class BlockDecl;
+ class DeclContext;
+ class ExternalSourceSymbolAttr;
+ class FunctionDecl;
+-class FunctionType;
++class FunctionType_clang;
+ class IdentifierInfo;
+ enum class Linkage : unsigned char;
+ class LinkageSpecDecl;
+@@ -1255,7 +1255,7 @@ public:
+   /// Looks through the Decl's underlying type to extract a FunctionType
+   /// when possible. Will return null if the type underlying the Decl does not
+   /// have a FunctionType.
+-  const FunctionType *getFunctionType(bool BlocksToo = true) const;
++  const FunctionType_clang *getFunctionType(bool BlocksToo = true) const;
+ 
+   // Looks through the Decl's underlying type to determine if it's a
+   // function pointer type.
+diff --git a/src/clang/include/clang/AST/DeclCXX.h b/src/clang/include/clang/AST/DeclCXX.h
+index fcc42fa..4faa65e 100644
+--- a/src/clang/include/clang/AST/DeclCXX.h
++++ b/src/clang/include/clang/AST/DeclCXX.h
+@@ -2116,8 +2116,8 @@ public:
+            OOK == OO_Array_Delete;
+   }
+ 
+-  bool isConst() const { return getType()->castAs<FunctionType>()->isConst(); }
+-  bool isVolatile() const { return getType()->castAs<FunctionType>()->isVolatile(); }
++  bool isConst() const { return getType()->castAs<FunctionType_clang>()->isConst(); }
++  bool isVolatile() const { return getType()->castAs<FunctionType_clang>()->isVolatile(); }
+ 
+   bool isVirtual() const {
+     CXXMethodDecl *CD = const_cast<CXXMethodDecl*>(this)->getCanonicalDecl();
+@@ -2907,7 +2907,7 @@ public:
+ 
+   /// Returns the type that this conversion function is converting to.
+   QualType getConversionType() const {
+-    return getType()->castAs<FunctionType>()->getReturnType();
++    return getType()->castAs<FunctionType_clang>()->getReturnType();
+   }
+ 
+   /// Determine whether this conversion function is a conversion from
+diff --git a/src/clang/include/clang/AST/JSONNodeDumper.h b/src/clang/include/clang/AST/JSONNodeDumper.h
+index 03b2618..2272569 100644
+--- a/src/clang/include/clang/AST/JSONNodeDumper.h
++++ b/src/clang/include/clang/AST/JSONNodeDumper.h
+@@ -221,7 +221,7 @@ public:
+ 
+   void VisitTypedefType(const TypedefType *TT);
+   void VisitUsingType(const UsingType *TT);
+-  void VisitFunctionType(const FunctionType *T);
++  void VisitFunctionType(const FunctionType_clang *T);
+   void VisitFunctionProtoType(const FunctionProtoType *T);
+   void VisitRValueReferenceType(const ReferenceType *RT);
+   void VisitArrayType(const ArrayType_clang *AT);
+diff --git a/src/clang/include/clang/AST/TextNodeDumper.h b/src/clang/include/clang/AST/TextNodeDumper.h
+index 97048c7..6b7113c 100644
+--- a/src/clang/include/clang/AST/TextNodeDumper.h
++++ b/src/clang/include/clang/AST/TextNodeDumper.h
+@@ -329,7 +329,7 @@ public:
+   void VisitDependentSizedArrayType(const DependentSizedArrayType *T);
+   void VisitDependentSizedExtVectorType(const DependentSizedExtVectorType *T);
+   void VisitVectorType(const VectorType *T);
+-  void VisitFunctionType(const FunctionType *T);
++  void VisitFunctionType(const FunctionType_clang *T);
+   void VisitFunctionProtoType(const FunctionProtoType *T);
+   void VisitUnresolvedUsingType(const UnresolvedUsingType *T);
+   void VisitUsingType(const UsingType *T);
+diff --git a/src/clang/include/clang/AST/Type.h b/src/clang/include/clang/AST/Type.h
+index e77153f..49ebd4a 100644
+--- a/src/clang/include/clang/AST/Type.h
++++ b/src/clang/include/clang/AST/Type.h
+@@ -1935,7 +1935,7 @@ protected:
+   /// in a trailing object after FunctionProtoType.
+   class FunctionTypeBitfields {
+     friend class FunctionProtoType;
+-    friend class FunctionType;
++    friend class FunctionType_clang;
+ 
+     LLVM_PREFERRED_TYPE(TypeBitfields)
+     unsigned : NumTypeBits;
+@@ -4276,7 +4276,7 @@ public:
+ 
+ /// FunctionType - C99 6.7.5.3 - Function Declarators.  This is the common base
+ /// class of FunctionNoProtoType and FunctionProtoType.
+-class FunctionType : public Type {
++class FunctionType_clang : public Type {
+   // The type returned by the function.
+   QualType ResultType;
+ 
+@@ -4388,7 +4388,7 @@ public:
+   // * AST read and write
+   // * Codegen
+   class ExtInfo {
+-    friend class FunctionType;
++    friend class FunctionType_clang;
+ 
+     // Feel free to rearrange or add bits, but if you go over 16, you'll need to
+     // adjust the Bits field below, and if you add bits, you'll need to adjust
+@@ -4584,7 +4584,7 @@ public:
+   };
+ 
+ protected:
+-  FunctionType(TypeClass tc, QualType res, QualType Canonical,
++  FunctionType_clang(TypeClass tc, QualType res, QualType Canonical,
+                TypeDependence Dependence, ExtInfo Info)
+       : Type(tc, Canonical, Dependence), ResultType(res) {
+     FunctionTypeBits.ExtInfo = Info.Bits;
+@@ -4636,11 +4636,11 @@ public:
+ 
+ /// Represents a K&R-style 'int foo()' function, which has
+ /// no information available about its arguments.
+-class FunctionNoProtoType : public FunctionType, public llvm::FoldingSetNode {
++class FunctionNoProtoType : public FunctionType_clang, public llvm::FoldingSetNode {
+   friend class ASTContext; // ASTContext creates these.
+ 
+   FunctionNoProtoType(QualType Result, QualType Canonical, ExtInfo Info)
+-      : FunctionType(FunctionNoProto, Result, Canonical,
++      : FunctionType_clang(FunctionNoProto, Result, Canonical,
+                      Result->getDependence() &
+                          ~(TypeDependence::DependentInstantiation |
+                            TypeDependence::UnexpandedPack),
+@@ -4964,13 +4964,13 @@ public:
+ /// which optional. For more information about the trailing objects see
+ /// the first comment inside FunctionProtoType.
+ class FunctionProtoType final
+-    : public FunctionType,
++    : public FunctionType_clang,
+       public llvm::FoldingSetNode,
+       private llvm::TrailingObjects<
+           FunctionProtoType, QualType, SourceLocation,
+-          FunctionType::FunctionTypeExtraBitfields,
+-          FunctionType::FunctionTypeArmAttributes, FunctionType::ExceptionType,
+-          Expr *, FunctionDecl *, FunctionType::ExtParameterInfo, Qualifiers,
++          FunctionType_clang::FunctionTypeExtraBitfields,
++          FunctionType_clang::FunctionTypeArmAttributes, FunctionType_clang::ExceptionType,
++          Expr *, FunctionDecl *, FunctionType_clang::ExtParameterInfo, Qualifiers,
+           FunctionEffect, EffectConditionExpr> {
+   friend class ASTContext; // ASTContext creates these.
+   friend TrailingObjects;
+@@ -5057,7 +5057,7 @@ public:
+   /// stored as such in FunctionProtoType but is used to group together
+   /// the various bits of extra information about a function prototype.
+   struct ExtProtoInfo {
+-    FunctionType::ExtInfo ExtInfo;
++    FunctionType_clang::ExtInfo ExtInfo;
+     unsigned Variadic : 1;
+     unsigned HasTrailingReturn : 1;
+     unsigned AArch64SMEAttributes : 8;
+@@ -7813,7 +7813,7 @@ inline bool QualType::isCanonicalAsParam() const {
+   if (T->isVariablyModifiedType() && T->hasSizedVLAType())
+     return false;
+ 
+-  return !isa<FunctionType>(T) &&
++  return !isa<FunctionType_clang>(T) &&
+          (!isa<ArrayType_clang>(T) || isa<ArrayParameterType>(T));
+ }
+ 
+@@ -7897,17 +7897,17 @@ inline bool QualType::hasNonTrivialToPrimitiveCopyCUnion() const {
+   return false;
+ }
+ 
+-inline FunctionType::ExtInfo getFunctionExtInfo(const Type &t) {
++inline FunctionType_clang::ExtInfo getFunctionExtInfo(const Type &t) {
+   if (const auto *PT = t.getAs<PointerType>()) {
+-    if (const auto *FT = PT->getPointeeType()->getAs<FunctionType>())
++    if (const auto *FT = PT->getPointeeType()->getAs<FunctionType_clang>())
+       return FT->getExtInfo();
+-  } else if (const auto *FT = t.getAs<FunctionType>())
++  } else if (const auto *FT = t.getAs<FunctionType_clang>())
+     return FT->getExtInfo();
+ 
+-  return FunctionType::ExtInfo();
++  return FunctionType_clang::ExtInfo();
+ }
+ 
+-inline FunctionType::ExtInfo getFunctionExtInfo(QualType t) {
++inline FunctionType_clang::ExtInfo getFunctionExtInfo(QualType t) {
+   return getFunctionExtInfo(*t);
+ }
+ 
+@@ -7994,7 +7994,7 @@ inline bool Type::isCompoundType() const {
+ }
+ 
+ inline bool Type::isFunctionType() const {
+-  return isa<FunctionType>(CanonicalType);
++  return isa<FunctionType_clang>(CanonicalType);
+ }
+ 
+ inline bool Type::isPointerType() const {
+diff --git a/src/clang/include/clang/AST/TypeLoc.h b/src/clang/include/clang/AST/TypeLoc.h
+index 810145c..f5695b1 100644
+--- a/src/clang/include/clang/AST/TypeLoc.h
++++ b/src/clang/include/clang/AST/TypeLoc.h
+@@ -1424,7 +1424,7 @@ struct FunctionLocInfo {
+ /// Wrapper for source info for functions.
+ class FunctionTypeLoc : public ConcreteTypeLoc<UnqualTypeLoc,
+                                                FunctionTypeLoc,
+-                                               FunctionType,
++                                               FunctionType_clang,
+                                                FunctionLocInfo> {
+   bool hasExceptionSpec() const {
+     if (auto *FPT = dyn_cast<FunctionProtoType>(getTypePtr())) {
+diff --git a/src/clang/include/clang/ASTMatchers/ASTMatchers.h b/src/clang/include/clang/ASTMatchers/ASTMatchers.h
+index fa6b73b..8e0d85f 100644
+--- a/src/clang/include/clang/ASTMatchers/ASTMatchers.h
++++ b/src/clang/include/clang/ASTMatchers/ASTMatchers.h
+@@ -7277,7 +7277,7 @@ AST_TYPE_TRAVERSE_MATCHER(hasUnderlyingType, getUnderlyingType,
+ /// \endcode
+ /// functionType()
+ ///   matches "int (*f)(int)" and the type of "g".
+-extern const AstTypeMatcher<FunctionType> functionType;
++extern const AstTypeMatcher<FunctionType_clang> functionType;
+ 
+ /// Matches \c FunctionProtoType nodes.
+ ///
+diff --git a/src/clang/include/clang/Analysis/RetainSummaryManager.h b/src/clang/include/clang/Analysis/RetainSummaryManager.h
+index 86865b9..7b99231 100644
+--- a/src/clang/include/clang/Analysis/RetainSummaryManager.h
++++ b/src/clang/include/clang/Analysis/RetainSummaryManager.h
+@@ -511,7 +511,7 @@ class RetainSummaryManager {
+   /// Free the OS object.
+   const RetainSummary *getOSSummaryFreeRule(const FunctionDecl *FD);
+ 
+-  const RetainSummary *getUnarySummary(const FunctionType* FT,
++  const RetainSummary *getUnarySummary(const FunctionType_clang* FT,
+                                        ArgEffectKind AE);
+ 
+   const RetainSummary *getCFSummaryCreateRule(const FunctionDecl *FD);
+@@ -611,7 +611,7 @@ class RetainSummaryManager {
+     const FunctionDecl *FD,
+     StringRef FName,
+     QualType RetTy,
+-    const FunctionType *FT,
++    const FunctionType_clang *FT,
+     bool &AllowAnnotations);
+ 
+   /// Apply the annotation of @c pd in function @c FD
+diff --git a/src/clang/include/clang/CodeGen/CGFunctionInfo.h b/src/clang/include/clang/CodeGen/CGFunctionInfo.h
+index 5921f75..65256e0 100644
+--- a/src/clang/include/clang/CodeGen/CGFunctionInfo.h
++++ b/src/clang/include/clang/CodeGen/CGFunctionInfo.h
+@@ -638,7 +638,7 @@ class CGFunctionInfo final
+ public:
+   static CGFunctionInfo *
+   create(unsigned llvmCC, bool instanceMethod, bool chainCall,
+-         bool delegateCall, const FunctionType::ExtInfo &extInfo,
++         bool delegateCall, const FunctionType_clang::ExtInfo &extInfo,
+          ArrayRef<ExtParameterInfo> paramInfos, CanQualType resultType,
+          ArrayRef<CanQualType> argTypes, RequiredArgs required);
+   void operator delete(void *p) { ::operator delete(p); }
+@@ -718,8 +718,8 @@ public:
+   bool getHasRegParm() const { return HasRegParm; }
+   unsigned getRegParm() const { return RegParm; }
+ 
+-  FunctionType::ExtInfo getExtInfo() const {
+-    return FunctionType::ExtInfo(isNoReturn(), getHasRegParm(), getRegParm(),
++  FunctionType_clang::ExtInfo getExtInfo() const {
++    return FunctionType_clang::ExtInfo(isNoReturn(), getHasRegParm(), getRegParm(),
+                                  getASTCallingConvention(), isReturnsRetained(),
+                                  isNoCallerSavedRegs(), isNoCfCheck(),
+                                  isCmseNSCall());
+@@ -788,7 +788,7 @@ public:
+   }
+   static void Profile(llvm::FoldingSetNodeID &ID, bool InstanceMethod,
+                       bool ChainCall, bool IsDelegateCall,
+-                      const FunctionType::ExtInfo &info,
++                      const FunctionType_clang::ExtInfo &info,
+                       ArrayRef<ExtParameterInfo> paramInfos,
+                       RequiredArgs required, CanQualType resultType,
+                       ArrayRef<CanQualType> argTypes) {
+diff --git a/src/clang/include/clang/CodeGen/CodeGenABITypes.h b/src/clang/include/clang/CodeGen/CodeGenABITypes.h
+index 9cbc5a8..9fbe383 100644
+--- a/src/clang/include/clang/CodeGen/CodeGenABITypes.h
++++ b/src/clang/include/clang/CodeGen/CodeGenABITypes.h
+@@ -78,7 +78,7 @@ const CGFunctionInfo &arrangeCXXMethodType(CodeGenModule &CGM,
+ const CGFunctionInfo &arrangeFreeFunctionCall(CodeGenModule &CGM,
+                                               CanQualType returnType,
+                                               ArrayRef<CanQualType> argTypes,
+-                                              FunctionType::ExtInfo info,
++                                              FunctionType_clang::ExtInfo info,
+                                               RequiredArgs args);
+ 
+ /// Returns the implicit arguments to add to a complete, non-delegating C++
+diff --git a/src/clang/include/clang/Sema/Attr.h b/src/clang/include/clang/Sema/Attr.h
+index 3f0b102..b9f7ecf 100644
+--- a/src/clang/include/clang/Sema/Attr.h
++++ b/src/clang/include/clang/Sema/Attr.h
+@@ -53,7 +53,7 @@ inline bool hasDeclarator(const Decl *D) {
+ /// information. This decl should have already passed
+ /// isFuncOrMethodForAttrSubject or isFunctionOrMethodOrBlockForAttrSubject.
+ inline bool hasFunctionProto(const Decl *D) {
+-  if (const FunctionType *FnTy = D->getFunctionType())
++  if (const FunctionType_clang *FnTy = D->getFunctionType())
+     return isa<FunctionProtoType>(FnTy);
+   return isa<ObjCMethodDecl>(D) || isa<BlockDecl>(D);
+ }
+@@ -62,7 +62,7 @@ inline bool hasFunctionProto(const Decl *D) {
+ /// parameters. It is an error to call this on a K&R function (use
+ /// hasFunctionProto first).
+ inline unsigned getFunctionOrMethodNumParams(const Decl *D) {
+-  if (const FunctionType *FnTy = D->getFunctionType())
++  if (const FunctionType_clang *FnTy = D->getFunctionType())
+     return cast<FunctionProtoType>(FnTy)->getNumParams();
+   if (const auto *BD = dyn_cast<BlockDecl>(D))
+     return BD->getNumParams();
+@@ -81,7 +81,7 @@ inline const ParmVarDecl *getFunctionOrMethodParam(const Decl *D,
+ }
+ 
+ inline QualType getFunctionOrMethodParamType(const Decl *D, unsigned Idx) {
+-  if (const FunctionType *FnTy = D->getFunctionType())
++  if (const FunctionType_clang *FnTy = D->getFunctionType())
+     return cast<FunctionProtoType>(FnTy)->getParamType(Idx);
+   if (const auto *BD = dyn_cast<BlockDecl>(D))
+     return BD->getParamDecl(Idx)->getType();
+@@ -96,7 +96,7 @@ inline SourceRange getFunctionOrMethodParamRange(const Decl *D, unsigned Idx) {
+ }
+ 
+ inline QualType getFunctionOrMethodResultType(const Decl *D) {
+-  if (const FunctionType *FnTy = D->getFunctionType())
++  if (const FunctionType_clang *FnTy = D->getFunctionType())
+     return FnTy->getReturnType();
+   return cast<ObjCMethodDecl>(D)->getReturnType();
+ }
+@@ -110,7 +110,7 @@ inline SourceRange getFunctionOrMethodResultSourceRange(const Decl *D) {
+ }
+ 
+ inline bool isFunctionOrMethodVariadic(const Decl *D) {
+-  if (const FunctionType *FnTy = D->getFunctionType())
++  if (const FunctionType_clang *FnTy = D->getFunctionType())
+     return cast<FunctionProtoType>(FnTy)->isVariadic();
+   if (const auto *BD = dyn_cast<BlockDecl>(D))
+     return BD->isVariadic();
+diff --git a/src/clang/include/clang/Sema/CodeCompleteConsumer.h b/src/clang/include/clang/Sema/CodeCompleteConsumer.h
+index 0924dc2..de1a81d 100644
+--- a/src/clang/include/clang/Sema/CodeCompleteConsumer.h
++++ b/src/clang/include/clang/Sema/CodeCompleteConsumer.h
+@@ -1061,7 +1061,7 @@ public:
+ 
+       /// The function type that describes the entity being called,
+       /// when Kind == CK_FunctionType.
+-      const FunctionType *Type;
++      const FunctionType_clang *Type;
+ 
+       /// The location of the function prototype that describes the entity being
+       /// called, when Kind == CK_FunctionProtoTypeLoc.
+@@ -1087,7 +1087,7 @@ public:
+       assert(FunctionTemplateDecl != nullptr);
+     }
+ 
+-    OverloadCandidate(const FunctionType *Type)
++    OverloadCandidate(const FunctionType_clang *Type)
+         : Kind(CK_FunctionType), Type(Type) {
+       assert(Type != nullptr);
+     }
+@@ -1120,7 +1120,7 @@ public:
+ 
+     /// Retrieve the function type of the entity, regardless of how the
+     /// function is stored.
+-    const FunctionType *getFunctionType() const;
++    const FunctionType_clang *getFunctionType() const;
+ 
+     /// Retrieve the function ProtoTypeLoc candidate.
+     /// This can be called for any Kind, but returns null for kinds
+diff --git a/src/clang/lib/AST/ASTContext.cpp b/src/clang/lib/AST/ASTContext.cpp
+index 7dccace..56ad1fc 100644
+--- a/src/clang/lib/AST/ASTContext.cpp
++++ b/src/clang/lib/AST/ASTContext.cpp
+@@ -3249,7 +3249,7 @@ static void encodeTypeForFunctionPointerAuth(const ASTContext &Ctx,
+     // FIXME: If we add a "custom discriminator" function type attribute we
+     // should encode functions as their discriminators.
+     OS << "F";
+-    const auto *FuncType = cast<FunctionType>(T);
++    const auto *FuncType = cast<FunctionType_clang>(T);
+     encodeTypeForFunctionPointerAuth(Ctx, OS, FuncType->getReturnType());
+     if (const auto *FPT = dyn_cast<FunctionProtoType>(FuncType)) {
+       for (QualType Param : FPT->param_types()) {
+@@ -3492,8 +3492,8 @@ QualType ASTContext::getCountAttributedType(
+   return QualType(CATy, 0);
+ }
+ 
+-const FunctionType *ASTContext::adjustFunctionType(const FunctionType *T,
+-                                                   FunctionType::ExtInfo Info) {
++const FunctionType_clang *ASTContext::adjustFunctionType(const FunctionType_clang *T,
++                                                   FunctionType_clang::ExtInfo Info) {
+   if (T->getExtInfo() == Info)
+     return T;
+ 
+@@ -3507,7 +3507,7 @@ const FunctionType *ASTContext::adjustFunctionType(const FunctionType *T,
+     Result = getFunctionType(FPT->getReturnType(), FPT->getParamTypes(), EPI);
+   }
+ 
+-  return cast<FunctionType>(Result.getTypePtr());
++  return cast<FunctionType_clang>(Result.getTypePtr());
+ }
+ 
+ void ASTContext::adjustDeducedFunctionResultType(FunctionDecl *FD,
+@@ -4691,7 +4691,7 @@ static bool isCanonicalResultType(QualType T) {
+ /// getFunctionNoProtoType - Return a K&R style C function type like 'int()'.
+ QualType
+ ASTContext::getFunctionNoProtoType(QualType ResultTy,
+-                                   const FunctionType::ExtInfo &Info) const {
++                                   const FunctionType_clang::ExtInfo &Info) const {
+   // FIXME: This assertion cannot be enabled (yet) because the ObjC rewriter
+   // functionality creates a function without a prototype regardless of
+   // language mode (so it makes them even in C++). Once the rewriter has been
+@@ -4899,8 +4899,8 @@ QualType ASTContext::getFunctionTypeInternal(
+   auto ESH = FunctionProtoType::getExceptionSpecSize(
+       EPI.ExceptionSpec.Type, EPI.ExceptionSpec.Exceptions.size());
+   size_t Size = FunctionProtoType::totalSizeToAlloc<
+-      QualType, SourceLocation, FunctionType::FunctionTypeExtraBitfields,
+-      FunctionType::FunctionTypeArmAttributes, FunctionType::ExceptionType,
++      QualType, SourceLocation, FunctionType_clang::FunctionTypeExtraBitfields,
++      FunctionType_clang::FunctionTypeArmAttributes, FunctionType_clang::ExceptionType,
+       Expr *, FunctionDecl *, FunctionProtoType::ExtParameterInfo, Qualifiers,
+       FunctionEffect, EffectConditionExpr>(
+       NumArgs, EPI.Variadic, EPI.requiresFunctionProtoTypeExtraBitfields(),
+@@ -6428,7 +6428,7 @@ CanQualType ASTContext::getCanonicalParamType(QualType T) const {
+     Result = getArrayParameterType(QualType(Ty, 0));
+   } else if (isa<ArrayType_clang>(Ty)) {
+     Result = getArrayDecayedType(QualType(Ty,0));
+-  } else if (isa<FunctionType>(Ty)) {
++  } else if (isa<FunctionType_clang>(Ty)) {
+     Result = getPointerType(QualType(Ty, 0));
+   } else {
+     Result = QualType(Ty, 0);
+@@ -8107,7 +8107,7 @@ std::string ASTContext::getObjCEncodingForBlock(const BlockExpr *Expr) const {
+   const BlockDecl *Decl = Expr->getBlockDecl();
+   QualType BlockTy =
+       Expr->getType()->castAs<BlockPointerType>()->getPointeeType();
+-  QualType BlockReturnTy = BlockTy->castAs<FunctionType>()->getReturnType();
++  QualType BlockReturnTy = BlockTy->castAs<FunctionType_clang>()->getReturnType();
+   // Encode result type.
+   if (getLangOpts().EncodeExtendedBlockSig)
+     getObjCEncodingForMethodParameter(Decl::OBJC_TQ_None, BlockReturnTy, S,
+@@ -8831,7 +8831,7 @@ void ASTContext::getObjCEncodingForTypeImpl(QualType T, std::string &S,
+     const auto *BT = T->castAs<BlockPointerType>();
+     S += "@?"; // Unlike a pointer-to-function, which is "^?".
+     if (Options.EncodeBlockParameters()) {
+-      const auto *FT = BT->getPointeeType()->castAs<FunctionType>();
++      const auto *FT = BT->getPointeeType()->castAs<FunctionType_clang>();
+ 
+       S += '<';
+       // Block return type
+@@ -10751,8 +10751,8 @@ QualType ASTContext::mergeFunctionTypes(QualType lhs, QualType rhs,
+                                         bool OfBlockPointer, bool Unqualified,
+                                         bool AllowCXX,
+                                         bool IsConditionalOperator) {
+-  const auto *lbase = lhs->castAs<FunctionType>();
+-  const auto *rbase = rhs->castAs<FunctionType>();
++  const auto *lbase = lhs->castAs<FunctionType_clang>();
++  const auto *rbase = rhs->castAs<FunctionType_clang>();
+   const auto *lproto = dyn_cast<FunctionProtoType>(lbase);
+   const auto *rproto = dyn_cast<FunctionProtoType>(rbase);
+   bool allLTypes = true;
+@@ -10793,8 +10793,8 @@ QualType ASTContext::mergeFunctionTypes(QualType lhs, QualType rhs,
+   // FIXME: should we error if lbase->getRegParmAttr() != 0 &&
+   //                           rbase->getRegParmAttr() != 0 &&
+   //                           lbase->getRegParmAttr() != rbase->getRegParmAttr()?
+-  FunctionType::ExtInfo lbaseInfo = lbase->getExtInfo();
+-  FunctionType::ExtInfo rbaseInfo = rbase->getExtInfo();
++  FunctionType_clang::ExtInfo lbaseInfo = lbase->getExtInfo();
++  FunctionType_clang::ExtInfo rbaseInfo = rbase->getExtInfo();
+ 
+   // Compatible functions must have compatible calling conventions
+   if (lbaseInfo.getCC() != rbaseInfo.getCC())
+@@ -10839,7 +10839,7 @@ QualType ASTContext::mergeFunctionTypes(QualType lhs, QualType rhs,
+   if (rbaseInfo.getNoReturn() != NoReturn)
+     allRTypes = false;
+ 
+-  FunctionType::ExtInfo einfo = lbaseInfo.withNoReturn(NoReturn);
++  FunctionType_clang::ExtInfo einfo = lbaseInfo.withNoReturn(NoReturn);
+ 
+   std::optional<FunctionEffectSet> MergedFX;
+ 
+@@ -11418,9 +11418,9 @@ QualType ASTContext::mergeObjCGCQualifiers(QualType LHS, QualType RHS) {
+     if (!LHSCan->isFunctionType())
+       return {};
+     QualType OldReturnType =
+-        cast<FunctionType>(RHSCan.getTypePtr())->getReturnType();
++        cast<FunctionType_clang>(RHSCan.getTypePtr())->getReturnType();
+     QualType NewReturnType =
+-        cast<FunctionType>(LHSCan.getTypePtr())->getReturnType();
++        cast<FunctionType_clang>(LHSCan.getTypePtr())->getReturnType();
+     QualType ResReturnType =
+       mergeObjCGCQualifiers(NewReturnType, OldReturnType);
+     if (ResReturnType.isNull())
+@@ -11428,7 +11428,7 @@ QualType ASTContext::mergeObjCGCQualifiers(QualType LHS, QualType RHS) {
+     if (ResReturnType == NewReturnType || ResReturnType == OldReturnType) {
+       // id foo(); ... __strong id foo(); or: __strong id foo(); ... id foo();
+       // In either case, use OldReturnType to build the new function type.
+-      const auto *F = LHS->castAs<FunctionType>();
++      const auto *F = LHS->castAs<FunctionType_clang>();
+       if (const auto *FPT = cast<FunctionProtoType>(F)) {
+         FunctionProtoType::ExtProtoInfo EPI = FPT->getExtProtoInfo();
+         EPI.ExtInfo = getFunctionExtInfo(LHS);
+@@ -12066,7 +12066,7 @@ QualType ASTContext::GetBuiltinType(unsigned Id,
+ 
+   bool Variadic = (TypeStr[0] == '.');
+ 
+-  FunctionType::ExtInfo EI(getDefaultCallingConvention(
++  FunctionType_clang::ExtInfo EI(getDefaultCallingConvention(
+       Variadic, /*IsCXXMethod=*/false, /*IsBuiltin=*/true));
+   if (BuiltinInfo.isNoReturn(Id)) EI = EI.withNoReturn(true);
+ 
+diff --git a/src/clang/lib/AST/ASTDiagnostic.cpp b/src/clang/lib/AST/ASTDiagnostic.cpp
+index 6c9f771..fb7830c 100644
+--- a/src/clang/lib/AST/ASTDiagnostic.cpp
++++ b/src/clang/lib/AST/ASTDiagnostic.cpp
+@@ -80,7 +80,7 @@ QualType clang::desugarForDiagnostic(ASTContext &Context, QualType QT,
+ 
+     // Desugar FunctionType if return type or any parameter type should be
+     // desugared. Preserve nullability attribute on desugared types.
+-    if (const FunctionType *FT = dyn_cast<FunctionType>(Ty)) {
++    if (const FunctionType_clang *FT = dyn_cast<FunctionType_clang>(Ty)) {
+       bool DesugarReturn = false;
+       QualType SugarRT = FT->getReturnType();
+       QualType RT = desugarForDiagnostic(Context, SugarRT, DesugarReturn);
+diff --git a/src/clang/lib/AST/ASTStructuralEquivalence.cpp b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+index 2265345..16ff722 100644
+--- a/src/clang/lib/AST/ASTStructuralEquivalence.cpp
++++ b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+@@ -747,8 +747,8 @@ static bool IsArrayStructurallyEquivalent(StructuralEquivalenceContext &Context,
+ /// is inspired by ASTContext::mergeFunctionTypes(), we compare calling
+ /// conventions bits but must not compare some other bits.
+ static bool IsStructurallyEquivalent(StructuralEquivalenceContext &Context,
+-                                     FunctionType::ExtInfo EI1,
+-                                     FunctionType::ExtInfo EI2) {
++                                     FunctionType_clang::ExtInfo EI1,
++                                     FunctionType_clang::ExtInfo EI2) {
+   // Compatible functions must have compatible calling conventions.
+   if (EI1.getCC() != EI2.getCC())
+     return false;
+@@ -1050,8 +1050,8 @@ static bool IsStructurallyEquivalent(StructuralEquivalenceContext &Context,
+   }
+ 
+   case Type::FunctionNoProto: {
+-    const auto *Function1 = cast<FunctionType>(T1);
+-    const auto *Function2 = cast<FunctionType>(T2);
++    const auto *Function1 = cast<FunctionType_clang>(T1);
++    const auto *Function2 = cast<FunctionType_clang>(T2);
+     if (!IsStructurallyEquivalent(Context, Function1->getReturnType(),
+                                   Function2->getReturnType()))
+       return false;
+diff --git a/src/clang/lib/AST/Decl.cpp b/src/clang/lib/AST/Decl.cpp
+index 947a6e2..2747358 100644
+--- a/src/clang/lib/AST/Decl.cpp
++++ b/src/clang/lib/AST/Decl.cpp
+@@ -1771,7 +1771,7 @@ void NamedDecl::printNestedNameSpecifier(raw_ostream &OS,
+     } else if (const auto *FD = dyn_cast<FunctionDecl>(DC)) {
+       const FunctionProtoType *FT = nullptr;
+       if (FD->hasWrittenPrototype())
+-        FT = dyn_cast<FunctionProtoType>(FD->getType()->castAs<FunctionType>());
++        FT = dyn_cast<FunctionProtoType>(FD->getType()->castAs<FunctionType_clang>());
+ 
+       OS << *FD << '(';
+       if (FT) {
+@@ -3519,7 +3519,7 @@ bool FunctionDecl::isNoReturn() const {
+       hasAttr<C11NoReturnAttr>())
+     return true;
+ 
+-  if (auto *FnTy = getType()->getAs<FunctionType>())
++  if (auto *FnTy = getType()->getAs<FunctionType_clang>())
+     return FnTy->getNoReturnAttr();
+ 
+   return false;
+@@ -5758,7 +5758,7 @@ bool clang::IsArmStreamingFunction(const FunctionDecl *FD,
+   if (const Type *Ty = FD->getType().getTypePtrOrNull())
+     if (const auto *FPT = Ty->getAs<FunctionProtoType>())
+       if (FPT->getAArch64SMEAttributes() &
+-          FunctionType::SME_PStateSMEnabledMask)
++          FunctionType_clang::SME_PStateSMEnabledMask)
+         return true;
+ 
+   return false;
+diff --git a/src/clang/lib/AST/DeclBase.cpp b/src/clang/lib/AST/DeclBase.cpp
+index 1f49981..fc71fca 100644
+--- a/src/clang/lib/AST/DeclBase.cpp
++++ b/src/clang/lib/AST/DeclBase.cpp
+@@ -1176,7 +1176,7 @@ int64_t Decl::getID() const {
+   return getASTContext().getAllocator().identifyKnownAlignedObject<Decl>(this);
+ }
+ 
+-const FunctionType *Decl::getFunctionType(bool BlocksToo) const {
++const FunctionType_clang *Decl::getFunctionType(bool BlocksToo) const {
+   QualType Ty;
+   if (isa<BindingDecl>(this))
+     return nullptr;
+@@ -1194,7 +1194,7 @@ const FunctionType *Decl::getFunctionType(bool BlocksToo) const {
+   else if (BlocksToo && Ty->isBlockPointerType())
+     Ty = Ty->castAs<BlockPointerType>()->getPointeeType();
+ 
+-  return Ty->getAs<FunctionType>();
++  return Ty->getAs<FunctionType_clang>();
+ }
+ 
+ bool Decl::isFunctionPointerType() const {
+diff --git a/src/clang/lib/AST/DeclCXX.cpp b/src/clang/lib/AST/DeclCXX.cpp
+index 01d3c07..e76e6d2 100644
+--- a/src/clang/lib/AST/DeclCXX.cpp
++++ b/src/clang/lib/AST/DeclCXX.cpp
+@@ -1644,7 +1644,7 @@ CXXMethodDecl *CXXRecordDecl::getLambdaCallOperator() const {
+ 
+ CXXMethodDecl* CXXRecordDecl::getLambdaStaticInvoker() const {
+   CXXMethodDecl *CallOp = getLambdaCallOperator();
+-  CallingConv_clang CC = CallOp->getType()->castAs<FunctionType>()->getCallConv();
++  CallingConv_clang CC = CallOp->getType()->castAs<FunctionType_clang>()->getCallConv();
+   return getLambdaStaticInvoker(CC);
+ }
+ 
+@@ -1669,7 +1669,7 @@ CXXMethodDecl *CXXRecordDecl::getLambdaStaticInvoker(CallingConv_clang CC) const
+ 
+   for (NamedDecl *ND : Invoker) {
+     const auto *FTy =
+-        cast<ValueDecl>(ND->getAsFunction())->getType()->castAs<FunctionType>();
++        cast<ValueDecl>(ND->getAsFunction())->getType()->castAs<FunctionType_clang>();
+     if (FTy->getCallConv() == CC)
+       return getInvokerAsMethod(ND);
+   }
+diff --git a/src/clang/lib/AST/DeclPrinter.cpp b/src/clang/lib/AST/DeclPrinter.cpp
+index e8c75f7..e32b59a 100644
+--- a/src/clang/lib/AST/DeclPrinter.cpp
++++ b/src/clang/lib/AST/DeclPrinter.cpp
+@@ -164,7 +164,7 @@ static QualType GetBaseType(QualType T) {
+       BaseType = BPy->getPointeeType();
+     else if (const ArrayType_clang *ATy = dyn_cast<ArrayType_clang>(BaseType))
+       BaseType = ATy->getElementType();
+-    else if (const FunctionType *FTy = BaseType->getAs<FunctionType>())
++    else if (const FunctionType_clang *FTy = BaseType->getAs<FunctionType_clang>())
+       BaseType = FTy->getReturnType();
+     else if (const VectorType *VTy = BaseType->getAs<VectorType>())
+       BaseType = VTy->getElementType();
+@@ -719,7 +719,7 @@ void DeclPrinter::VisitFunctionDecl(FunctionDecl *D) {
+     Ty = PT->getInnerType();
+   }
+ 
+-  if (const FunctionType *AFT = Ty->getAs<FunctionType>()) {
++  if (const FunctionType_clang *AFT = Ty->getAs<FunctionType_clang>()) {
+     const FunctionProtoType *FT = nullptr;
+     if (D->hasWrittenPrototype())
+       FT = dyn_cast<FunctionProtoType>(AFT);
+diff --git a/src/clang/lib/AST/Expr.cpp b/src/clang/lib/AST/Expr.cpp
+index 386b779..5b60864 100644
+--- a/src/clang/lib/AST/Expr.cpp
++++ b/src/clang/lib/AST/Expr.cpp
+@@ -775,7 +775,7 @@ std::string PredefinedExpr::ComputeName(PredefinedIdentKind IK,
+     const FunctionDecl *Decl = FD;
+     if (const FunctionDecl* Pattern = FD->getTemplateInstantiationPattern())
+       Decl = Pattern;
+-    const FunctionType *AFT = Decl->getType()->getAs<FunctionType>();
++    const FunctionType_clang *AFT = Decl->getType()->getAs<FunctionType_clang>();
+     const FunctionProtoType *FT = nullptr;
+     if (FD->hasWrittenPrototype())
+       FT = dyn_cast<FunctionProtoType>(AFT);
+@@ -1613,7 +1613,7 @@ QualType CallExpr::getCallReturnType(const ASTContext &Ctx) const {
+     return Ctx.DependentTy;
+   }
+ 
+-  const FunctionType *FnType = CalleeType->castAs<FunctionType>();
++  const FunctionType_clang *FnType = CalleeType->castAs<FunctionType_clang>();
+   return FnType->getReturnType();
+ }
+ 
+diff --git a/src/clang/lib/AST/ItaniumMangle.cpp b/src/clang/lib/AST/ItaniumMangle.cpp
+index d742cbd..dfd25d5 100644
+--- a/src/clang/lib/AST/ItaniumMangle.cpp
++++ b/src/clang/lib/AST/ItaniumMangle.cpp
+@@ -574,7 +574,7 @@ private:
+   void mangleType(TemplateName);
+   static StringRef getCallingConvQualifierName(CallingConv_clang CC);
+   void mangleExtParameterInfo(FunctionProtoType::ExtParameterInfo info);
+-  void mangleExtFunctionInfo(const FunctionType *T);
++  void mangleExtFunctionInfo(const FunctionType_clang *T);
+   void mangleBareFunctionType(const FunctionProtoType *T, bool MangleReturnType,
+                               const FunctionDecl *FD = nullptr);
+   void mangleNeonVectorType(const VectorType *T);
+@@ -1537,7 +1537,7 @@ void CXXNameMangler::mangleUnqualifiedName(
+         Out << 'L';
+ 
+       bool IsRegCall = FD &&
+-                       FD->getType()->castAs<FunctionType>()->getCallConv() ==
++                       FD->getType()->castAs<FunctionType_clang>()->getCallConv() ==
+                            clang::CC_X86RegCall;
+       bool IsDeviceStub =
+           FD && FD->hasAttr<CUDAGlobalAttr>() &&
+@@ -3479,9 +3479,9 @@ StringRef CXXNameMangler::getCallingConvQualifierName(CallingConv_clang CC) {
+   llvm_unreachable("bad calling convention");
+ }
+ 
+-void CXXNameMangler::mangleExtFunctionInfo(const FunctionType *T) {
++void CXXNameMangler::mangleExtFunctionInfo(const FunctionType_clang *T) {
+   // Fast path.
+-  if (T->getExtInfo() == FunctionType::ExtInfo())
++  if (T->getExtInfo() == FunctionType_clang::ExtInfo())
+     return;
+ 
+   // Vendor-specific qualifiers are emitted in reverse alphabetical order.
+@@ -6970,7 +6970,7 @@ CXXNameMangler::makeFunctionReturnTypeTags(const FunctionDecl *FD) {
+   TrackReturnTypeTags.disableDerivedAbiTags();
+ 
+   const FunctionProtoType *Proto =
+-      cast<FunctionProtoType>(FD->getType()->getAs<FunctionType>());
++      cast<FunctionProtoType>(FD->getType()->getAs<FunctionType_clang>());
+   FunctionTypeDepthState saved = TrackReturnTypeTags.FunctionTypeDepth.push();
+   TrackReturnTypeTags.FunctionTypeDepth.enterResultType();
+   TrackReturnTypeTags.mangleType(Proto->getReturnType());
+diff --git a/src/clang/lib/AST/JSONNodeDumper.cpp b/src/clang/lib/AST/JSONNodeDumper.cpp
+index 22bc77a..608c2dc 100644
+--- a/src/clang/lib/AST/JSONNodeDumper.cpp
++++ b/src/clang/lib/AST/JSONNodeDumper.cpp
+@@ -612,13 +612,13 @@ void JSONNodeDumper::VisitUsingType(const UsingType *TT) {
+     JOS.attribute("type", createQualType(TT->desugar()));
+ }
+ 
+-void JSONNodeDumper::VisitFunctionType(const FunctionType *T) {
+-  FunctionType::ExtInfo E = T->getExtInfo();
++void JSONNodeDumper::VisitFunctionType(const FunctionType_clang *T) {
++  FunctionType_clang::ExtInfo E = T->getExtInfo();
+   attributeOnlyIfTrue("noreturn", E.getNoReturn());
+   attributeOnlyIfTrue("producesResult", E.getProducesResult());
+   if (E.getHasRegParm())
+     JOS.attribute("regParm", E.getRegParm());
+-  JOS.attribute("cc", FunctionType::getNameForCallConv(E.getCC()));
++  JOS.attribute("cc", FunctionType_clang::getNameForCallConv(E.getCC()));
+ }
+ 
+ void JSONNodeDumper::VisitFunctionProtoType(const FunctionProtoType *T) {
+diff --git a/src/clang/lib/AST/Mangle.cpp b/src/clang/lib/AST/Mangle.cpp
+index cc7dfb9..517c35e 100644
+--- a/src/clang/lib/AST/Mangle.cpp
++++ b/src/clang/lib/AST/Mangle.cpp
+@@ -87,7 +87,7 @@ static CCMangling getCallingConvMangling(const ASTContext &Context,
+     return CCM_Other;
+   QualType T = FD->getType();
+ 
+-  const FunctionType *FT = T->castAs<FunctionType>();
++  const FunctionType_clang *FT = T->castAs<FunctionType_clang>();
+ 
+   CallingConv_clang CC = FT->getCallConv();
+   switch (CC) {
+@@ -213,7 +213,7 @@ void MangleContext::mangleName(GlobalDecl GD, raw_ostream &Out) {
+     mangleCXXName(GD, Out);
+ 
+   const FunctionDecl *FD = cast<FunctionDecl>(D);
+-  const FunctionType *FT = FD->getType()->castAs<FunctionType>();
++  const FunctionType_clang *FT = FD->getType()->castAs<FunctionType_clang>();
+   const FunctionProtoType *Proto = dyn_cast<FunctionProtoType>(FT);
+   if (CC == CCM_Vector)
+     Out << '@';
+diff --git a/src/clang/lib/AST/MicrosoftMangle.cpp b/src/clang/lib/AST/MicrosoftMangle.cpp
+index 8c5ea7b..ae607ef 100644
+--- a/src/clang/lib/AST/MicrosoftMangle.cpp
++++ b/src/clang/lib/AST/MicrosoftMangle.cpp
+@@ -397,7 +397,7 @@ public:
+   void mangleAddressSpaceType(QualType T, Qualifiers Quals, SourceRange Range);
+   void mangleType(QualType T, SourceRange Range,
+                   QualifierMangleMode QMM = QMM_Mangle);
+-  void mangleFunctionType(const FunctionType *T,
++  void mangleFunctionType(const FunctionType_clang *T,
+                           const FunctionDecl *D = nullptr,
+                           bool ForceThisQuals = false,
+                           bool MangleExceptionSpec = true);
+@@ -454,7 +454,7 @@ private:
+   void mangleArrayType(const ArrayType_clang *T);
+   void mangleFunctionClass(const FunctionDecl *FD);
+   void mangleCallingConvention(CallingConv_clang CC, SourceRange Range);
+-  void mangleCallingConvention(const FunctionType *T, SourceRange Range);
++  void mangleCallingConvention(const FunctionType_clang *T, SourceRange Range);
+   void mangleIntegerLiteral(const llvm::APSInt &Number,
+                             const NonTypeTemplateParmDecl *PD = nullptr,
+                             QualType TemplateArgType = QualType());
+@@ -2484,7 +2484,7 @@ void MicrosoftCXXNameMangler::mangleType(QualType T, SourceRange Range,
+       Quals = Quals.withoutObjCLifetime();
+     break;
+   case QMM_Mangle:
+-    if (const FunctionType *FT = dyn_cast<FunctionType>(T)) {
++    if (const FunctionType_clang *FT = dyn_cast<FunctionType_clang>(T)) {
+       Out << '6';
+       mangleFunctionType(FT);
+       return;
+@@ -2770,7 +2770,7 @@ void MicrosoftCXXNameMangler::mangleType(const FunctionNoProtoType *T,
+   mangleFunctionType(T);
+ }
+ 
+-void MicrosoftCXXNameMangler::mangleFunctionType(const FunctionType *T,
++void MicrosoftCXXNameMangler::mangleFunctionType(const FunctionType_clang *T,
+                                                  const FunctionDecl *D,
+                                                  bool ForceThisQuals,
+                                                  bool MangleExceptionSpec) {
+@@ -3067,7 +3067,7 @@ void MicrosoftCXXNameMangler::mangleCallingConvention(CallingConv_clang CC,
+       DiagnosticsEngine::Error, "cannot mangle this calling convention yet");
+   Diags.Report(Range.getBegin(), DiagID) << Range;
+ }
+-void MicrosoftCXXNameMangler::mangleCallingConvention(const FunctionType *T,
++void MicrosoftCXXNameMangler::mangleCallingConvention(const FunctionType_clang *T,
+                                                       SourceRange Range) {
+   mangleCallingConvention(T->getCallConv(), Range);
+ }
+diff --git a/src/clang/lib/AST/ODRHash.cpp b/src/clang/lib/AST/ODRHash.cpp
+index 1b5a432..e2e00d5 100644
+--- a/src/clang/lib/AST/ODRHash.cpp
++++ b/src/clang/lib/AST/ODRHash.cpp
+@@ -1041,7 +1041,7 @@ public:
+     VisitType(T);
+   }
+ 
+-  void VisitFunctionType(const FunctionType *T) {
++  void VisitFunctionType(const FunctionType_clang *T) {
+     AddQualType(T->getReturnType());
+     T->getExtInfo().Profile(ID);
+     Hash.AddBoolean(T->isConst());
+diff --git a/src/clang/lib/AST/StmtPrinter.cpp b/src/clang/lib/AST/StmtPrinter.cpp
+index df74fa4..1ab0633 100644
+--- a/src/clang/lib/AST/StmtPrinter.cpp
++++ b/src/clang/lib/AST/StmtPrinter.cpp
+@@ -2748,7 +2748,7 @@ void StmtPrinter::VisitBlockExpr(BlockExpr *Node) {
+   BlockDecl *BD = Node->getBlockDecl();
+   OS << "^";
+ 
+-  const FunctionType *AFT = Node->getFunctionType();
++  const FunctionType_clang *AFT = Node->getFunctionType();
+ 
+   if (isa<FunctionNoProtoType>(AFT)) {
+     OS << "()";
+diff --git a/src/clang/lib/AST/TextNodeDumper.cpp b/src/clang/lib/AST/TextNodeDumper.cpp
+index 34faa02..af3d6f4 100644
+--- a/src/clang/lib/AST/TextNodeDumper.cpp
++++ b/src/clang/lib/AST/TextNodeDumper.cpp
+@@ -1865,7 +1865,7 @@ void TextNodeDumper::VisitVectorType(const VectorType *T) {
+   OS << " " << T->getNumElements();
+ }
+ 
+-void TextNodeDumper::VisitFunctionType(const FunctionType *T) {
++void TextNodeDumper::VisitFunctionType(const FunctionType_clang *T) {
+   auto EI = T->getExtInfo();
+   if (EI.getNoReturn())
+     OS << " noreturn";
+@@ -1873,7 +1873,7 @@ void TextNodeDumper::VisitFunctionType(const FunctionType *T) {
+     OS << " produces_result";
+   if (EI.getHasRegParm())
+     OS << " regparm " << EI.getRegParm();
+-  OS << " " << FunctionType::getNameForCallConv(EI.getCC());
++  OS << " " << FunctionType_clang::getNameForCallConv(EI.getCC());
+ }
+ 
+ void TextNodeDumper::VisitFunctionProtoType(const FunctionProtoType *T) {
+diff --git a/src/clang/lib/AST/Type.cpp b/src/clang/lib/AST/Type.cpp
+index 6df08ac..78210be 100644
+--- a/src/clang/lib/AST/Type.cpp
++++ b/src/clang/lib/AST/Type.cpp
+@@ -1400,7 +1400,7 @@ struct SubstObjCTypeArgsVisitor
+     llvm_unreachable("Unexpected ObjCSubstitutionContext!");
+   }
+ 
+-  QualType VisitFunctionType(const FunctionType *funcType) {
++  QualType VisitFunctionType(const FunctionType_clang *funcType) {
+     // If we have a function type, update the substitution context
+     // appropriately.
+ 
+@@ -1981,7 +1981,7 @@ namespace {
+       return VisitFunctionType(T);
+     }
+ 
+-    Type *VisitFunctionType(const FunctionType *T) {
++    Type *VisitFunctionType(const FunctionType_clang *T) {
+       return Visit(T->getReturnType());
+     }
+ 
+@@ -2014,7 +2014,7 @@ DeducedType *Type::getContainedDeducedType() const {
+ }
+ 
+ bool Type::hasAutoForTrailingReturnType() const {
+-  return isa_and_nonnull<FunctionType>(
++  return isa_and_nonnull<FunctionType_clang>(
+       GetContainedDeducedTypeVisitor(true).Visit(this));
+ }
+ 
+@@ -3482,7 +3482,7 @@ QualType QualType::getNonLValueExprType(const ASTContext &Context) const {
+   return *this;
+ }
+ 
+-StringRef FunctionType::getNameForCallConv(CallingConv_clang CC) {
++StringRef FunctionType_clang::getNameForCallConv(CallingConv_clang CC) {
+   switch (CC) {
+   case CC_C: return "cdecl";
+   case CC_X86StdCall: return "stdcall";
+@@ -3525,7 +3525,7 @@ void FunctionProtoType::ExceptionSpecInfo::instantiate() {
+ FunctionProtoType::FunctionProtoType(QualType result, ArrayRef<QualType> params,
+                                      QualType canonical,
+                                      const ExtProtoInfo &epi)
+-    : FunctionType(FunctionProto, result, canonical, result->getDependence(),
++    : FunctionType_clang(FunctionProto, result, canonical, result->getDependence(),
+                    epi.ExtInfo) {
+   FunctionTypeBits.FastTypeQuals = epi.TypeQuals.getFastQualifiers();
+   FunctionTypeBits.RefQualifier = epi.RefQualifier;
+@@ -4546,7 +4546,7 @@ static CachedProperties computeCachedProperties(const Type *T) {
+   case Type::ConstantMatrix:
+     return Cache::get(cast<ConstantMatrixType>(T)->getElementType());
+   case Type::FunctionNoProto:
+-    return Cache::get(cast<FunctionType>(T)->getReturnType());
++    return Cache::get(cast<FunctionType_clang>(T)->getReturnType());
+   case Type::FunctionProto: {
+     const auto *FPT = cast<FunctionProtoType>(T);
+     CachedProperties result = Cache::get(FPT->getReturnType());
+@@ -4636,7 +4636,7 @@ LinkageInfo LinkageComputer::computeTypeLinkageInfo(const Type *T) {
+     return computeTypeLinkageInfo(
+         cast<ConstantMatrixType>(T)->getElementType());
+   case Type::FunctionNoProto:
+-    return computeTypeLinkageInfo(cast<FunctionType>(T)->getReturnType());
++    return computeTypeLinkageInfo(cast<FunctionType_clang>(T)->getReturnType());
+   case Type::FunctionProto: {
+     const auto *FPT = cast<FunctionProtoType>(T);
+     LinkageInfo LV = computeTypeLinkageInfo(FPT->getReturnType());
+diff --git a/src/clang/lib/AST/TypePrinter.cpp b/src/clang/lib/AST/TypePrinter.cpp
+index 50460ab..89394c9 100644
+--- a/src/clang/lib/AST/TypePrinter.cpp
++++ b/src/clang/lib/AST/TypePrinter.cpp
+@@ -135,7 +135,7 @@ public:
+   void AppendScope(DeclContext *DC, raw_ostream &OS,
+                    DeclarationName NameInScope);
+   void printTag(TagDecl *T, raw_ostream &OS);
+-  void printFunctionAfter(const FunctionType::ExtInfo &Info, raw_ostream &OS);
++  void printFunctionAfter(const FunctionType_clang::ExtInfo &Info, raw_ostream &OS);
+ #define ABSTRACT_TYPE(CLASS, PARENT)
+ #define TYPE(CLASS, PARENT)                                                    \
+   void print##CLASS##Before(const CLANG_NODE_NAME(CLASS##Type) *T, raw_ostream &OS);            \
+@@ -973,28 +973,28 @@ void TypePrinter::printFunctionProtoAfter(const FunctionProtoType *T,
+ 
+   OS << ')';
+ 
+-  FunctionType::ExtInfo Info = T->getExtInfo();
++  FunctionType_clang::ExtInfo Info = T->getExtInfo();
+   unsigned SMEBits = T->getAArch64SMEAttributes();
+ 
+-  if (SMEBits & FunctionType::SME_PStateSMCompatibleMask)
++  if (SMEBits & FunctionType_clang::SME_PStateSMCompatibleMask)
+     OS << " __arm_streaming_compatible";
+-  if (SMEBits & FunctionType::SME_PStateSMEnabledMask)
++  if (SMEBits & FunctionType_clang::SME_PStateSMEnabledMask)
+     OS << " __arm_streaming";
+-  if (FunctionType::getArmZAState(SMEBits) == FunctionType::ARM_Preserves)
++  if (FunctionType_clang::getArmZAState(SMEBits) == FunctionType_clang::ARM_Preserves)
+     OS << " __arm_preserves(\"za\")";
+-  if (FunctionType::getArmZAState(SMEBits) == FunctionType::ARM_In)
++  if (FunctionType_clang::getArmZAState(SMEBits) == FunctionType_clang::ARM_In)
+     OS << " __arm_in(\"za\")";
+-  if (FunctionType::getArmZAState(SMEBits) == FunctionType::ARM_Out)
++  if (FunctionType_clang::getArmZAState(SMEBits) == FunctionType_clang::ARM_Out)
+     OS << " __arm_out(\"za\")";
+-  if (FunctionType::getArmZAState(SMEBits) == FunctionType::ARM_InOut)
++  if (FunctionType_clang::getArmZAState(SMEBits) == FunctionType_clang::ARM_InOut)
+     OS << " __arm_inout(\"za\")";
+-  if (FunctionType::getArmZT0State(SMEBits) == FunctionType::ARM_Preserves)
++  if (FunctionType_clang::getArmZT0State(SMEBits) == FunctionType_clang::ARM_Preserves)
+     OS << " __arm_preserves(\"zt0\")";
+-  if (FunctionType::getArmZT0State(SMEBits) == FunctionType::ARM_In)
++  if (FunctionType_clang::getArmZT0State(SMEBits) == FunctionType_clang::ARM_In)
+     OS << " __arm_in(\"zt0\")";
+-  if (FunctionType::getArmZT0State(SMEBits) == FunctionType::ARM_Out)
++  if (FunctionType_clang::getArmZT0State(SMEBits) == FunctionType_clang::ARM_Out)
+     OS << " __arm_out(\"zt0\")";
+-  if (FunctionType::getArmZT0State(SMEBits) == FunctionType::ARM_InOut)
++  if (FunctionType_clang::getArmZT0State(SMEBits) == FunctionType_clang::ARM_InOut)
+     OS << " __arm_inout(\"zt0\")";
+ 
+   printFunctionAfter(Info, OS);
+@@ -1034,7 +1034,7 @@ void TypePrinter::printFunctionProtoAfter(const FunctionProtoType *T,
+     printAfter(T->getReturnType(), OS);
+ }
+ 
+-void TypePrinter::printFunctionAfter(const FunctionType::ExtInfo &Info,
++void TypePrinter::printFunctionAfter(const FunctionType_clang::ExtInfo &Info,
+                                      raw_ostream &OS) {
+   if (!InsideCCAttribute) {
+     switch (Info.getCC()) {
+@@ -1713,7 +1713,7 @@ void TypePrinter::printElaboratedAfter(const ElaboratedType *T,
+ }
+ 
+ void TypePrinter::printParenBefore(const ParenType *T, raw_ostream &OS) {
+-  if (!HasEmptyPlaceHolder && !isa<FunctionType>(T->getInnerType())) {
++  if (!HasEmptyPlaceHolder && !isa<FunctionType_clang>(T->getInnerType())) {
+     printBefore(T->getInnerType(), OS);
+     OS << '(';
+   } else
+@@ -1721,7 +1721,7 @@ void TypePrinter::printParenBefore(const ParenType *T, raw_ostream &OS) {
+ }
+ 
+ void TypePrinter::printParenAfter(const ParenType *T, raw_ostream &OS) {
+-  if (!HasEmptyPlaceHolder && !isa<FunctionType>(T->getInnerType())) {
++  if (!HasEmptyPlaceHolder && !isa<FunctionType_clang>(T->getInnerType())) {
+     OS << ')';
+     printAfter(T->getInnerType(), OS);
+   } else
+@@ -1877,7 +1877,7 @@ void TypePrinter::printAttributedAfter(const AttributedType *T,
+ 
+   // Don't print ns_returns_retained unless it had an effect.
+   if (T->getAttrKind() == attr::NSReturnsRetained &&
+-      !T->getEquivalentType()->castAs<FunctionType>()
++      !T->getEquivalentType()->castAs<FunctionType_clang>()
+                              ->getExtInfo().getProducesResult())
+     return;
+ 
+@@ -1989,7 +1989,7 @@ void TypePrinter::printAttributedAfter(const AttributedType *T,
+    QualType t = T->getEquivalentType();
+    while (!t->isFunctionType())
+      t = t->getPointeeType();
+-   OS << (t->castAs<FunctionType>()->getCallConv() == CC_AAPCS ?
++   OS << (t->castAs<FunctionType_clang>()->getCallConv() == CC_AAPCS ?
+          "\"aapcs\"" : "\"aapcs-vfp\"");
+    OS << ')';
+    break;
+diff --git a/src/clang/lib/AST/VTableBuilder.cpp b/src/clang/lib/AST/VTableBuilder.cpp
+index e941c3b..9145cce 100644
+--- a/src/clang/lib/AST/VTableBuilder.cpp
++++ b/src/clang/lib/AST/VTableBuilder.cpp
+@@ -271,8 +271,8 @@ static BaseOffset
+ ComputeReturnAdjustmentBaseOffset(ASTContext &Context,
+                                   const CXXMethodDecl *DerivedMD,
+                                   const CXXMethodDecl *BaseMD) {
+-  const auto *BaseFT = BaseMD->getType()->castAs<FunctionType>();
+-  const auto *DerivedFT = DerivedMD->getType()->castAs<FunctionType>();
++  const auto *BaseFT = BaseMD->getType()->castAs<FunctionType_clang>();
++  const auto *DerivedFT = DerivedMD->getType()->castAs<FunctionType_clang>();
+ 
+   // Canonicalize the return types.
+   CanQualType CanDerivedReturnType =
+diff --git a/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp b/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
+index e316c89..bfc795c 100644
+--- a/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
++++ b/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
+@@ -1055,7 +1055,7 @@ const AstTypeMatcher<VariableArrayType> variableArrayType;
+ const AstTypeMatcher<AtomicType> atomicType;
+ const AstTypeMatcher<AutoType> autoType;
+ const AstTypeMatcher<DecltypeType> decltypeType;
+-const AstTypeMatcher<FunctionType> functionType;
++const AstTypeMatcher<FunctionType_clang> functionType;
+ const AstTypeMatcher<FunctionProtoType> functionProtoType;
+ const AstTypeMatcher<ParenType> parenType;
+ const AstTypeMatcher<BlockPointerType> blockPointerType;
+diff --git a/src/clang/lib/Analysis/BodyFarm.cpp b/src/clang/lib/Analysis/BodyFarm.cpp
+index 94a9a0b..ce3b722 100644
+--- a/src/clang/lib/Analysis/BodyFarm.cpp
++++ b/src/clang/lib/Analysis/BodyFarm.cpp
+@@ -322,7 +322,7 @@ static Stmt *create_std_move_forward(ASTContext &C, const FunctionDecl *D) {
+ 
+   ASTMaker M(C);
+ 
+-  QualType ReturnType = D->getType()->castAs<FunctionType>()->getReturnType();
++  QualType ReturnType = D->getType()->castAs<FunctionType_clang>()->getReturnType();
+   Expr *Param = M.makeDeclRefExpr(D->getParamDecl(0));
+   Expr *Cast = M.makeReferenceCast(Param, ReturnType);
+   return M.makeReturn(Cast);
+diff --git a/src/clang/lib/Analysis/CFG.cpp b/src/clang/lib/Analysis/CFG.cpp
+index 28ff2dd..a16ceee 100644
+--- a/src/clang/lib/Analysis/CFG.cpp
++++ b/src/clang/lib/Analysis/CFG.cpp
+@@ -2681,7 +2681,7 @@ static bool CanThrow(Expr *E, ASTContext &Ctx) {
+   if (Ty->isFunctionPointerType() || Ty->isBlockPointerType())
+     Ty = Ty->getPointeeType();
+ 
+-  const FunctionType *FT = Ty->getAs<FunctionType>();
++  const FunctionType_clang *FT = Ty->getAs<FunctionType_clang>();
+   if (FT) {
+     if (const FunctionProtoType *Proto = dyn_cast<FunctionProtoType>(FT))
+       if (!isUnresolvedExceptionSpec(Proto->getExceptionSpecType()) &&
+diff --git a/src/clang/lib/Analysis/CalledOnceCheck.cpp b/src/clang/lib/Analysis/CalledOnceCheck.cpp
+index 9556329..34feb24 100644
+--- a/src/clang/lib/Analysis/CalledOnceCheck.cpp
++++ b/src/clang/lib/Analysis/CalledOnceCheck.cpp
+@@ -986,7 +986,7 @@ private:
+ 
+     QualType BlockType = Ty->castAs<BlockPointerType>()->getPointeeType();
+     // Completion handlers should have a block type with void return type.
+-    return BlockType->castAs<FunctionType>()->getReturnType()->isVoidType();
++    return BlockType->castAs<FunctionType_clang>()->getReturnType()->isVoidType();
+   }
+ 
+   /// Return true if the only parameter of the function is conventional.
+diff --git a/src/clang/lib/Analysis/IssueHash.cpp b/src/clang/lib/Analysis/IssueHash.cpp
+index 4d56e77..ab8ee78 100644
+--- a/src/clang/lib/Analysis/IssueHash.cpp
++++ b/src/clang/lib/Analysis/IssueHash.cpp
+@@ -57,7 +57,7 @@ static std::string GetSignature(const FunctionDecl *Target) {
+   Signature.append(")");
+ 
+   const auto *TargetT =
+-      llvm::dyn_cast_or_null<FunctionType>(Target->getType().getTypePtr());
++      llvm::dyn_cast_or_null<FunctionType_clang>(Target->getType().getTypePtr());
+ 
+   if (!TargetT || !isa<CXXMethodDecl>(Target))
+     return Signature;
+diff --git a/src/clang/lib/Analysis/RetainSummaryManager.cpp b/src/clang/lib/Analysis/RetainSummaryManager.cpp
+index 8d279d9..dbc55f7 100644
+--- a/src/clang/lib/Analysis/RetainSummaryManager.cpp
++++ b/src/clang/lib/Analysis/RetainSummaryManager.cpp
+@@ -294,7 +294,7 @@ const RetainSummary *RetainSummaryManager::getSummaryForObjCOrCFObject(
+     const FunctionDecl *FD,
+     StringRef FName,
+     QualType RetTy,
+-    const FunctionType *FT,
++    const FunctionType_clang *FT,
+     bool &AllowAnnotations) {
+ 
+   ArgEffects ScratchArgs(AF.getEmptyMap());
+@@ -509,7 +509,7 @@ RetainSummaryManager::generateSummary(const FunctionDecl *FD,
+   FName = FName.substr(FName.find_first_not_of('_'));
+ 
+   // Inspect the result type. Strip away any typedefs.
+-  const auto *FT = FD->getType()->castAs<FunctionType>();
++  const auto *FT = FD->getType()->castAs<FunctionType_clang>();
+   QualType RetTy = FT->getReturnType();
+ 
+   if (TrackOSObjects)
+@@ -782,7 +782,7 @@ RetainSummaryManager::canEval(const CallExpr *CE, const FunctionDecl *FD,
+ }
+ 
+ const RetainSummary *
+-RetainSummaryManager::getUnarySummary(const FunctionType* FT,
++RetainSummaryManager::getUnarySummary(const FunctionType_clang* FT,
+                                       ArgEffectKind AE) {
+ 
+   // Unary functions have no arg effects by definition.
+diff --git a/src/clang/lib/CodeGen/CGBlocks.cpp b/src/clang/lib/CodeGen/CGBlocks.cpp
+index 066139b..34e26ad 100644
+--- a/src/clang/lib/CodeGen/CGBlocks.cpp
++++ b/src/clang/lib/CodeGen/CGBlocks.cpp
+@@ -1212,7 +1212,7 @@ RValue CodeGenFunction::EmitBlockCallExpr(const CallExpr *E,
+     Func = Builder.CreateAlignedLoad(VoidPtrTy, FuncPtr, getPointerAlign());
+   }
+ 
+-  const FunctionType *FuncTy = FnType->castAs<FunctionType>();
++  const FunctionType_clang *FuncTy = FnType->castAs<FunctionType_clang>();
+   const CGFunctionInfo &FnInfo =
+     CGM.getTypes().arrangeBlockFunctionCall(Args, FuncTy);
+ 
+diff --git a/src/clang/lib/CodeGen/CGCXX.cpp b/src/clang/lib/CodeGen/CGCXX.cpp
+index 23ebbee..66b4972 100644
+--- a/src/clang/lib/CodeGen/CGCXX.cpp
++++ b/src/clang/lib/CodeGen/CGCXX.cpp
+@@ -110,8 +110,8 @@ bool CodeGenModule::TryEmitBaseDestructorAsAlias(const CXXDestructorDecl *D) {
+   // Give up if the calling conventions don't match. We could update the call,
+   // but it is probably not worth it.
+   const CXXDestructorDecl *BaseD = UniqueBase->getDestructor();
+-  if (BaseD->getType()->castAs<FunctionType>()->getCallConv() !=
+-      D->getType()->castAs<FunctionType>()->getCallConv())
++  if (BaseD->getType()->castAs<FunctionType_clang>()->getCallConv() !=
++      D->getType()->castAs<FunctionType_clang>()->getCallConv())
+     return true;
+ 
+   GlobalDecl AliasDecl(D, Dtor_Base);
+diff --git a/src/clang/lib/CodeGen/CGCall.cpp b/src/clang/lib/CodeGen/CGCall.cpp
+index 8b0d7d8..41f740d 100644
+--- a/src/clang/lib/CodeGen/CGCall.cpp
++++ b/src/clang/lib/CodeGen/CGCall.cpp
+@@ -293,7 +293,7 @@ CodeGenTypes::arrangeCXXMethodType(const CXXRecordDecl *RD,
+ static void setCUDAKernelCallingConvention(CanQualType &FTy, CodeGenModule &CGM,
+                                            const FunctionDecl *FD) {
+   if (FD->hasAttr<CUDAGlobalAttr>()) {
+-    const FunctionType *FT = FTy->getAs<FunctionType>();
++    const FunctionType_clang *FT = FTy->getAs<FunctionType_clang>();
+     CGM.getTargetCodeGenInfo().setCUDAKernelCallingConvention(FT);
+     FTy = FT->getCanonicalTypeUnqualified();
+   }
+@@ -372,7 +372,7 @@ CodeGenTypes::arrangeCXXStructorDeclaration(GlobalDecl GD) {
+       (PassParams && MD->isVariadic() ? RequiredArgs(argTypes.size())
+                                       : RequiredArgs::All);
+ 
+-  FunctionType::ExtInfo extInfo = FTP->getExtInfo();
++  FunctionType_clang::ExtInfo extInfo = FTP->getExtInfo();
+   CanQualType resultType = getCXXABI().HasThisReturn(GD) ? argTypes.front()
+                            : getCXXABI().hasMostDerivedReturn(GD)
+                                ? CGM.getContext().VoidPtrTy
+@@ -442,7 +442,7 @@ CodeGenTypes::arrangeCXXConstructorCall(const CallArgList &args,
+                                ? CGM.getContext().VoidPtrTy
+                                : Context.VoidTy;
+ 
+-  FunctionType::ExtInfo Info = FPT->getExtInfo();
++  FunctionType_clang::ExtInfo Info = FPT->getExtInfo();
+   llvm::SmallVector<FunctionProtoType::ExtParameterInfo, 16> ParamInfos;
+   // If the prototype args are elided, we should only have ABI-specific args,
+   // which never have param info.
+@@ -512,7 +512,7 @@ CodeGenTypes::arrangeObjCMessageSendSignature(const ObjCMethodDecl *MD,
+     extParamInfos.push_back(extParamInfo);
+   }
+ 
+-  FunctionType::ExtInfo einfo;
++  FunctionType_clang::ExtInfo einfo;
+   bool IsWindows = getContext().getTargetInfo().getTriple().isOSWindows();
+   einfo = einfo.withCallingConv(getCallingConventionForDecl(MD, IsWindows));
+ 
+@@ -532,7 +532,7 @@ const CGFunctionInfo &
+ CodeGenTypes::arrangeUnprototypedObjCMessageSend(QualType returnType,
+                                                  const CallArgList &args) {
+   auto argTypes = getArgTypesForCall(Context, args);
+-  FunctionType::ExtInfo einfo;
++  FunctionType_clang::ExtInfo einfo;
+ 
+   return arrangeLLVMFunctionInfo(GetReturnType(returnType), FnInfoOpts::None,
+                                  argTypes, einfo, {}, RequiredArgs::All);
+@@ -580,7 +580,7 @@ CodeGenTypes::arrangeMSCtorClosure(const CXXConstructorDecl *CD,
+   CallingConv_clang CC = Context.getDefaultCallingConvention(
+       /*IsVariadic=*/false, /*IsCXXMethod=*/true);
+   return arrangeLLVMFunctionInfo(Context.VoidTy, FnInfoOpts::IsInstanceMethod,
+-                                 ArgTys, FunctionType::ExtInfo(CC), {},
++                                 ArgTys, FunctionType_clang::ExtInfo(CC), {},
+                                  RequiredArgs::All);
+ }
+ 
+@@ -590,7 +590,7 @@ static const CGFunctionInfo &
+ arrangeFreeFunctionLikeCall(CodeGenTypes &CGT,
+                             CodeGenModule &CGM,
+                             const CallArgList &args,
+-                            const FunctionType *fnType,
++                            const FunctionType_clang *fnType,
+                             unsigned numExtraRequiredArgs,
+                             bool chainCall) {
+   assert(args.size() >= numExtraRequiredArgs);
+@@ -636,7 +636,7 @@ arrangeFreeFunctionLikeCall(CodeGenTypes &CGT,
+ /// target-dependent in crazy ways.
+ const CGFunctionInfo &
+ CodeGenTypes::arrangeFreeFunctionCall(const CallArgList &args,
+-                                      const FunctionType *fnType,
++                                      const FunctionType_clang *fnType,
+                                       bool chainCall) {
+   return arrangeFreeFunctionLikeCall(*this, CGM, args, fnType,
+                                      chainCall ? 1 : 0, chainCall);
+@@ -646,7 +646,7 @@ CodeGenTypes::arrangeFreeFunctionCall(const CallArgList &args,
+ /// extra implicit argument.
+ const CGFunctionInfo &
+ CodeGenTypes::arrangeBlockFunctionCall(const CallArgList &args,
+-                                       const FunctionType *fnType) {
++                                       const FunctionType_clang *fnType) {
+   return arrangeFreeFunctionLikeCall(*this, CGM, args, fnType, 1,
+                                      /*chainCall=*/false);
+ }
+@@ -671,7 +671,7 @@ CodeGenTypes::arrangeBuiltinFunctionCall(QualType resultType,
+   for (const auto &Arg : args)
+     argTypes.push_back(Context.getCanonicalParamType(Arg.Ty));
+   return arrangeLLVMFunctionInfo(GetReturnType(resultType), FnInfoOpts::None,
+-                                 argTypes, FunctionType::ExtInfo(),
++                                 argTypes, FunctionType_clang::ExtInfo(),
+                                  /*paramInfos=*/{}, RequiredArgs::All);
+ }
+ 
+@@ -681,7 +681,7 @@ CodeGenTypes::arrangeBuiltinFunctionDeclaration(QualType resultType,
+   auto argTypes = getArgTypesForDeclaration(Context, args);
+ 
+   return arrangeLLVMFunctionInfo(GetReturnType(resultType), FnInfoOpts::None,
+-                                 argTypes, FunctionType::ExtInfo(), {},
++                                 argTypes, FunctionType_clang::ExtInfo(), {},
+                                  RequiredArgs::All);
+ }
+ 
+@@ -689,7 +689,7 @@ const CGFunctionInfo &
+ CodeGenTypes::arrangeBuiltinFunctionDeclaration(CanQualType resultType,
+                                               ArrayRef<CanQualType> argTypes) {
+   return arrangeLLVMFunctionInfo(resultType, FnInfoOpts::None, argTypes,
+-                                 FunctionType::ExtInfo(), {},
++                                 FunctionType_clang::ExtInfo(), {},
+                                  RequiredArgs::All);
+ }
+ 
+@@ -712,7 +712,7 @@ CodeGenTypes::arrangeCXXMethodCall(const CallArgList &args,
+   // FIXME: Kill copy.
+   auto argTypes = getArgTypesForCall(Context, args);
+ 
+-  FunctionType::ExtInfo info = proto->getExtInfo();
++  FunctionType_clang::ExtInfo info = proto->getExtInfo();
+   return arrangeLLVMFunctionInfo(GetReturnType(proto->getReturnType()),
+                                  FnInfoOpts::IsInstanceMethod, argTypes, info,
+                                  paramInfos, required);
+@@ -720,7 +720,7 @@ CodeGenTypes::arrangeCXXMethodCall(const CallArgList &args,
+ 
+ const CGFunctionInfo &CodeGenTypes::arrangeNullaryFunction() {
+   return arrangeLLVMFunctionInfo(getContext().VoidTy, FnInfoOpts::None,
+-                                 std::nullopt, FunctionType::ExtInfo(), {},
++                                 std::nullopt, FunctionType_clang::ExtInfo(), {},
+                                  RequiredArgs::All);
+ }
+ 
+@@ -764,7 +764,7 @@ void computeSPIRKernelABIInfo(CodeGenModule &CGM, CGFunctionInfo &FI);
+ /// above functions ultimately defer to.
+ const CGFunctionInfo &CodeGenTypes::arrangeLLVMFunctionInfo(
+     CanQualType resultType, FnInfoOpts opts, ArrayRef<CanQualType> argTypes,
+-    FunctionType::ExtInfo info,
++    FunctionType_clang::ExtInfo info,
+     ArrayRef<FunctionProtoType::ExtParameterInfo> paramInfos,
+     RequiredArgs required) {
+   assert(llvm::all_of(argTypes,
+@@ -827,7 +827,7 @@ const CGFunctionInfo &CodeGenTypes::arrangeLLVMFunctionInfo(
+ 
+ CGFunctionInfo *CGFunctionInfo::create(unsigned llvmCC, bool instanceMethod,
+                                        bool chainCall, bool delegateCall,
+-                                       const FunctionType::ExtInfo &info,
++                                       const FunctionType_clang::ExtInfo &info,
+                                        ArrayRef<ExtParameterInfo> paramInfos,
+                                        CanQualType resultType,
+                                        ArrayRef<CanQualType> argTypes,
+@@ -1751,29 +1751,29 @@ static void AddAttributesFromFunctionProtoType(ASTContext &Ctx,
+     FuncAttrs.addAttribute(llvm::Attribute::NoUnwind);
+ 
+   unsigned SMEBits = FPT->getAArch64SMEAttributes();
+-  if (SMEBits & FunctionType::SME_PStateSMEnabledMask)
++  if (SMEBits & FunctionType_clang::SME_PStateSMEnabledMask)
+     FuncAttrs.addAttribute("aarch64_pstate_sm_enabled");
+-  if (SMEBits & FunctionType::SME_PStateSMCompatibleMask)
++  if (SMEBits & FunctionType_clang::SME_PStateSMCompatibleMask)
+     FuncAttrs.addAttribute("aarch64_pstate_sm_compatible");
+ 
+   // ZA
+-  if (FunctionType::getArmZAState(SMEBits) == FunctionType::ARM_Preserves)
++  if (FunctionType_clang::getArmZAState(SMEBits) == FunctionType_clang::ARM_Preserves)
+     FuncAttrs.addAttribute("aarch64_preserves_za");
+-  if (FunctionType::getArmZAState(SMEBits) == FunctionType::ARM_In)
++  if (FunctionType_clang::getArmZAState(SMEBits) == FunctionType_clang::ARM_In)
+     FuncAttrs.addAttribute("aarch64_in_za");
+-  if (FunctionType::getArmZAState(SMEBits) == FunctionType::ARM_Out)
++  if (FunctionType_clang::getArmZAState(SMEBits) == FunctionType_clang::ARM_Out)
+     FuncAttrs.addAttribute("aarch64_out_za");
+-  if (FunctionType::getArmZAState(SMEBits) == FunctionType::ARM_InOut)
++  if (FunctionType_clang::getArmZAState(SMEBits) == FunctionType_clang::ARM_InOut)
+     FuncAttrs.addAttribute("aarch64_inout_za");
+ 
+   // ZT0
+-  if (FunctionType::getArmZT0State(SMEBits) == FunctionType::ARM_Preserves)
++  if (FunctionType_clang::getArmZT0State(SMEBits) == FunctionType_clang::ARM_Preserves)
+     FuncAttrs.addAttribute("aarch64_preserves_zt0");
+-  if (FunctionType::getArmZT0State(SMEBits) == FunctionType::ARM_In)
++  if (FunctionType_clang::getArmZT0State(SMEBits) == FunctionType_clang::ARM_In)
+     FuncAttrs.addAttribute("aarch64_in_zt0");
+-  if (FunctionType::getArmZT0State(SMEBits) == FunctionType::ARM_Out)
++  if (FunctionType_clang::getArmZT0State(SMEBits) == FunctionType_clang::ARM_Out)
+     FuncAttrs.addAttribute("aarch64_out_zt0");
+-  if (FunctionType::getArmZT0State(SMEBits) == FunctionType::ARM_InOut)
++  if (FunctionType_clang::getArmZT0State(SMEBits) == FunctionType_clang::ARM_InOut)
+     FuncAttrs.addAttribute("aarch64_inout_zt0");
+ }
+ 
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.cpp b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+index d1d8f15..4e949be 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.cpp
++++ b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+@@ -1567,7 +1567,7 @@ static llvm::DINode::DIFlags getRefFlags(const FunctionProtoType *Func) {
+   return Flags;
+ }
+ 
+-llvm::DIType *CGDebugInfo::CreateType(const FunctionType *Ty,
++llvm::DIType *CGDebugInfo::CreateType(const FunctionType_clang *Ty,
+                                       llvm::DIFile *Unit) {
+   const auto *FPT = dyn_cast<FunctionProtoType>(Ty);
+   if (FPT) {
+@@ -3777,7 +3777,7 @@ llvm::DIType *CGDebugInfo::CreateTypeNode(QualType Ty, llvm::DIFile *Unit) {
+     return CreateEnumType(cast<EnumType>(Ty));
+   case Type::FunctionProto:
+   case Type::FunctionNoProto:
+-    return CreateType(cast<FunctionType>(Ty), Unit);
++    return CreateType(cast<FunctionType_clang>(Ty), Unit);
+   case Type::ConstantArray:
+   case Type::VariableArray:
+   case Type::IncompleteArray:
+@@ -4105,7 +4105,7 @@ llvm::DISubprogram *CGDebugInfo::getFunctionFwdDeclOrStub(GlobalDecl GD,
+   for (const ParmVarDecl *Parm : FD->parameters())
+     ArgTypes.push_back(Parm->getType());
+ 
+-  CallingConv_clang CC = FD->getType()->castAs<FunctionType>()->getCallConv();
++  CallingConv_clang CC = FD->getType()->castAs<FunctionType_clang>()->getCallConv();
+   QualType FnType = CGM.getContext().getFunctionType(
+       FD->getReturnType(), ArgTypes, FunctionProtoType::ExtProtoInfo(CC));
+   if (!FD->isExternallyVisible())
+@@ -4290,7 +4290,7 @@ llvm::DISubroutineType *CGDebugInfo::getOrCreateFunctionType(const Decl *D,
+   if (const auto *Method = dyn_cast<CXXMethodDecl>(D))
+     return getOrCreateMethodType(Method, F);
+ 
+-  const auto *FTy = FnType->getAs<FunctionType>();
++  const auto *FTy = FnType->getAs<FunctionType_clang>();
+   CallingConv_clang CC = FTy ? FTy->getCallConv() : CallingConv_clang::CC_C;
+ 
+   if (const auto *OMethod = dyn_cast<ObjCMethodDecl>(D)) {
+@@ -4354,7 +4354,7 @@ CGDebugInfo::getFunctionType(const FunctionDecl *FD, QualType RetTy,
+                              const SmallVectorImpl<const VarDecl *> &Args) {
+   CallingConv_clang CC = CallingConv_clang::CC_C;
+   if (FD)
+-    if (const auto *SrcFnTy = FD->getType()->getAs<FunctionType>())
++    if (const auto *SrcFnTy = FD->getType()->getAs<FunctionType_clang>())
+       CC = SrcFnTy->getCallConv();
+   SmallVector<QualType, 16> ArgTypes;
+   for (const VarDecl *VD : Args)
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.h b/src/clang/lib/CodeGen/CGDebugInfo.h
+index 677a931..e9a7899 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.h
++++ b/src/clang/lib/CodeGen/CGDebugInfo.h
+@@ -191,7 +191,7 @@ class CGDebugInfo {
+   llvm::DIType *CreateType(const ObjCObjectPointerType *Ty, llvm::DIFile *F);
+   llvm::DIType *CreateType(const PointerType *Ty, llvm::DIFile *F);
+   llvm::DIType *CreateType(const BlockPointerType *Ty, llvm::DIFile *F);
+-  llvm::DIType *CreateType(const FunctionType *Ty, llvm::DIFile *F);
++  llvm::DIType *CreateType(const FunctionType_clang *Ty, llvm::DIFile *F);
+   /// Get structure or union type.
+   llvm::DIType *CreateType(const RecordType *Tyg);
+ 
+diff --git a/src/clang/lib/CodeGen/CGDeclCXX.cpp b/src/clang/lib/CodeGen/CGDeclCXX.cpp
+index be65c18..77c0beb 100644
+--- a/src/clang/lib/CodeGen/CGDeclCXX.cpp
++++ b/src/clang/lib/CodeGen/CGDeclCXX.cpp
+@@ -285,7 +285,7 @@ llvm::Function *CodeGenFunction::createTLSAtExitStub(
+ 
+   const CGFunctionInfo &FI = CGM.getTypes().arrangeLLVMFunctionInfo(
+       getContext().IntTy, FnInfoOpts::None, {getContext().IntTy},
+-      FunctionType::ExtInfo(), {}, RequiredArgs::All);
++      FunctionType_clang::ExtInfo(), {}, RequiredArgs::All);
+ 
+   // Get the stub function type, int(*)(int,...).
+   llvm::FunctionType *StubTy =
+diff --git a/src/clang/lib/CodeGen/CGExpr.cpp b/src/clang/lib/CodeGen/CGExpr.cpp
+index 10f0d9a..53c61d9 100644
+--- a/src/clang/lib/CodeGen/CGExpr.cpp
++++ b/src/clang/lib/CodeGen/CGExpr.cpp
+@@ -5901,7 +5901,7 @@ RValue CodeGenFunction::EmitCall(QualType CalleeType, const CGCallee &OrigCallee
+     }
+   }
+ 
+-  const auto *FnType = cast<FunctionType>(PointeeType);
++  const auto *FnType = cast<FunctionType_clang>(PointeeType);
+ 
+   // If we are checking indirect calls and this call is indirect, check that the
+   // function pointer is a member of the bit set for the function type.
+diff --git a/src/clang/lib/CodeGen/CGExprComplex.cpp b/src/clang/lib/CodeGen/CGExprComplex.cpp
+index 1ed33a6..2f85195 100644
+--- a/src/clang/lib/CodeGen/CGExprComplex.cpp
++++ b/src/clang/lib/CodeGen/CGExprComplex.cpp
+@@ -783,7 +783,7 @@ ComplexPairTy ComplexExprEmitter::EmitComplexBinOpLibCall(StringRef LibCallName,
+       4, Op.Ty->castAs<ComplexType>()->getElementType());
+   QualType FQTy = CGF.getContext().getFunctionType(Op.Ty, ArgsQTys, EPI);
+   const CGFunctionInfo &FuncInfo = CGF.CGM.getTypes().arrangeFreeFunctionCall(
+-      Args, cast<FunctionType>(FQTy.getTypePtr()), false);
++      Args, cast<FunctionType_clang>(FQTy.getTypePtr()), false);
+ 
+   llvm::FunctionType *FTy = CGF.CGM.getTypes().GetFunctionType(FuncInfo);
+   llvm::FunctionCallee Func = CGF.CGM.CreateRuntimeFunction(
+diff --git a/src/clang/lib/CodeGen/CGStmt.cpp b/src/clang/lib/CodeGen/CGStmt.cpp
+index 4a90eb1..26ec38e 100644
+--- a/src/clang/lib/CodeGen/CGStmt.cpp
++++ b/src/clang/lib/CodeGen/CGStmt.cpp
+@@ -1440,18 +1440,18 @@ struct SaveRetExprRAII {
+ /// Determine if the given call uses the swiftasync calling convention.
+ static bool isSwiftAsyncCallee(const CallExpr *CE) {
+   auto calleeQualType = CE->getCallee()->getType();
+-  const FunctionType *calleeType = nullptr;
++  const FunctionType_clang *calleeType = nullptr;
+   if (calleeQualType->isFunctionPointerType() ||
+       calleeQualType->isFunctionReferenceType() ||
+       calleeQualType->isBlockPointerType() ||
+       calleeQualType->isMemberFunctionPointerType()) {
+-    calleeType = calleeQualType->getPointeeType()->castAs<FunctionType>();
+-  } else if (auto *ty = dyn_cast<FunctionType>(calleeQualType)) {
++    calleeType = calleeQualType->getPointeeType()->castAs<FunctionType_clang>();
++  } else if (auto *ty = dyn_cast<FunctionType_clang>(calleeQualType)) {
+     calleeType = ty;
+   } else if (auto CMCE = dyn_cast<CXXMemberCallExpr>(CE)) {
+     if (auto methodDecl = CMCE->getMethodDecl()) {
+       // getMethodDecl() doesn't handle member pointers at the moment.
+-      calleeType = methodDecl->getType()->castAs<FunctionType>();
++      calleeType = methodDecl->getType()->castAs<FunctionType_clang>();
+     } else {
+       return false;
+     }
+diff --git a/src/clang/lib/CodeGen/CGVTables.cpp b/src/clang/lib/CodeGen/CGVTables.cpp
+index 267bdf0..e31eb20 100644
+--- a/src/clang/lib/CodeGen/CGVTables.cpp
++++ b/src/clang/lib/CodeGen/CGVTables.cpp
+@@ -532,7 +532,7 @@ llvm::Constant *CodeGenVTables::maybeEmitThunk(GlobalDecl GD,
+ 
+   // If we don't need to emit a definition, return this declaration as is.
+   bool IsUnprototyped = !CGM.getTypes().isFuncTypeConvertible(
+-      MD->getType()->castAs<FunctionType>());
++      MD->getType()->castAs<FunctionType_clang>());
+   if (!shouldEmitVTableThunk(CGM, MD, IsUnprototyped, ForVTable))
+     return Thunk;
+ 
+diff --git a/src/clang/lib/CodeGen/CodeGenABITypes.cpp b/src/clang/lib/CodeGen/CodeGenABITypes.cpp
+index a6073e1..c5ce685 100644
+--- a/src/clang/lib/CodeGen/CodeGenABITypes.cpp
++++ b/src/clang/lib/CodeGen/CodeGenABITypes.cpp
+@@ -63,7 +63,7 @@ const CGFunctionInfo &
+ CodeGen::arrangeFreeFunctionCall(CodeGenModule &CGM,
+                                  CanQualType returnType,
+                                  ArrayRef<CanQualType> argTypes,
+-                                 FunctionType::ExtInfo info,
++                                 FunctionType_clang::ExtInfo info,
+                                  RequiredArgs args) {
+   return CGM.getTypes().arrangeLLVMFunctionInfo(returnType, FnInfoOpts::None,
+                                                 argTypes, info, {}, args);
+diff --git a/src/clang/lib/CodeGen/CodeGenFunction.cpp b/src/clang/lib/CodeGen/CodeGenFunction.cpp
+index 9b8a65a..c9fa673 100644
+--- a/src/clang/lib/CodeGen/CodeGenFunction.cpp
++++ b/src/clang/lib/CodeGen/CodeGenFunction.cpp
+@@ -2469,7 +2469,7 @@ void CodeGenFunction::EmitVariablyModifiedType(QualType type) {
+ 
+     case Type::FunctionProto:
+     case Type::FunctionNoProto:
+-      type = cast<FunctionType>(ty)->getReturnType();
++      type = cast<FunctionType_clang>(ty)->getReturnType();
+       break;
+ 
+     case Type::Paren:
+diff --git a/src/clang/lib/CodeGen/CodeGenModule.cpp b/src/clang/lib/CodeGen/CodeGenModule.cpp
+index f9b71e8..40a941b 100644
+--- a/src/clang/lib/CodeGen/CodeGenModule.cpp
++++ b/src/clang/lib/CodeGen/CodeGenModule.cpp
+@@ -1852,7 +1852,7 @@ static std::string getMangledNameImpl(CodeGenModule &CGM, GlobalDecl GD,
+     const auto *FD = dyn_cast<FunctionDecl>(ND);
+ 
+     if (FD &&
+-        FD->getType()->castAs<FunctionType>()->getCallConv() == CC_X86RegCall) {
++        FD->getType()->castAs<FunctionType_clang>()->getCallConv() == CC_X86RegCall) {
+       if (CGM.getLangOpts().RegCall4)
+         Out << "__regcall4__" << II->getName();
+       else
+diff --git a/src/clang/lib/CodeGen/CodeGenTypes.cpp b/src/clang/lib/CodeGen/CodeGenTypes.cpp
+index f5deccd..6b82ea6 100644
+--- a/src/clang/lib/CodeGen/CodeGenTypes.cpp
++++ b/src/clang/lib/CodeGen/CodeGenTypes.cpp
+@@ -205,7 +205,7 @@ bool CodeGenTypes::isFuncParamTypeConvertible(QualType Ty) {
+ /// a RS_StructPointer context, and if so whether any struct types have been
+ /// pended.  If so, we don't want to ask the ABI lowering code to handle a type
+ /// that cannot be converted to an IR type.
+-bool CodeGenTypes::isFuncTypeConvertible(const FunctionType *FT) {
++bool CodeGenTypes::isFuncTypeConvertible(const FunctionType_clang *FT) {
+   if (!isFuncParamTypeConvertible(FT->getReturnType()))
+     return false;
+ 
+@@ -292,7 +292,7 @@ static llvm::Type *getTypeForFormat(llvm::LLVMContext &VMContext,
+ 
+ llvm::Type *CodeGenTypes::ConvertFunctionTypeInternal(QualType QFT) {
+   assert(QFT.isCanonical());
+-  const FunctionType *FT = cast<FunctionType>(QFT.getTypePtr());
++  const FunctionType_clang *FT = cast<FunctionType_clang>(QFT.getTypePtr());
+   // First, check whether we can build the full function type.  If the
+   // function type depends on an incomplete type (e.g. a struct or enum), we
+   // cannot lower the function type.
+diff --git a/src/clang/lib/CodeGen/CodeGenTypes.h b/src/clang/lib/CodeGen/CodeGenTypes.h
+index 3cee31c..c62bd84 100644
+--- a/src/clang/lib/CodeGen/CodeGenTypes.h
++++ b/src/clang/lib/CodeGen/CodeGenTypes.h
+@@ -153,7 +153,7 @@ public:
+   /// isFuncTypeConvertible - Utility to check whether a function type can
+   /// be converted to an LLVM type (i.e. doesn't depend on an incomplete tag
+   /// type).
+-  bool isFuncTypeConvertible(const FunctionType *FT);
++  bool isFuncTypeConvertible(const FunctionType_clang *FT);
+   bool isFuncParamTypeConvertible(QualType Ty);
+ 
+   /// Determine if a C++ inheriting constructor should have parameters matching
+@@ -209,7 +209,7 @@ public:
+   /// C function pointer type.
+   const CGFunctionInfo &arrangeFunctionDeclaration(const FunctionDecl *FD);
+   const CGFunctionInfo &arrangeFreeFunctionCall(const CallArgList &Args,
+-                                                const FunctionType *Ty,
++                                                const FunctionType_clang *Ty,
+                                                 bool ChainCall);
+   const CGFunctionInfo &arrangeFreeFunctionType(CanQual<FunctionProtoType> Ty);
+   const CGFunctionInfo &arrangeFreeFunctionType(CanQual<FunctionNoProtoType> Ty);
+@@ -242,7 +242,7 @@ public:
+                                                  const FunctionProtoType *type,
+                                                  const FunctionArgList &args);
+   const CGFunctionInfo &arrangeBlockFunctionCall(const CallArgList &args,
+-                                                 const FunctionType *type);
++                                                 const FunctionType_clang *type);
+ 
+   /// C++ methods have some special rules and also have implicit parameters.
+   const CGFunctionInfo &arrangeCXXMethodDeclaration(const CXXMethodDecl *MD);
+@@ -274,7 +274,7 @@ public:
+   /// \param argTypes - must all actually be canonical as params
+   const CGFunctionInfo &arrangeLLVMFunctionInfo(
+       CanQualType returnType, FnInfoOpts opts, ArrayRef<CanQualType> argTypes,
+-      FunctionType::ExtInfo info,
++      FunctionType_clang::ExtInfo info,
+       ArrayRef<FunctionProtoType::ExtParameterInfo> paramInfos,
+       RequiredArgs args);
+ 
+diff --git a/src/clang/lib/CodeGen/TargetInfo.h b/src/clang/lib/CodeGen/TargetInfo.h
+index 544d9e1..40035ff 100644
+--- a/src/clang/lib/CodeGen/TargetInfo.h
++++ b/src/clang/lib/CodeGen/TargetInfo.h
+@@ -375,7 +375,7 @@ public:
+   /// same, but whose layout may differ when used as argument passed by value
+   virtual bool shouldEmitDWARFBitFieldSeparators() const { return false; }
+ 
+-  virtual void setCUDAKernelCallingConvention(const FunctionType *&FT) const {}
++  virtual void setCUDAKernelCallingConvention(const FunctionType_clang *&FT) const {}
+ 
+   /// Return the device-side type for the CUDA device builtin surface type.
+   virtual llvm::Type *getCUDADeviceBuiltinSurfaceDeviceType() const {
+diff --git a/src/clang/lib/CodeGen/Targets/AArch64.cpp b/src/clang/lib/CodeGen/Targets/AArch64.cpp
+index 97381f6..89e1d01 100644
+--- a/src/clang/lib/CodeGen/Targets/AArch64.cpp
++++ b/src/clang/lib/CodeGen/Targets/AArch64.cpp
+@@ -831,7 +831,7 @@ RValue AArch64ABIInfo::EmitMSVAArg(CodeGenFunction &CGF, Address VAListAddr,
+ static bool isStreamingCompatible(const FunctionDecl *F) {
+   if (const auto *T = F->getType()->getAs<FunctionProtoType>())
+     return T->getAArch64SMEAttributes() &
+-           FunctionType::SME_PStateSMCompatibleMask;
++           FunctionType_clang::SME_PStateSMCompatibleMask;
+   return false;
+ }
+ 
+diff --git a/src/clang/lib/CodeGen/Targets/AMDGPU.cpp b/src/clang/lib/CodeGen/Targets/AMDGPU.cpp
+index dd2b69c..b068cb4 100644
+--- a/src/clang/lib/CodeGen/Targets/AMDGPU.cpp
++++ b/src/clang/lib/CodeGen/Targets/AMDGPU.cpp
+@@ -316,7 +316,7 @@ public:
+                                          llvm::Type *BlockTy) const override;
+   bool shouldEmitStaticExternCAliases() const override;
+   bool shouldEmitDWARFBitFieldSeparators() const override;
+-  void setCUDAKernelCallingConvention(const FunctionType *&FT) const override;
++  void setCUDAKernelCallingConvention(const FunctionType_clang *&FT) const override;
+ };
+ }
+ 
+@@ -555,7 +555,7 @@ bool AMDGPUTargetCodeGenInfo::shouldEmitDWARFBitFieldSeparators() const {
+ }
+ 
+ void AMDGPUTargetCodeGenInfo::setCUDAKernelCallingConvention(
+-    const FunctionType *&FT) const {
++    const FunctionType_clang *&FT) const {
+   FT = getABIInfo().getContext().adjustFunctionType(
+       FT, FT->getExtInfo().withCallingConv(CC_OpenCLKernel));
+ }
+diff --git a/src/clang/lib/CodeGen/Targets/SPIR.cpp b/src/clang/lib/CodeGen/Targets/SPIR.cpp
+index cf068cb..19ed4a5 100644
+--- a/src/clang/lib/CodeGen/Targets/SPIR.cpp
++++ b/src/clang/lib/CodeGen/Targets/SPIR.cpp
+@@ -55,7 +55,7 @@ class SPIRVTargetCodeGenInfo : public CommonSPIRTargetCodeGenInfo {
+ public:
+   SPIRVTargetCodeGenInfo(CodeGen::CodeGenTypes &CGT)
+       : CommonSPIRTargetCodeGenInfo(std::make_unique<SPIRVABIInfo>(CGT)) {}
+-  void setCUDAKernelCallingConvention(const FunctionType *&FT) const override;
++  void setCUDAKernelCallingConvention(const FunctionType_clang *&FT) const override;
+ };
+ } // End anonymous namespace.
+ 
+@@ -123,7 +123,7 @@ unsigned CommonSPIRTargetCodeGenInfo::getOpenCLKernelCallingConv() const {
+ }
+ 
+ void SPIRVTargetCodeGenInfo::setCUDAKernelCallingConvention(
+-    const FunctionType *&FT) const {
++    const FunctionType_clang *&FT) const {
+   // Convert HIP kernels to SPIR-V kernels.
+   if (getABIInfo().getContext().getLangOpts().HIP) {
+     FT = getABIInfo().getContext().adjustFunctionType(
+diff --git a/src/clang/lib/CodeGen/Targets/SystemZ.cpp b/src/clang/lib/CodeGen/Targets/SystemZ.cpp
+index 4d61f51..c142158 100644
+--- a/src/clang/lib/CodeGen/Targets/SystemZ.cpp
++++ b/src/clang/lib/CodeGen/Targets/SystemZ.cpp
+@@ -521,7 +521,7 @@ bool SystemZTargetCodeGenInfo::isVectorTypeBased(const Type *Ty,
+         return true;
+   }
+ 
+-  if (const auto *FT = Ty->getAs<FunctionType>())
++  if (const auto *FT = Ty->getAs<FunctionType_clang>())
+     if (isVectorTypeBased(FT->getReturnType().getTypePtr(), /*IsParam*/true))
+       return true;
+   if (const FunctionProtoType *Proto = Ty->getAs<FunctionProtoType>())
+diff --git a/src/clang/lib/CodeGen/Targets/XCore.cpp b/src/clang/lib/CodeGen/Targets/XCore.cpp
+index acb70d2..987f95b 100644
+--- a/src/clang/lib/CodeGen/Targets/XCore.cpp
++++ b/src/clang/lib/CodeGen/Targets/XCore.cpp
+@@ -561,7 +561,7 @@ static bool appendArrayType(SmallStringEnc &Enc, QualType QT,
+ 
+ /// Appends a function encoding to Enc, calling appendType for the return type
+ /// and the arguments.
+-static bool appendFunctionType(SmallStringEnc &Enc, const FunctionType *FT,
++static bool appendFunctionType(SmallStringEnc &Enc, const FunctionType_clang *FT,
+                              const CodeGen::CodeGenModule &CGM,
+                              TypeStringCache &TSC) {
+   Enc += "f{";
+@@ -623,7 +623,7 @@ static bool appendType(SmallStringEnc &Enc, QualType QType,
+   if (const RecordType *RT = QT->getAsUnionType())
+     return appendRecordType(Enc, RT, CGM, TSC, QT.getBaseTypeIdentifier());
+ 
+-  if (const FunctionType *FT = QT->getAs<FunctionType>())
++  if (const FunctionType_clang *FT = QT->getAs<FunctionType_clang>())
+     return appendFunctionType(Enc, FT, CGM, TSC);
+ 
+   return false;
+diff --git a/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp b/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp
+index a50649e..e2ec30b 100644
+--- a/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp
++++ b/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp
+@@ -324,7 +324,7 @@ namespace {
+     void RewriteObjCMethodDecl(const ObjCInterfaceDecl *IDecl,
+                                ObjCMethodDecl *MDecl, std::string &ResultStr);
+     void RewriteTypeIntoString(QualType T, std::string &ResultStr,
+-                               const FunctionType *&FPRetType);
++                               const FunctionType_clang *&FPRetType);
+     void RewriteByRefString(std::string &ResultStr, const std::string &Name,
+                             ValueDecl *VD, bool def=false);
+     void RewriteCategoryDecl(ObjCCategoryDecl *Dcl);
+@@ -517,7 +517,7 @@ namespace {
+     bool needToScanForQualifiers(QualType T);
+     QualType getSuperStructType();
+     QualType getConstantStringStructType();
+-    QualType convertFunctionTypeOfBlocks(const FunctionType *FT);
++    QualType convertFunctionTypeOfBlocks(const FunctionType_clang *FT);
+ 
+     void convertToUnqualifiedObjCType(QualType &T) {
+       if (T->isObjCQualifiedIdType()) {
+@@ -961,7 +961,7 @@ void RewriteModernObjC::RewritePropertyImplDecl(ObjCPropertyImplDecl *PID,
+     if (GenGetProperty) {
+       // return objc_getProperty(self, _cmd, offsetof(ClassDecl, OID), 1)
+       Getr += "typedef ";
+-      const FunctionType *FPRetType = nullptr;
++      const FunctionType_clang *FPRetType = nullptr;
+       RewriteTypeIntoString(PID->getGetterMethodDecl()->getReturnType(), Getr,
+                             FPRetType);
+       Getr += " _TYPE";
+@@ -1204,7 +1204,7 @@ RewriteModernObjC::RewriteForwardProtocolDecl(const SmallVectorImpl<Decl *> &DG)
+ }
+ 
+ void RewriteModernObjC::RewriteTypeIntoString(QualType T, std::string &ResultStr,
+-                                        const FunctionType *&FPRetType) {
++                                        const FunctionType_clang *&FPRetType) {
+   if (T->isObjCQualifiedIdType())
+     ResultStr += "id";
+   else if (T->isFunctionPointerType() ||
+@@ -1217,7 +1217,7 @@ void RewriteModernObjC::RewriteTypeIntoString(QualType T, std::string &ResultStr
+       PointeeTy = PT->getPointeeType();
+     else if (const BlockPointerType *BPT = retType->getAs<BlockPointerType>())
+       PointeeTy = BPT->getPointeeType();
+-    if ((FPRetType = PointeeTy->getAs<FunctionType>())) {
++    if ((FPRetType = PointeeTy->getAs<FunctionType_clang>())) {
+       ResultStr +=
+           FPRetType->getReturnType().getAsString(Context->getPrintingPolicy());
+       ResultStr += "(*";
+@@ -1230,7 +1230,7 @@ void RewriteModernObjC::RewriteObjCMethodDecl(const ObjCInterfaceDecl *IDecl,
+                                         ObjCMethodDecl *OMD,
+                                         std::string &ResultStr) {
+   //fprintf(stderr,"In RewriteObjCMethodDecl\n");
+-  const FunctionType *FPRetType = nullptr;
++  const FunctionType_clang *FPRetType = nullptr;
+   ResultStr += "\nstatic ";
+   RewriteTypeIntoString(OMD->getReturnType(), ResultStr, FPRetType);
+   ResultStr += " ";
+@@ -2109,7 +2109,7 @@ RewriteModernObjC::SynthesizeCallToFunctionDecl(FunctionDecl *FD,
+       ImplicitCastExpr::Create(*Context, pToFunc, CK_FunctionToPointerDecay,
+                                DRE, nullptr, VK_PRValue, FPOptionsOverride());
+ 
+-  const auto *FT = msgSendType->castAs<FunctionType>();
++  const auto *FT = msgSendType->castAs<FunctionType_clang>();
+   CallExpr *Exp =
+       CallExpr::Create(*Context, ICE, Args, FT->getCallResultType(*Context),
+                        VK_PRValue, EndLoc, FPOptionsOverride());
+@@ -2205,7 +2205,7 @@ void RewriteModernObjC::RewriteObjCQualifiedInterfaceTypes(Decl *Dcl) {
+     Loc = FD->getLocation();
+     // Check for ObjC 'id' and class types that have been adorned with protocol
+     // information (id<p>, C<p>*). The protocol references need to be rewritten!
+-    const FunctionType *funcType = FD->getType()->getAs<FunctionType>();
++    const FunctionType_clang *funcType = FD->getType()->getAs<FunctionType_clang>();
+     assert(funcType && "missing function type");
+     proto = dyn_cast<FunctionProtoType>(funcType);
+     if (!proto)
+@@ -2380,7 +2380,7 @@ void RewriteModernObjC::RewriteBlockPointerTypeVariable(std::string& Str,
+ 
+ void RewriteModernObjC::RewriteBlockLiteralFunctionDecl(FunctionDecl *FD) {
+   SourceLocation FunLocStart = FD->getTypeSpecStartLoc();
+-  const FunctionType *funcType = FD->getType()->getAs<FunctionType>();
++  const FunctionType_clang *funcType = FD->getType()->getAs<FunctionType_clang>();
+   const FunctionProtoType *proto = dyn_cast<FunctionProtoType>(funcType);
+   if (!proto)
+     return;
+@@ -2692,7 +2692,7 @@ Stmt *RewriteModernObjC::RewriteObjCBoxedExpr(ObjCBoxedExpr *Exp) {
+   // Don't forget the parens to enforce the proper binding.
+   ParenExpr *PE = new (Context) ParenExpr(StartLoc, EndLoc, cast);
+ 
+-  auto *FT = msgSendType->castAs<FunctionType>();
++  auto *FT = msgSendType->castAs<FunctionType_clang>();
+   CallExpr *CE = CallExpr::Create(*Context, PE, MsgExprs, FT->getReturnType(),
+                                   VK_PRValue, EndLoc, FPOptionsOverride());
+   ReplaceStmt(Exp, CE);
+@@ -2813,7 +2813,7 @@ Stmt *RewriteModernObjC::RewriteObjCArrayLiteralExpr(ObjCArrayLiteral *Exp) {
+   // Don't forget the parens to enforce the proper binding.
+   ParenExpr *PE = new (Context) ParenExpr(StartLoc, EndLoc, cast);
+ 
+-  const FunctionType *FT = msgSendType->castAs<FunctionType>();
++  const FunctionType_clang *FT = msgSendType->castAs<FunctionType_clang>();
+   CallExpr *CE = CallExpr::Create(*Context, PE, MsgExprs, FT->getReturnType(),
+                                   VK_PRValue, EndLoc, FPOptionsOverride());
+   ReplaceStmt(Exp, CE);
+@@ -2965,7 +2965,7 @@ Stmt *RewriteModernObjC::RewriteObjCDictionaryLiteralExpr(ObjCDictionaryLiteral
+   // Don't forget the parens to enforce the proper binding.
+   ParenExpr *PE = new (Context) ParenExpr(StartLoc, EndLoc, cast);
+ 
+-  const FunctionType *FT = msgSendType->castAs<FunctionType>();
++  const FunctionType_clang *FT = msgSendType->castAs<FunctionType_clang>();
+   CallExpr *CE = CallExpr::Create(*Context, PE, MsgExprs, FT->getReturnType(),
+                                   VK_PRValue, EndLoc, FPOptionsOverride());
+   ReplaceStmt(Exp, CE);
+@@ -3531,7 +3531,7 @@ Stmt *RewriteModernObjC::SynthMessageExpr(ObjCMessageExpr *Exp,
+   // Don't forget the parens to enforce the proper binding.
+   ParenExpr *PE = new (Context) ParenExpr(StartLoc, EndLoc, cast);
+ 
+-  const FunctionType *FT = msgSendType->castAs<FunctionType>();
++  const FunctionType_clang *FT = msgSendType->castAs<FunctionType_clang>();
+   CallExpr *CE = CallExpr::Create(*Context, PE, MsgExprs, FT->getReturnType(),
+                                   VK_PRValue, EndLoc, FPOptionsOverride());
+   Stmt *ReplacingStmt = CE;
+@@ -4037,7 +4037,7 @@ static bool HasLocalVariableExternalStorage(ValueDecl *VD) {
+ std::string RewriteModernObjC::SynthesizeBlockFunc(BlockExpr *CE, int i,
+                                                    StringRef funcName,
+                                                    const std::string &Tag) {
+-  const FunctionType *AFT = CE->getFunctionType();
++  const FunctionType_clang *AFT = CE->getFunctionType();
+   QualType RT = AFT->getReturnType();
+   std::string StructRef = "struct " + Tag;
+   SourceLocation BlockLoc = CE->getExprLoc();
+@@ -4507,7 +4507,7 @@ bool RewriteModernObjC::convertObjCTypeToCStyleType(QualType &T) {
+     QualType PointeeTy;
+     if (const PointerType* PT = T->getAs<PointerType>()) {
+       PointeeTy = PT->getPointeeType();
+-      if (const FunctionType *FT = PointeeTy->getAs<FunctionType>()) {
++      if (const FunctionType_clang *FT = PointeeTy->getAs<FunctionType_clang>()) {
+         T = convertFunctionTypeOfBlocks(FT);
+         T = Context->getPointerType(T);
+       }
+@@ -4522,7 +4522,7 @@ bool RewriteModernObjC::convertObjCTypeToCStyleType(QualType &T) {
+ /// whose result type may be a block pointer or whose argument type(s)
+ /// might be block pointers to an equivalent function type replacing
+ /// all block pointers to function pointers.
+-QualType RewriteModernObjC::convertFunctionTypeOfBlocks(const FunctionType *FT) {
++QualType RewriteModernObjC::convertFunctionTypeOfBlocks(const FunctionType_clang *FT) {
+   const FunctionProtoType *FTP = dyn_cast<FunctionProtoType>(FT);
+   // FTP will be null for closures that don't take arguments.
+   // Generate a funky cast.
+@@ -4580,7 +4580,7 @@ Stmt *RewriteModernObjC::SynthesizeBlockCall(CallExpr *Exp, const Expr *BlockExp
+     assert(false && "RewriteBlockClass: Bad type");
+   }
+   assert(CPT && "RewriteBlockClass: Bad type");
+-  const FunctionType *FT = CPT->getPointeeType()->getAs<FunctionType>();
++  const FunctionType_clang *FT = CPT->getPointeeType()->getAs<FunctionType_clang>();
+   assert(FT && "RewriteBlockClass: Bad type");
+   const FunctionProtoType *FTP = dyn_cast<FunctionProtoType>(FT);
+   // FTP will be null for closures that don't take arguments.
+diff --git a/src/clang/lib/Frontend/Rewrite/RewriteObjC.cpp b/src/clang/lib/Frontend/Rewrite/RewriteObjC.cpp
+index d4c5e60..3fdfcf8 100644
+--- a/src/clang/lib/Frontend/Rewrite/RewriteObjC.cpp
++++ b/src/clang/lib/Frontend/Rewrite/RewriteObjC.cpp
+@@ -272,7 +272,7 @@ namespace {
+     void RewriteObjCMethodDecl(const ObjCInterfaceDecl *IDecl,
+                                ObjCMethodDecl *MDecl, std::string &ResultStr);
+     void RewriteTypeIntoString(QualType T, std::string &ResultStr,
+-                               const FunctionType *&FPRetType);
++                               const FunctionType_clang *&FPRetType);
+     void RewriteByRefString(std::string &ResultStr, const std::string &Name,
+                             ValueDecl *VD, bool def=false);
+     void RewriteCategoryDecl(ObjCCategoryDecl *Dcl);
+@@ -426,7 +426,7 @@ namespace {
+     bool needToScanForQualifiers(QualType T);
+     QualType getSuperStructType();
+     QualType getConstantStringStructType();
+-    QualType convertFunctionTypeOfBlocks(const FunctionType *FT);
++    QualType convertFunctionTypeOfBlocks(const FunctionType_clang *FT);
+     bool BufferContainsPPDirectives(const char *startBuf, const char *endBuf);
+ 
+     void convertToUnqualifiedObjCType(QualType &T) {
+@@ -809,7 +809,7 @@ void RewriteObjC::RewritePropertyImplDecl(ObjCPropertyImplDecl *PID,
+     if (GenGetProperty) {
+       // return objc_getProperty(self, _cmd, offsetof(ClassDecl, OID), 1)
+       Getr += "typedef ";
+-      const FunctionType *FPRetType = nullptr;
++      const FunctionType_clang *FPRetType = nullptr;
+       RewriteTypeIntoString(PID->getGetterMethodDecl()->getReturnType(), Getr,
+                             FPRetType);
+       Getr += " _TYPE";
+@@ -1038,7 +1038,7 @@ RewriteObjC::RewriteForwardProtocolDecl(const SmallVectorImpl<Decl *> &DG) {
+ }
+ 
+ void RewriteObjC::RewriteTypeIntoString(QualType T, std::string &ResultStr,
+-                                        const FunctionType *&FPRetType) {
++                                        const FunctionType_clang *&FPRetType) {
+   if (T->isObjCQualifiedIdType())
+     ResultStr += "id";
+   else if (T->isFunctionPointerType() ||
+@@ -1051,7 +1051,7 @@ void RewriteObjC::RewriteTypeIntoString(QualType T, std::string &ResultStr,
+       PointeeTy = PT->getPointeeType();
+     else if (const BlockPointerType *BPT = retType->getAs<BlockPointerType>())
+       PointeeTy = BPT->getPointeeType();
+-    if ((FPRetType = PointeeTy->getAs<FunctionType>())) {
++    if ((FPRetType = PointeeTy->getAs<FunctionType_clang>())) {
+       ResultStr +=
+           FPRetType->getReturnType().getAsString(Context->getPrintingPolicy());
+       ResultStr += "(*";
+@@ -1064,7 +1064,7 @@ void RewriteObjC::RewriteObjCMethodDecl(const ObjCInterfaceDecl *IDecl,
+                                         ObjCMethodDecl *OMD,
+                                         std::string &ResultStr) {
+   //fprintf(stderr,"In RewriteObjCMethodDecl\n");
+-  const FunctionType *FPRetType = nullptr;
++  const FunctionType_clang *FPRetType = nullptr;
+   ResultStr += "\nstatic ";
+   RewriteTypeIntoString(OMD->getReturnType(), ResultStr, FPRetType);
+   ResultStr += " ";
+@@ -2026,7 +2026,7 @@ RewriteObjC::SynthesizeCallToFunctionDecl(FunctionDecl *FD,
+       ImplicitCastExpr::Create(*Context, pToFunc, CK_FunctionToPointerDecay,
+                                DRE, nullptr, VK_PRValue, FPOptionsOverride());
+ 
+-  const auto *FT = msgSendType->castAs<FunctionType>();
++  const auto *FT = msgSendType->castAs<FunctionType_clang>();
+ 
+   CallExpr *Exp =
+       CallExpr::Create(*Context, ICE, Args, FT->getCallResultType(*Context),
+@@ -2123,7 +2123,7 @@ void RewriteObjC::RewriteObjCQualifiedInterfaceTypes(Decl *Dcl) {
+     Loc = FD->getLocation();
+     // Check for ObjC 'id' and class types that have been adorned with protocol
+     // information (id<p>, C<p>*). The protocol references need to be rewritten!
+-    const FunctionType *funcType = FD->getType()->getAs<FunctionType>();
++    const FunctionType_clang *funcType = FD->getType()->getAs<FunctionType_clang>();
+     assert(funcType && "missing function type");
+     proto = dyn_cast<FunctionProtoType>(funcType);
+     if (!proto)
+@@ -2294,7 +2294,7 @@ void RewriteObjC::RewriteBlockPointerTypeVariable(std::string& Str,
+ 
+ void RewriteObjC::RewriteBlockLiteralFunctionDecl(FunctionDecl *FD) {
+   SourceLocation FunLocStart = FD->getTypeSpecStartLoc();
+-  const FunctionType *funcType = FD->getType()->getAs<FunctionType>();
++  const FunctionType_clang *funcType = FD->getType()->getAs<FunctionType_clang>();
+   const FunctionProtoType *proto = dyn_cast_or_null<FunctionProtoType>(funcType);
+   if (!proto)
+     return;
+@@ -2615,7 +2615,7 @@ CallExpr *RewriteObjC::SynthMsgSendStretCallExpr(FunctionDecl *MsgSendStretFlavo
+   // Don't forget the parens to enforce the proper binding.
+   ParenExpr *PE = new (Context) ParenExpr(SourceLocation(), SourceLocation(), cast);
+ 
+-  const auto *FT = msgSendType->castAs<FunctionType>();
++  const auto *FT = msgSendType->castAs<FunctionType_clang>();
+   CallExpr *STCE =
+       CallExpr::Create(*Context, PE, MsgExprs, FT->getReturnType(), VK_PRValue,
+                        SourceLocation(), FPOptionsOverride());
+@@ -2961,7 +2961,7 @@ Stmt *RewriteObjC::SynthMessageExpr(ObjCMessageExpr *Exp,
+   // Don't forget the parens to enforce the proper binding.
+   ParenExpr *PE = new (Context) ParenExpr(StartLoc, EndLoc, cast);
+ 
+-  const auto *FT = msgSendType->castAs<FunctionType>();
++  const auto *FT = msgSendType->castAs<FunctionType_clang>();
+   CallExpr *CE = CallExpr::Create(*Context, PE, MsgExprs, FT->getReturnType(),
+                                   VK_PRValue, EndLoc, FPOptionsOverride());
+   Stmt *ReplacingStmt = CE;
+@@ -3252,7 +3252,7 @@ static bool HasLocalVariableExternalStorage(ValueDecl *VD) {
+ std::string RewriteObjC::SynthesizeBlockFunc(BlockExpr *CE, int i,
+                                                    StringRef funcName,
+                                                    std::string Tag) {
+-  const FunctionType *AFT = CE->getFunctionType();
++  const FunctionType_clang *AFT = CE->getFunctionType();
+   QualType RT = AFT->getReturnType();
+   std::string StructRef = "struct " + Tag;
+   std::string S = "static " + RT.getAsString(Context->getPrintingPolicy()) + " __" +
+@@ -3690,7 +3690,7 @@ void RewriteObjC::GetInnerBlockDeclRefExprs(Stmt *S,
+ /// whose result type may be a block pointer or whose argument type(s)
+ /// might be block pointers to an equivalent function type replacing
+ /// all block pointers to function pointers.
+-QualType RewriteObjC::convertFunctionTypeOfBlocks(const FunctionType *FT) {
++QualType RewriteObjC::convertFunctionTypeOfBlocks(const FunctionType_clang *FT) {
+   const FunctionProtoType *FTP = dyn_cast<FunctionProtoType>(FT);
+   // FTP will be null for closures that don't take arguments.
+   // Generate a funky cast.
+@@ -3750,7 +3750,7 @@ Stmt *RewriteObjC::SynthesizeBlockCall(CallExpr *Exp, const Expr *BlockExp) {
+     assert(false && "RewriteBlockClass: Bad type");
+   }
+   assert(CPT && "RewriteBlockClass: Bad type");
+-  const FunctionType *FT = CPT->getPointeeType()->getAs<FunctionType>();
++  const FunctionType_clang *FT = CPT->getPointeeType()->getAs<FunctionType_clang>();
+   assert(FT && "RewriteBlockClass: Bad type");
+   const FunctionProtoType *FTP = dyn_cast<FunctionProtoType>(FT);
+   // FTP will be null for closures that don't take arguments.
+diff --git a/src/clang/lib/Sema/AnalysisBasedWarnings.cpp b/src/clang/lib/Sema/AnalysisBasedWarnings.cpp
+index fe19f8b..7e004de 100644
+--- a/src/clang/lib/Sema/AnalysisBasedWarnings.cpp
++++ b/src/clang/lib/Sema/AnalysisBasedWarnings.cpp
+@@ -684,8 +684,8 @@ static void CheckFallThroughForBody(Sema &S, const Decl *D, const Stmt *Body,
+     HasNoReturn = MD->hasAttr<NoReturnAttr>();
+   }
+   else if (isa<BlockDecl>(D)) {
+-    if (const FunctionType *FT =
+-          BlockType->getPointeeType()->getAs<FunctionType>()) {
++    if (const FunctionType_clang *FT =
++          BlockType->getPointeeType()->getAs<FunctionType_clang>()) {
+       if (FT->getReturnType()->isVoidType())
+         ReturnsVoid = true;
+       if (FT->getNoReturnAttr())
+diff --git a/src/clang/lib/Sema/CodeCompleteConsumer.cpp b/src/clang/lib/Sema/CodeCompleteConsumer.cpp
+index 91713d7..536818b 100644
+--- a/src/clang/lib/Sema/CodeCompleteConsumer.cpp
++++ b/src/clang/lib/Sema/CodeCompleteConsumer.cpp
+@@ -508,16 +508,16 @@ FunctionDecl *CodeCompleteConsumer::OverloadCandidate::getFunction() const {
+     return nullptr;
+ }
+ 
+-const FunctionType *
++const FunctionType_clang *
+ CodeCompleteConsumer::OverloadCandidate::getFunctionType() const {
+   switch (Kind) {
+   case CK_Function:
+-    return Function->getType()->getAs<FunctionType>();
++    return Function->getType()->getAs<FunctionType_clang>();
+ 
+   case CK_FunctionTemplate:
+     return FunctionTemplate->getTemplatedDecl()
+         ->getType()
+-        ->getAs<FunctionType>();
++        ->getAs<FunctionType_clang>();
+ 
+   case CK_FunctionType:
+     return Type;
+diff --git a/src/clang/lib/Sema/Sema.cpp b/src/clang/lib/Sema/Sema.cpp
+index fd39ff3..d35d7a8 100644
+--- a/src/clang/lib/Sema/Sema.cpp
++++ b/src/clang/lib/Sema/Sema.cpp
+@@ -2547,12 +2547,12 @@ bool Sema::tryExprAsCall(Expr &E, QualType &ZeroArgCallReturnTy,
+   // We don't have an expression that's convenient to get a FunctionDecl from,
+   // but we can at least check if the type is "function of 0 arguments".
+   QualType ExprTy = E.getType();
+-  const FunctionType *FunTy = nullptr;
++  const FunctionType_clang *FunTy = nullptr;
+   QualType PointeeTy = ExprTy->getPointeeType();
+   if (!PointeeTy.isNull())
+-    FunTy = PointeeTy->getAs<FunctionType>();
++    FunTy = PointeeTy->getAs<FunctionType_clang>();
+   if (!FunTy)
+-    FunTy = ExprTy->getAs<FunctionType>();
++    FunTy = ExprTy->getAs<FunctionType_clang>();
+ 
+   if (const auto *FPT = dyn_cast_if_present<FunctionProtoType>(FunTy)) {
+     if (FPT->getNumParams() == 0)
+diff --git a/src/clang/lib/Sema/SemaAPINotes.cpp b/src/clang/lib/Sema/SemaAPINotes.cpp
+index 055e66a..992fd36 100644
+--- a/src/clang/lib/Sema/SemaAPINotes.cpp
++++ b/src/clang/lib/Sema/SemaAPINotes.cpp
+@@ -69,7 +69,7 @@ static void applyNullability(Sema &S, Decl *D, NullabilityKind Nullability,
+   if (auto Function = dyn_cast<FunctionDecl>(D)) {
+     if (auto Modified =
+             GetModified(D, Function->getReturnType(), Nullability)) {
+-      const FunctionType *FnType = Function->getType()->castAs<FunctionType>();
++      const FunctionType_clang *FnType = Function->getType()->castAs<FunctionType_clang>();
+       if (const FunctionProtoType *proto = dyn_cast<FunctionProtoType>(FnType))
+         Function->setType(S.Context.getFunctionType(
+             *Modified, proto->getParamTypes(), proto->getExtProtoInfo()));
+diff --git a/src/clang/lib/Sema/SemaARM.cpp b/src/clang/lib/Sema/SemaARM.cpp
+index c9eb797..07f0a72 100644
+--- a/src/clang/lib/Sema/SemaARM.cpp
++++ b/src/clang/lib/Sema/SemaARM.cpp
+@@ -550,10 +550,10 @@ SemaARM::ArmStreamingType getArmStreamingFnType(const FunctionDecl *FD) {
+   if (const Type *Ty = FD->getType().getTypePtrOrNull()) {
+     if (const auto *FPT = Ty->getAs<FunctionProtoType>()) {
+       if (FPT->getAArch64SMEAttributes() &
+-          FunctionType::SME_PStateSMEnabledMask)
++          FunctionType_clang::SME_PStateSMEnabledMask)
+         return SemaARM::ArmStreaming;
+       if (FPT->getAArch64SMEAttributes() &
+-          FunctionType::SME_PStateSMCompatibleMask)
++          FunctionType_clang::SME_PStateSMCompatibleMask)
+         return SemaARM::ArmStreamingCompatible;
+     }
+   }
+@@ -634,15 +634,15 @@ static bool checkArmStreamingBuiltin(Sema &S, CallExpr *TheCall,
+ 
+ static bool hasArmZAState(const FunctionDecl *FD) {
+   const auto *T = FD->getType()->getAs<FunctionProtoType>();
+-  return (T && FunctionType::getArmZAState(T->getAArch64SMEAttributes()) !=
+-                   FunctionType::ARM_None) ||
++  return (T && FunctionType_clang::getArmZAState(T->getAArch64SMEAttributes()) !=
++                   FunctionType_clang::ARM_None) ||
+          (FD->hasAttr<ArmNewAttr>() && FD->getAttr<ArmNewAttr>()->isNewZA());
+ }
+ 
+ static bool hasArmZT0State(const FunctionDecl *FD) {
+   const auto *T = FD->getType()->getAs<FunctionProtoType>();
+-  return (T && FunctionType::getArmZT0State(T->getAArch64SMEAttributes()) !=
+-                   FunctionType::ARM_None) ||
++  return (T && FunctionType_clang::getArmZT0State(T->getAArch64SMEAttributes()) !=
++                   FunctionType_clang::ARM_None) ||
+          (FD->hasAttr<ArmNewAttr>() && FD->getAttr<ArmNewAttr>()->isNewZT0());
+ }
+ 
+@@ -1218,9 +1218,9 @@ void SemaARM::handleBuiltinAliasAttr(Decl *D, const ParsedAttr &AL) {
+ 
+ static bool checkNewAttrMutualExclusion(
+     Sema &S, const ParsedAttr &AL, const FunctionProtoType *FPT,
+-    FunctionType::ArmStateValue CurrentState, StringRef StateName) {
++    FunctionType_clang::ArmStateValue CurrentState, StringRef StateName) {
+   auto CheckForIncompatibleAttr =
+-      [&](FunctionType::ArmStateValue IncompatibleState,
++      [&](FunctionType_clang::ArmStateValue IncompatibleState,
+           StringRef IncompatibleStateName) {
+         if (CurrentState == IncompatibleState) {
+           S.Diag(AL.getLoc(), diag::err_attributes_are_not_compatible)
+@@ -1232,10 +1232,10 @@ static bool checkNewAttrMutualExclusion(
+         }
+       };
+ 
+-  CheckForIncompatibleAttr(FunctionType::ARM_In, "__arm_in");
+-  CheckForIncompatibleAttr(FunctionType::ARM_Out, "__arm_out");
+-  CheckForIncompatibleAttr(FunctionType::ARM_InOut, "__arm_inout");
+-  CheckForIncompatibleAttr(FunctionType::ARM_Preserves, "__arm_preserves");
++  CheckForIncompatibleAttr(FunctionType_clang::ARM_In, "__arm_in");
++  CheckForIncompatibleAttr(FunctionType_clang::ARM_Out, "__arm_out");
++  CheckForIncompatibleAttr(FunctionType_clang::ARM_InOut, "__arm_inout");
++  CheckForIncompatibleAttr(FunctionType_clang::ARM_Preserves, "__arm_preserves");
+   return AL.isInvalid();
+ }
+ 
+@@ -1275,14 +1275,14 @@ void SemaARM::handleNewAttr(Decl *D, const ParsedAttr &AL) {
+   }
+ 
+   if (auto *FPT = dyn_cast<FunctionProtoType>(D->getFunctionType())) {
+-    FunctionType::ArmStateValue ZAState =
+-        FunctionType::getArmZAState(FPT->getAArch64SMEAttributes());
+-    if (HasZA && ZAState != FunctionType::ARM_None &&
++    FunctionType_clang::ArmStateValue ZAState =
++        FunctionType_clang::getArmZAState(FPT->getAArch64SMEAttributes());
++    if (HasZA && ZAState != FunctionType_clang::ARM_None &&
+         checkNewAttrMutualExclusion(SemaRef, AL, FPT, ZAState, "za"))
+       return;
+-    FunctionType::ArmStateValue ZT0State =
+-        FunctionType::getArmZT0State(FPT->getAArch64SMEAttributes());
+-    if (HasZT0 && ZT0State != FunctionType::ARM_None &&
++    FunctionType_clang::ArmStateValue ZT0State =
++        FunctionType_clang::getArmZT0State(FPT->getAArch64SMEAttributes());
++    if (HasZT0 && ZT0State != FunctionType_clang::ARM_None &&
+         checkNewAttrMutualExclusion(SemaRef, AL, FPT, ZT0State, "zt0"))
+       return;
+   }
+diff --git a/src/clang/lib/Sema/SemaCast.cpp b/src/clang/lib/Sema/SemaCast.cpp
+index 0ea89cd..4d4563a 100644
+--- a/src/clang/lib/Sema/SemaCast.cpp
++++ b/src/clang/lib/Sema/SemaCast.cpp
+@@ -1115,17 +1115,17 @@ static unsigned int checkCastFunctionType(Sema &Self, const ExprResult &SrcExpr,
+     return 0;
+ 
+   QualType SrcType = SrcExpr.get()->getType();
+-  const FunctionType *SrcFTy = nullptr;
+-  const FunctionType *DstFTy = nullptr;
++  const FunctionType_clang *SrcFTy = nullptr;
++  const FunctionType_clang *DstFTy = nullptr;
+   if (((SrcType->isBlockPointerType() || SrcType->isFunctionPointerType()) &&
+        DestType->isFunctionPointerType()) ||
+       (SrcType->isMemberFunctionPointerType() &&
+        DestType->isMemberFunctionPointerType())) {
+-    SrcFTy = SrcType->getPointeeType()->castAs<FunctionType>();
+-    DstFTy = DestType->getPointeeType()->castAs<FunctionType>();
++    SrcFTy = SrcType->getPointeeType()->castAs<FunctionType_clang>();
++    DstFTy = DestType->getPointeeType()->castAs<FunctionType_clang>();
+   } else if (SrcType->isFunctionType() && DestType->isFunctionReferenceType()) {
+-    SrcFTy = SrcType->castAs<FunctionType>();
+-    DstFTy = DestType.getNonReferenceType()->castAs<FunctionType>();
++    SrcFTy = SrcType->castAs<FunctionType_clang>();
++    DstFTy = DestType.getNonReferenceType()->castAs<FunctionType_clang>();
+   } else {
+     return 0;
+   }
+@@ -1138,7 +1138,7 @@ static unsigned int checkCastFunctionType(Sema &Self, const ExprResult &SrcExpr,
+   if (DiagID == diag::warn_cast_function_type_strict)
+     return DiagID;
+ 
+-  auto IsVoidVoid = [](const FunctionType *T) {
++  auto IsVoidVoid = [](const FunctionType_clang *T) {
+     if (!T->getReturnType()->isVoidType())
+       return false;
+     if (const auto *PT = T->getAs<FunctionProtoType>())
+@@ -2118,9 +2118,9 @@ static void DiagnoseCallingConvCast(Sema &Self, const ExprResult &SrcExpr,
+       !SrcType->isFunctionPointerType() || !DstType->isFunctionPointerType())
+     return;
+   const auto *SrcFTy =
+-      SrcType->castAs<PointerType>()->getPointeeType()->castAs<FunctionType>();
++      SrcType->castAs<PointerType>()->getPointeeType()->castAs<FunctionType_clang>();
+   const auto *DstFTy =
+-      DstType->castAs<PointerType>()->getPointeeType()->castAs<FunctionType>();
++      DstType->castAs<PointerType>()->getPointeeType()->castAs<FunctionType_clang>();
+   CallingConv_clang SrcCC = SrcFTy->getCallConv();
+   CallingConv_clang DstCC = DstFTy->getCallConv();
+   if (SrcCC == DstCC)
+@@ -2149,8 +2149,8 @@ static void DiagnoseCallingConvCast(Sema &Self, const ExprResult &SrcExpr,
+     return;
+ 
+   // Diagnose this cast, as it is probably bad.
+-  StringRef SrcCCName = FunctionType::getNameForCallConv(SrcCC);
+-  StringRef DstCCName = FunctionType::getNameForCallConv(DstCC);
++  StringRef SrcCCName = FunctionType_clang::getNameForCallConv(SrcCC);
++  StringRef DstCCName = FunctionType_clang::getNameForCallConv(DstCC);
+   Self.Diag(OpRange.getBegin(), diag::warn_cast_calling_conv)
+       << SrcCCName << DstCCName << OpRange;
+ 
+diff --git a/src/clang/lib/Sema/SemaChecking.cpp b/src/clang/lib/Sema/SemaChecking.cpp
+index 364cf40..9aca772 100644
+--- a/src/clang/lib/Sema/SemaChecking.cpp
++++ b/src/clang/lib/Sema/SemaChecking.cpp
+@@ -3236,7 +3236,7 @@ void Sema::checkCall(NamedDecl *FDecl, const FunctionProtoType *Proto,
+     // If the callee has an AArch64 SME attribute to indicate that it is an
+     // __arm_streaming function, then the caller requires SME to be available.
+     FunctionProtoType::ExtProtoInfo ExtInfo = Proto->getExtProtoInfo();
+-    if (ExtInfo.AArch64SMEAttributes & FunctionType::SME_PStateSMEnabledMask) {
++    if (ExtInfo.AArch64SMEAttributes & FunctionType_clang::SME_PStateSMEnabledMask) {
+       if (auto *CallerFD = dyn_cast<FunctionDecl>(CurContext)) {
+         llvm::StringMap<bool> CallerFeatureMap;
+         Context.getFunctionFeatureMap(CallerFeatureMap, CallerFD);
+@@ -3254,10 +3254,10 @@ void Sema::checkCall(NamedDecl *FDecl, const FunctionProtoType *Proto,
+     if (CallerFD && (!FD || !FD->getBuiltinID()) &&
+         (IsScalableArg || IsScalableRet)) {
+       bool IsCalleeStreaming =
+-          ExtInfo.AArch64SMEAttributes & FunctionType::SME_PStateSMEnabledMask;
++          ExtInfo.AArch64SMEAttributes & FunctionType_clang::SME_PStateSMEnabledMask;
+       bool IsCalleeStreamingCompatible =
+           ExtInfo.AArch64SMEAttributes &
+-          FunctionType::SME_PStateSMCompatibleMask;
++          FunctionType_clang::SME_PStateSMCompatibleMask;
+       SemaARM::ArmStreamingType CallerFnType = getArmStreamingFnType(CallerFD);
+       if (!IsCalleeStreamingCompatible &&
+           (CallerFnType == SemaARM::ArmStreamingCompatible ||
+@@ -3271,12 +3271,12 @@ void Sema::checkCall(NamedDecl *FDecl, const FunctionProtoType *Proto,
+       }
+     }
+ 
+-    FunctionType::ArmStateValue CalleeArmZAState =
+-        FunctionType::getArmZAState(ExtInfo.AArch64SMEAttributes);
+-    FunctionType::ArmStateValue CalleeArmZT0State =
+-        FunctionType::getArmZT0State(ExtInfo.AArch64SMEAttributes);
+-    if (CalleeArmZAState != FunctionType::ARM_None ||
+-        CalleeArmZT0State != FunctionType::ARM_None) {
++    FunctionType_clang::ArmStateValue CalleeArmZAState =
++        FunctionType_clang::getArmZAState(ExtInfo.AArch64SMEAttributes);
++    FunctionType_clang::ArmStateValue CalleeArmZT0State =
++        FunctionType_clang::getArmZT0State(ExtInfo.AArch64SMEAttributes);
++    if (CalleeArmZAState != FunctionType_clang::ARM_None ||
++        CalleeArmZT0State != FunctionType_clang::ARM_None) {
+       bool CallerHasZAState = false;
+       bool CallerHasZT0State = false;
+       if (CallerFD) {
+@@ -3287,24 +3287,24 @@ void Sema::checkCall(NamedDecl *FDecl, const FunctionProtoType *Proto,
+           CallerHasZT0State = true;
+         if (const auto *FPT = CallerFD->getType()->getAs<FunctionProtoType>()) {
+           CallerHasZAState |=
+-              FunctionType::getArmZAState(
++              FunctionType_clang::getArmZAState(
+                   FPT->getExtProtoInfo().AArch64SMEAttributes) !=
+-              FunctionType::ARM_None;
++              FunctionType_clang::ARM_None;
+           CallerHasZT0State |=
+-              FunctionType::getArmZT0State(
++              FunctionType_clang::getArmZT0State(
+                   FPT->getExtProtoInfo().AArch64SMEAttributes) !=
+-              FunctionType::ARM_None;
++              FunctionType_clang::ARM_None;
+         }
+       }
+ 
+-      if (CalleeArmZAState != FunctionType::ARM_None && !CallerHasZAState)
++      if (CalleeArmZAState != FunctionType_clang::ARM_None && !CallerHasZAState)
+         Diag(Loc, diag::err_sme_za_call_no_za_state);
+ 
+-      if (CalleeArmZT0State != FunctionType::ARM_None && !CallerHasZT0State)
++      if (CalleeArmZT0State != FunctionType_clang::ARM_None && !CallerHasZT0State)
+         Diag(Loc, diag::err_sme_zt0_call_no_zt0_state);
+ 
+-      if (CallerHasZAState && CalleeArmZAState == FunctionType::ARM_None &&
+-          CalleeArmZT0State != FunctionType::ARM_None) {
++      if (CallerHasZAState && CalleeArmZAState == FunctionType_clang::ARM_None &&
++          CalleeArmZT0State != FunctionType_clang::ARM_None) {
+         Diag(Loc, diag::err_sme_unimplemented_za_save_restore);
+         Diag(Loc, diag::note_sme_use_preserves_za);
+       }
+@@ -4595,7 +4595,7 @@ static bool checkVAStartABI(Sema &S, unsigned BuiltinID, Expr *Fn) {
+   if (IsX64 || IsAArch64) {
+     CallingConv_clang CC = CC_C;
+     if (const FunctionDecl *FD = S.getCurFunctionDecl())
+-      CC = FD->getType()->castAs<FunctionType>()->getCallConv();
++      CC = FD->getType()->castAs<FunctionType_clang>()->getCallConv();
+     if (IsMSVAStart) {
+       // Don't allow this in System V ABI functions.
+       if (CC == CC_X86_64SysV || (!IsWindows && CC != CC_Win64))
+@@ -5828,7 +5828,7 @@ tryAgain:
+               IsCXXMember = MD->isInstance();
+ 
+             bool IsVariadic = false;
+-            if (const FunctionType *FnTy = D->getFunctionType())
++            if (const FunctionType_clang *FnTy = D->getFunctionType())
+               IsVariadic = cast<FunctionProtoType>(FnTy)->isVariadic();
+             else if (const auto *BD = dyn_cast<BlockDecl>(D))
+               IsVariadic = BD->isVariadic();
+diff --git a/src/clang/lib/Sema/SemaCodeComplete.cpp b/src/clang/lib/Sema/SemaCodeComplete.cpp
+index 683235e..8ea3977 100644
+--- a/src/clang/lib/Sema/SemaCodeComplete.cpp
++++ b/src/clang/lib/Sema/SemaCodeComplete.cpp
+@@ -983,7 +983,7 @@ QualType clang::getDeclUsageType(ASTContext &C, const NamedDecl *ND) {
+       continue;
+     }
+ 
+-    if (const auto *Function = T->getAs<FunctionType>()) {
++    if (const auto *Function = T->getAs<FunctionType_clang>()) {
+       T = Function->getReturnType();
+       continue;
+     }
+@@ -5634,7 +5634,7 @@ QualType getApproximateType(const Expr *E) {
+     } else if (const auto *BPT = Callee->getAs<BlockPointerType>()) {
+       Callee = BPT->getPointeeType();
+     }
+-    if (const FunctionType *FnType = Callee->getAs<FunctionType>())
++    if (const FunctionType_clang *FnType = Callee->getAs<FunctionType_clang>())
+       return FnType->getReturnType().getNonReferenceType();
+ 
+     // Unresolved call: try to guess the return type.
+@@ -6318,7 +6318,7 @@ SemaCodeCompletion::ProduceCallSignatureHelp(Expr *Fn, ArrayRef<Expr *> Args,
+             Results.push_back(ResultCandidate(FP));
+           }
+         }
+-      } else if (auto FT = T->getAs<FunctionType>())
++      } else if (auto FT = T->getAs<FunctionType_clang>())
+         // No prototype and declaration, it may be a K & R style function.
+         Results.push_back(ResultCandidate(FT));
+     }
+diff --git a/src/clang/lib/Sema/SemaDecl.cpp b/src/clang/lib/Sema/SemaDecl.cpp
+index 1859feb..5c0fca8 100644
+--- a/src/clang/lib/Sema/SemaDecl.cpp
++++ b/src/clang/lib/Sema/SemaDecl.cpp
+@@ -3687,17 +3687,17 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
+   // other tests to run.
+   QualType OldQType = Context.getCanonicalType(Old->getType());
+   QualType NewQType = Context.getCanonicalType(New->getType());
+-  const FunctionType *OldType = cast<FunctionType>(OldQType);
+-  const FunctionType *NewType = cast<FunctionType>(NewQType);
+-  FunctionType::ExtInfo OldTypeInfo = OldType->getExtInfo();
+-  FunctionType::ExtInfo NewTypeInfo = NewType->getExtInfo();
++  const FunctionType_clang *OldType = cast<FunctionType_clang>(OldQType);
++  const FunctionType_clang *NewType = cast<FunctionType_clang>(NewQType);
++  FunctionType_clang::ExtInfo OldTypeInfo = OldType->getExtInfo();
++  FunctionType_clang::ExtInfo NewTypeInfo = NewType->getExtInfo();
+   bool RequiresAdjustment = false;
+ 
+   if (OldTypeInfo.getCC() != NewTypeInfo.getCC()) {
+     FunctionDecl *First = Old->getFirstDecl();
+-    const FunctionType *FT =
+-        First->getType().getCanonicalType()->castAs<FunctionType>();
+-    FunctionType::ExtInfo FI = FT->getExtInfo();
++    const FunctionType_clang *FT =
++        First->getType().getCanonicalType()->castAs<FunctionType_clang>();
++    FunctionType_clang::ExtInfo FI = FT->getExtInfo();
+     bool NewCCExplicit = getCallingConvAttributedType(New->getType());
+     if (!NewCCExplicit) {
+       // Inherit the CC from the previous declaration if it was specified
+@@ -3712,7 +3712,7 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
+       // default calling convention and cdecl'ing some builtin redeclarations is
+       // common, so warn and ignore the calling convention on the redeclaration.
+       Diag(New->getLocation(), diag::warn_cconv_unsupported)
+-          << FunctionType::getNameForCallConv(NewTypeInfo.getCC())
++          << FunctionType_clang::getNameForCallConv(NewTypeInfo.getCC())
+           << (int)CallingConventionIgnoredReason::BuiltinFunction;
+       NewTypeInfo = NewTypeInfo.withCallingConv(OldTypeInfo.getCC());
+       RequiresAdjustment = true;
+@@ -3720,10 +3720,10 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
+       // Calling conventions aren't compatible, so complain.
+       bool FirstCCExplicit = getCallingConvAttributedType(First->getType());
+       Diag(New->getLocation(), diag::err_cconv_change)
+-        << FunctionType::getNameForCallConv(NewTypeInfo.getCC())
++        << FunctionType_clang::getNameForCallConv(NewTypeInfo.getCC())
+         << !FirstCCExplicit
+         << (!FirstCCExplicit ? "" :
+-            FunctionType::getNameForCallConv(FI.getCC()));
++            FunctionType_clang::getNameForCallConv(FI.getCC()));
+ 
+       // Put the note on the first decl, since it is the one that matters.
+       Diag(First->getLocation(), diag::note_previous_declaration);
+@@ -3780,7 +3780,7 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
+   }
+ 
+   if (RequiresAdjustment) {
+-    const FunctionType *AdjustedType = New->getType()->getAs<FunctionType>();
++    const FunctionType_clang *AdjustedType = New->getType()->getAs<FunctionType_clang>();
+     AdjustedType = Context.adjustFunctionType(AdjustedType, NewTypeInfo);
+     New->setType(QualType(AdjustedType, 0));
+     NewQType = Context.getCanonicalType(New->getType());
+@@ -3893,7 +3893,7 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
+     }
+ 
+     QualType OldReturnType = OldType->getReturnType();
+-    QualType NewReturnType = cast<FunctionType>(NewQType)->getReturnType();
++    QualType NewReturnType = cast<FunctionType_clang>(NewQType)->getReturnType();
+     if (OldReturnType != NewReturnType) {
+       // If this function has a deduced return type and has already been
+       // defined, copy the deduced value from the old declaration.
+@@ -4024,7 +4024,7 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
+     // noreturn should now match unless the old type info didn't have it.
+     if (!OldTypeInfo.getNoReturn() && NewTypeInfo.getNoReturn()) {
+       auto *OldType = OldQTypeForComparison->castAs<FunctionProtoType>();
+-      const FunctionType *OldTypeForComparison
++      const FunctionType_clang *OldTypeForComparison
+         = Context.adjustFunctionType(OldType, OldTypeInfo.withNoReturn(true));
+       OldQTypeForComparison = QualType(OldTypeForComparison, 0);
+       assert(OldQTypeForComparison.isCanonical());
+@@ -4140,8 +4140,8 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
+     }
+ 
+     if (Context.typesAreCompatible(OldQType, NewQType)) {
+-      const FunctionType *OldFuncType = OldQType->getAs<FunctionType>();
+-      const FunctionType *NewFuncType = NewQType->getAs<FunctionType>();
++      const FunctionType_clang *OldFuncType = OldQType->getAs<FunctionType_clang>();
++      const FunctionType_clang *NewFuncType = NewQType->getAs<FunctionType_clang>();
+       const FunctionProtoType *OldProto = nullptr;
+       if (MergeTypeWithOld && isa<FunctionNoProtoType>(NewFuncType) &&
+           (OldProto = dyn_cast<FunctionProtoType>(OldFuncType))) {
+@@ -9171,7 +9171,7 @@ static FunctionDecl *CreateNewFunctionDecl(Sema &SemaRef, Declarator &D,
+         (D.getDeclSpec().isTypeRep() &&
+          SemaRef.GetTypeFromParser(D.getDeclSpec().getRepAsType(), nullptr)
+              ->isFunctionProtoType()) ||
+-        (!R->getAsAdjusted<FunctionType>() && R->isFunctionProtoType());
++        (!R->getAsAdjusted<FunctionType_clang>() && R->isFunctionProtoType());
+     assert(
+         (HasPrototype || !SemaRef.getLangOpts().requiresStrictPrototypes()) &&
+         "Strict prototypes are required");
+@@ -9669,7 +9669,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
+   QualType R = TInfo->getType();
+ 
+   assert(R->isFunctionType());
+-  if (R.getCanonicalType()->castAs<FunctionType>()->getCmseNSCallAttr())
++  if (R.getCanonicalType()->castAs<FunctionType_clang>()->getCmseNSCallAttr())
+     Diag(D.getIdentifierLoc(), diag::err_function_decl_cmse_ns_call);
+ 
+   SmallVector<TemplateParameterList *, 4> TemplateParamLists;
+@@ -10327,7 +10327,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
+     // Diagnose no-prototype function declarations with calling conventions that
+     // don't support variadic calls. Only do this in C and do it after merging
+     // possibly prototyped redeclarations.
+-    const FunctionType *FT = NewFD->getType()->castAs<FunctionType>();
++    const FunctionType_clang *FT = NewFD->getType()->castAs<FunctionType_clang>();
+     if (isa<FunctionNoProtoType>(FT) && !D.isFunctionDefinition()) {
+       CallingConv_clang CC = FT->getExtInfo().getCC();
+       if (!supportsVariadicCall(CC)) {
+@@ -10336,7 +10336,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
+         int DiagID =
+             CC == CC_X86StdCall ? diag::warn_cconv_knr : diag::err_cconv_knr;
+         Diag(NewFD->getLocation(), DiagID)
+-            << FunctionType::getNameForCallConv(CC);
++            << FunctionType_clang::getNameForCallConv(CC);
+       }
+     }
+ 
+@@ -10701,7 +10701,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
+     if (II && II->isStr(CUDA().getConfigureFuncName()) &&
+         !NewFD->isInvalidDecl() &&
+         NewFD->getDeclContext()->getRedeclContext()->isTranslationUnit()) {
+-      if (!R->castAs<FunctionType>()->getReturnType()->isScalarType())
++      if (!R->castAs<FunctionType_clang>()->getReturnType()->isScalarType())
+         Diag(NewFD->getLocation(), diag::err_config_scalar_return)
+             << CUDA().getConfigureFuncName();
+       Context.setcudaConfigureCallDecl(NewFD);
+@@ -11140,7 +11140,7 @@ bool Sema::areMultiversionVariantFunctionsCompatible(
+            << (NewFD->isConsteval() ? ConstevalFuncs : ConstexprFuncs);
+ 
+   QualType NewQType = Context.getCanonicalType(NewFD->getType());
+-  const auto *NewType = cast<FunctionType>(NewQType);
++  const auto *NewType = cast<FunctionType_clang>(NewQType);
+   QualType NewReturnType = NewType->getReturnType();
+ 
+   if (NewReturnType->isUndeducedType())
+@@ -11150,9 +11150,9 @@ bool Sema::areMultiversionVariantFunctionsCompatible(
+   // Ensure the return type is identical.
+   if (OldFD) {
+     QualType OldQType = Context.getCanonicalType(OldFD->getType());
+-    const auto *OldType = cast<FunctionType>(OldQType);
+-    FunctionType::ExtInfo OldTypeInfo = OldType->getExtInfo();
+-    FunctionType::ExtInfo NewTypeInfo = NewType->getExtInfo();
++    const auto *OldType = cast<FunctionType_clang>(OldQType);
++    FunctionType_clang::ExtInfo OldTypeInfo = OldType->getExtInfo();
++    FunctionType_clang::ExtInfo NewTypeInfo = NewType->getExtInfo();
+ 
+     const auto *OldFPT = OldFD->getType()->getAs<FunctionProtoType>();
+     const auto *NewFPT = NewFD->getType()->getAs<FunctionProtoType>();
+@@ -11163,8 +11163,8 @@ bool Sema::areMultiversionVariantFunctionsCompatible(
+           OldFPT->getAArch64SMEAttributes() ^ NewFPT->getAArch64SMEAttributes();
+       // Arm-streaming, arm-streaming-compatible and non-streaming versions
+       // cannot be mixed.
+-      if (Diff & (FunctionType::SME_PStateSMEnabledMask |
+-                  FunctionType::SME_PStateSMCompatibleMask))
++      if (Diff & (FunctionType_clang::SME_PStateSMEnabledMask |
++                  FunctionType_clang::SME_PStateSMCompatibleMask))
+         ArmStreamingCCMismatched = true;
+     }
+ 
+@@ -12178,11 +12178,11 @@ bool Sema::CheckFunctionDeclaration(Scope *S, FunctionDecl *NewFD,
+     if (const auto *FPT = NewFD->getType()->getAs<FunctionProtoType>()) {
+       FunctionProtoType::ExtProtoInfo EPI = FPT->getExtProtoInfo();
+       UsesSM |=
+-          EPI.AArch64SMEAttributes & FunctionType::SME_PStateSMEnabledMask;
+-      UsesZA |= FunctionType::getArmZAState(EPI.AArch64SMEAttributes) !=
+-                FunctionType::ARM_None;
+-      UsesZT0 |= FunctionType::getArmZT0State(EPI.AArch64SMEAttributes) !=
+-                 FunctionType::ARM_None;
++          EPI.AArch64SMEAttributes & FunctionType_clang::SME_PStateSMEnabledMask;
++      UsesZA |= FunctionType_clang::getArmZAState(EPI.AArch64SMEAttributes) !=
++                FunctionType_clang::ARM_None;
++      UsesZT0 |= FunctionType_clang::getArmZT0State(EPI.AArch64SMEAttributes) !=
++                 FunctionType_clang::ARM_None;
+     }
+ 
+     if (UsesSM || UsesZA) {
+@@ -12253,7 +12253,7 @@ void Sema::CheckMain(FunctionDecl* FD, const DeclSpec& DS) {
+ 
+   QualType T = FD->getType();
+   assert(T->isFunctionType() && "function decl is not of function type");
+-  const FunctionType* FT = T->castAs<FunctionType>();
++  const FunctionType_clang* FT = T->castAs<FunctionType_clang>();
+ 
+   // Set default calling convention for main()
+   if (FT->getCallConv() != CC_C) {
+@@ -12392,7 +12392,7 @@ static bool isDefaultStdCall(FunctionDecl *FD, Sema &S) {
+ void Sema::CheckMSVCRTEntryPoint(FunctionDecl *FD) {
+   QualType T = FD->getType();
+   assert(T->isFunctionType() && "function decl is not of function type");
+-  const FunctionType *FT = T->castAs<FunctionType>();
++  const FunctionType_clang *FT = T->castAs<FunctionType_clang>();
+ 
+   // Set an implicit return of 'zero' if the function can return some integral,
+   // enumeration, pointer or nullptr type.
+diff --git a/src/clang/lib/Sema/SemaDeclAttr.cpp b/src/clang/lib/Sema/SemaDeclAttr.cpp
+index 7f6b34d..821d023 100644
+--- a/src/clang/lib/Sema/SemaDeclAttr.cpp
++++ b/src/clang/lib/Sema/SemaDeclAttr.cpp
+@@ -2641,7 +2641,7 @@ static void handleSentinelAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
+   }
+ 
+   if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
+-    const FunctionType *FT = FD->getType()->castAs<FunctionType>();
++    const FunctionType_clang *FT = FD->getType()->castAs<FunctionType_clang>();
+     if (isa<FunctionNoProtoType>(FT)) {
+       S.Diag(AL.getLoc(), diag::warn_attribute_sentinel_named_arguments);
+       return;
+@@ -2664,11 +2664,11 @@ static void handleSentinelAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
+   } else if (const auto *V = dyn_cast<VarDecl>(D)) {
+     QualType Ty = V->getType();
+     if (Ty->isBlockPointerType() || Ty->isFunctionPointerType()) {
+-      const FunctionType *FT = Ty->isFunctionPointerType()
++      const FunctionType_clang *FT = Ty->isFunctionPointerType()
+                                    ? D->getFunctionType()
+                                    : Ty->castAs<BlockPointerType>()
+                                          ->getPointeeType()
+-                                         ->castAs<FunctionType>();
++                                         ->castAs<FunctionType_clang>();
+       if (!cast<FunctionProtoType>(FT)->isVariadic()) {
+         int m = Ty->isFunctionPointerType() ? 0 : 1;
+         S.Diag(AL.getLoc(), diag::warn_attribute_sentinel_not_variadic) << m;
+diff --git a/src/clang/lib/Sema/SemaDeclCXX.cpp b/src/clang/lib/Sema/SemaDeclCXX.cpp
+index 2090827..5714583 100644
+--- a/src/clang/lib/Sema/SemaDeclCXX.cpp
++++ b/src/clang/lib/Sema/SemaDeclCXX.cpp
+@@ -15781,9 +15781,9 @@ void Sema::DefineImplicitLambdaToFunctionPointerConversion(
+   SynthesizedFunctionScope Scope(*this, Conv);
+   assert(!Conv->getReturnType()->isUndeducedType());
+ 
+-  QualType ConvRT = Conv->getType()->castAs<FunctionType>()->getReturnType();
++  QualType ConvRT = Conv->getType()->castAs<FunctionType_clang>()->getReturnType();
+   CallingConv_clang CC =
+-      ConvRT->getPointeeType()->castAs<FunctionType>()->getCallConv();
++      ConvRT->getPointeeType()->castAs<FunctionType_clang>()->getCallConv();
+ 
+   CXXRecordDecl *Lambda = Conv->getParent();
+   FunctionDecl *CallOp = Lambda->getLambdaCallOperator();
+@@ -16136,7 +16136,7 @@ CheckOperatorNewDeleteTypes(Sema &SemaRef, const FunctionDecl *FnDecl,
+                             unsigned DependentParamTypeDiag,
+                             unsigned InvalidParamTypeDiag) {
+   QualType ResultType =
+-      FnDecl->getType()->castAs<FunctionType>()->getReturnType();
++      FnDecl->getType()->castAs<FunctionType_clang>()->getReturnType();
+ 
+   if (SemaRef.getLangOpts().OpenCLCPlusPlus) {
+     // The operator is valid on any address space for OpenCL.
+@@ -18204,8 +18204,8 @@ bool Sema::CheckExplicitObjectOverride(CXXMethodDecl *New,
+ 
+ bool Sema::CheckOverridingFunctionReturnType(const CXXMethodDecl *New,
+                                              const CXXMethodDecl *Old) {
+-  QualType NewTy = New->getType()->castAs<FunctionType>()->getReturnType();
+-  QualType OldTy = Old->getType()->castAs<FunctionType>()->getReturnType();
++  QualType NewTy = New->getType()->castAs<FunctionType_clang>()->getReturnType();
++  QualType OldTy = Old->getType()->castAs<FunctionType_clang>()->getReturnType();
+ 
+   if (Context.hasSameType(NewTy, OldTy) ||
+       NewTy->isDependentType() || OldTy->isDependentType())
+diff --git a/src/clang/lib/Sema/SemaExpr.cpp b/src/clang/lib/Sema/SemaExpr.cpp
+index 9e45bb8..082c15a 100644
+--- a/src/clang/lib/Sema/SemaExpr.cpp
++++ b/src/clang/lib/Sema/SemaExpr.cpp
+@@ -425,14 +425,14 @@ void Sema::DiagnoseSentinelCalls(const NamedDecl *D, SourceLocation Loc,
+     CalleeKind = CK_Function;
+   } else if (const auto *VD = dyn_cast<VarDecl>(D)) {
+     QualType Ty = VD->getType();
+-    const FunctionType *Fn = nullptr;
++    const FunctionType_clang *Fn = nullptr;
+     if (const auto *PtrTy = Ty->getAs<PointerType>()) {
+-      Fn = PtrTy->getPointeeType()->getAs<FunctionType>();
++      Fn = PtrTy->getPointeeType()->getAs<FunctionType_clang>();
+       if (!Fn)
+         return;
+       CalleeKind = CK_Function;
+     } else if (const auto *PtrTy = Ty->getAs<BlockPointerType>()) {
+-      Fn = PtrTy->getPointeeType()->castAs<FunctionType>();
++      Fn = PtrTy->getPointeeType()->castAs<FunctionType_clang>();
+       CalleeKind = CK_Block;
+     } else {
+       return;
+@@ -3368,7 +3368,7 @@ ExprResult Sema::BuildDeclarationNameExpr(
+       }
+     }
+ 
+-    const FunctionType *fty = type->castAs<FunctionType>();
++    const FunctionType_clang *fty = type->castAs<FunctionType_clang>();
+ 
+     // If we're referring to a function with an __unknown_anytype
+     // result type, make the entire expression __unknown_anytype.
+@@ -4448,7 +4448,7 @@ static void captureVariablyModifiedType(ASTContext &Context, QualType T,
+     }
+     case Type::FunctionProto:
+     case Type::FunctionNoProto:
+-      T = cast<FunctionType>(Ty)->getReturnType();
++      T = cast<FunctionType_clang>(Ty)->getReturnType();
+       break;
+     case Type::Paren:
+     case Type::TypeOf:
+@@ -6719,19 +6719,19 @@ ExprResult Sema::BuildResolvedCallExpr(Expr *Fn, NamedDecl *NDecl,
+   // Check for a valid function type, but only if it is not a builtin which
+   // requires custom type checking. These will be handled by
+   // CheckBuiltinFunctionCall below just after creation of the call expression.
+-  const FunctionType *FuncT = nullptr;
++  const FunctionType_clang *FuncT = nullptr;
+   if (!BuiltinID || !Context.BuiltinInfo.hasCustomTypechecking(BuiltinID)) {
+   retry:
+     if (const PointerType *PT = Fn->getType()->getAs<PointerType>()) {
+       // C99 6.5.2.2p1 - "The expression that denotes the called function shall
+       // have type pointer to function".
+-      FuncT = PT->getPointeeType()->getAs<FunctionType>();
++      FuncT = PT->getPointeeType()->getAs<FunctionType_clang>();
+       if (!FuncT)
+         return ExprError(Diag(LParenLoc, diag::err_typecheck_call_not_function)
+                          << Fn->getType() << Fn->getSourceRange());
+     } else if (const BlockPointerType *BPT =
+                    Fn->getType()->getAs<BlockPointerType>()) {
+-      FuncT = BPT->getPointeeType()->castAs<FunctionType>();
++      FuncT = BPT->getPointeeType()->castAs<FunctionType_clang>();
+     } else {
+       // Handle calls to expressions of unknown-any type.
+       if (Fn->getType() == Context.UnknownAnyTy) {
+@@ -8808,11 +8808,11 @@ bool Sema::IsInvalidSMECallConversion(QualType FromType, QualType ToType) {
+   if (const auto *FromFn =
+           dyn_cast<FunctionProtoType>(Context.getCanonicalType(FromType)))
+     FromAttributes =
+-        FromFn->getAArch64SMEAttributes() & FunctionType::SME_AttributeMask;
++        FromFn->getAArch64SMEAttributes() & FunctionType_clang::SME_AttributeMask;
+   if (const auto *ToFn =
+           dyn_cast<FunctionProtoType>(Context.getCanonicalType(ToType)))
+     ToAttributes =
+-        ToFn->getAArch64SMEAttributes() & FunctionType::SME_AttributeMask;
++        ToFn->getAArch64SMEAttributes() & FunctionType_clang::SME_AttributeMask;
+ 
+   return FromAttributes != ToAttributes;
+ }
+@@ -8823,11 +8823,11 @@ bool Sema::IsInvalidSMECallConversion(QualType FromType, QualType ToType) {
+ static bool IsInvalidCmseNSCallConversion(Sema &S, QualType FromType,
+                                           QualType ToType) {
+   if (const auto *ToFn =
+-          dyn_cast<FunctionType>(S.Context.getCanonicalType(ToType))) {
++          dyn_cast<FunctionType_clang>(S.Context.getCanonicalType(ToType))) {
+     if (const auto *FromFn =
+-            dyn_cast<FunctionType>(S.Context.getCanonicalType(FromType))) {
+-      FunctionType::ExtInfo ToEInfo = ToFn->getExtInfo();
+-      FunctionType::ExtInfo FromEInfo = FromFn->getExtInfo();
++            dyn_cast<FunctionType_clang>(S.Context.getCanonicalType(FromType))) {
++      FunctionType_clang::ExtInfo ToEInfo = ToFn->getExtInfo();
++      FunctionType_clang::ExtInfo FromEInfo = FromFn->getExtInfo();
+ 
+       return ToEInfo.getCmseNSCall() != FromEInfo.getCmseNSCall();
+     }
+@@ -16010,7 +16010,7 @@ void Sema::ActOnBlockArguments(SourceLocation CaretLoc, Declarator &ParamInfo,
+   CurBlock->TheDecl->setSignatureAsWritten(Sig);
+   CurBlock->FunctionType = T;
+ 
+-  const auto *Fn = T->castAs<FunctionType>();
++  const auto *Fn = T->castAs<FunctionType_clang>();
+   QualType RetTy = Fn->getReturnType();
+   bool isVariadic =
+       (isa<FunctionProtoType>(Fn) && cast<FunctionProtoType>(Fn)->isVariadic());
+@@ -16115,9 +16115,9 @@ ExprResult Sema::ActOnBlockStmtExpr(SourceLocation CaretLoc,
+ 
+   // If the user wrote a function type in some form, try to use that.
+   if (!BSI->FunctionType.isNull()) {
+-    const FunctionType *FTy = BSI->FunctionType->castAs<FunctionType>();
++    const FunctionType_clang *FTy = BSI->FunctionType->castAs<FunctionType_clang>();
+ 
+-    FunctionType::ExtInfo Ext = FTy->getExtInfo();
++    FunctionType_clang::ExtInfo Ext = FTy->getExtInfo();
+     if (NoReturn && !Ext.getNoReturn()) Ext = Ext.withNoReturn(true);
+ 
+     // Turn protoless block types into nullary block types.
+@@ -16144,7 +16144,7 @@ ExprResult Sema::ActOnBlockStmtExpr(SourceLocation CaretLoc,
+   // If we don't have a function type, just build one from nothing.
+   } else {
+     FunctionProtoType::ExtProtoInfo EPI;
+-    EPI.ExtInfo = FunctionType::ExtInfo().withNoReturn(NoReturn);
++    EPI.ExtInfo = FunctionType_clang::ExtInfo().withNoReturn(NoReturn);
+     BlockTy = Context.getFunctionType(RetTy, std::nullopt, EPI);
+   }
+ 
+@@ -17732,7 +17732,7 @@ static bool funcHasParameterSizeMangling(Sema &S, FunctionDecl *FD) {
+     return false;
+ 
+   // Stdcall, fastcall, and vectorcall need this special treatment.
+-  CallingConv_clang CC = FD->getType()->castAs<FunctionType>()->getCallConv();
++  CallingConv_clang CC = FD->getType()->castAs<FunctionType_clang>()->getCallConv();
+   switch (CC) {
+   case CC_X86StdCall:
+   case CC_X86FastCall:
+@@ -17763,7 +17763,7 @@ static void CheckCompleteParameterTypesForMangler(Sema &S, FunctionDecl *FD,
+         : FD(FD), Param(Param) {}
+ 
+     void diagnose(Sema &S, SourceLocation Loc, QualType T) override {
+-      CallingConv_clang CC = FD->getType()->castAs<FunctionType>()->getCallConv();
++      CallingConv_clang CC = FD->getType()->castAs<FunctionType_clang>()->getCallConv();
+       StringRef CCName;
+       switch (CC) {
+       case CC_X86StdCall:
+@@ -20386,7 +20386,7 @@ ExprResult RebuildUnknownAnyExpr::VisitCallExpr(CallExpr *E) {
+     CalleeType = CalleeType->castAs<BlockPointerType>()->getPointeeType();
+     Kind = FK_BlockPointer;
+   }
+-  const FunctionType *FnType = CalleeType->castAs<FunctionType>();
++  const FunctionType_clang *FnType = CalleeType->castAs<FunctionType_clang>();
+ 
+   // Verify that this is a legal result type of a function.
+   if (DestType->isArrayType() || DestType->isFunctionType()) {
+@@ -20550,7 +20550,7 @@ ExprResult RebuildUnknownAnyExpr::resolveDecl(Expr *E, ValueDecl *VD) {
+       // RebuildUnknownAnyExpr::VisitCallExpr to vararg functions of unknown
+       // type. See the lengthy commentary in that routine.
+       QualType FDT = FD->getType();
+-      const FunctionType *FnType = FDT->castAs<FunctionType>();
++      const FunctionType_clang *FnType = FDT->castAs<FunctionType_clang>();
+       const FunctionProtoType *Proto = dyn_cast_or_null<FunctionProtoType>(FnType);
+       DeclRefExpr *DRE = dyn_cast<DeclRefExpr>(E);
+       if (DRE && Proto && Proto->getParamTypes().empty() && Proto->isVariadic()) {
+diff --git a/src/clang/lib/Sema/SemaExprCXX.cpp b/src/clang/lib/Sema/SemaExprCXX.cpp
+index a24cdf1..eee495b 100644
+--- a/src/clang/lib/Sema/SemaExprCXX.cpp
++++ b/src/clang/lib/Sema/SemaExprCXX.cpp
+@@ -7526,7 +7526,7 @@ ExprResult Sema::MaybeBindToTemporary(Expr *E) {
+       else if (const MemberPointerType *MemPtr = T->getAs<MemberPointerType>())
+         T = MemPtr->getPointeeType();
+ 
+-      auto *FTy = T->castAs<FunctionType>();
++      auto *FTy = T->castAs<FunctionType_clang>();
+       ReturnsRetained = FTy->getExtInfo().getProducesResult();
+ 
+     // ActOnStmtExpr arranges things so that StmtExprs of retainable
+diff --git a/src/clang/lib/Sema/SemaLookup.cpp b/src/clang/lib/Sema/SemaLookup.cpp
+index f36c34c..9530841 100644
+--- a/src/clang/lib/Sema/SemaLookup.cpp
++++ b/src/clang/lib/Sema/SemaLookup.cpp
+@@ -3139,7 +3139,7 @@ addAssociatedClassesAndNamespaces(AssociatedLookup &Result, QualType Ty) {
+       [[fallthrough]];
+     }
+     case Type::FunctionNoProto: {
+-      const FunctionType *FnType = cast<FunctionType>(T);
++      const FunctionType_clang *FnType = cast<FunctionType_clang>(T);
+       T = FnType->getReturnType().getTypePtr();
+       continue;
+     }
+diff --git a/src/clang/lib/Sema/SemaOverload.cpp b/src/clang/lib/Sema/SemaOverload.cpp
+index 55e5b18..8e3705c 100644
+--- a/src/clang/lib/Sema/SemaOverload.cpp
++++ b/src/clang/lib/Sema/SemaOverload.cpp
+@@ -1818,11 +1818,11 @@ bool Sema::IsFunctionConversion(QualType FromType, QualType ToType,
+       return false;
+   }
+ 
+-  const auto *FromFn = cast<FunctionType>(CanFrom);
+-  FunctionType::ExtInfo FromEInfo = FromFn->getExtInfo();
++  const auto *FromFn = cast<FunctionType_clang>(CanFrom);
++  FunctionType_clang::ExtInfo FromEInfo = FromFn->getExtInfo();
+ 
+-  const auto *ToFn = cast<FunctionType>(CanTo);
+-  FunctionType::ExtInfo ToEInfo = ToFn->getExtInfo();
++  const auto *ToFn = cast<FunctionType_clang>(CanTo);
++  FunctionType_clang::ExtInfo ToEInfo = ToFn->getExtInfo();
+ 
+   bool Changed = false;
+ 
+@@ -1836,7 +1836,7 @@ bool Sema::IsFunctionConversion(QualType FromType, QualType ToType,
+   if (const auto *FromFPT = dyn_cast<FunctionProtoType>(FromFn)) {
+     const auto *ToFPT = cast<FunctionProtoType>(ToFn);
+     if (FromFPT->isNothrow() && !ToFPT->isNothrow()) {
+-      FromFn = cast<FunctionType>(
++      FromFn = cast<FunctionType_clang>(
+           Context.getFunctionTypeWithExceptionSpec(QualType(FromFPT, 0),
+                                                    EST_None)
+                  .getTypePtr());
+@@ -1856,7 +1856,7 @@ bool Sema::IsFunctionConversion(QualType FromType, QualType ToType,
+           NewParamInfos.empty() ? nullptr : NewParamInfos.data();
+       QualType QT = Context.getFunctionType(FromFPT->getReturnType(),
+                                             FromFPT->getParamTypes(), ExtInfo);
+-      FromFn = QT->getAs<FunctionType>();
++      FromFn = QT->getAs<FunctionType_clang>();
+       Changed = true;
+     }
+ 
+@@ -1876,7 +1876,7 @@ bool Sema::IsFunctionConversion(QualType FromType, QualType ToType,
+         ExtInfo.FunctionEffects = ToFX;
+         QualType QT = Context.getFunctionType(
+             FromFPT->getReturnType(), FromFPT->getParamTypes(), ExtInfo);
+-        FromFn = QT->getAs<FunctionType>();
++        FromFn = QT->getAs<FunctionType_clang>();
+         Changed = true;
+       }
+     }
+@@ -3075,8 +3075,8 @@ bool Sema::IsBlockPointerConversion(QualType FromType, QualType ToType,
+       FromFunctionType->isVariadic() != ToFunctionType->isVariadic())
+     return false;
+ 
+-  FunctionType::ExtInfo FromEInfo = FromFunctionType->getExtInfo();
+-  FunctionType::ExtInfo ToEInfo = ToFunctionType->getExtInfo();
++  FunctionType_clang::ExtInfo FromEInfo = FromFunctionType->getExtInfo();
++  FunctionType_clang::ExtInfo ToEInfo = ToFunctionType->getExtInfo();
+   if (FromEInfo != ToEInfo)
+     return false;
+ 
+@@ -3964,16 +3964,16 @@ Sema::DiagnoseMultipleUserDefinedConversion(Expr *From, QualType ToType) {
+ 
+ // Helper for compareConversionFunctions that gets the FunctionType that the
+ // conversion-operator return  value 'points' to, or nullptr.
+-static const FunctionType *
++static const FunctionType_clang *
+ getConversionOpReturnTyAsFunction(CXXConversionDecl *Conv) {
+-  const FunctionType *ConvFuncTy = Conv->getType()->castAs<FunctionType>();
++  const FunctionType_clang *ConvFuncTy = Conv->getType()->castAs<FunctionType_clang>();
+   const PointerType *RetPtrTy =
+       ConvFuncTy->getReturnType()->getAs<PointerType>();
+ 
+   if (!RetPtrTy)
+     return nullptr;
+ 
+-  return RetPtrTy->getPointeeType()->getAs<FunctionType>();
++  return RetPtrTy->getPointeeType()->getAs<FunctionType_clang>();
+ }
+ 
+ /// Compare the user-defined conversion functions or constructors
+@@ -4009,8 +4009,8 @@ compareConversionFunctions(Sema &S, FunctionDecl *Function1,
+   // different), prefer the 'free' mechanism, followed by the calling-convention
+   // of operator(). The latter is in place to support the MSVC-like solution of
+   // defining ALL of the possible conversions in regards to calling-convention.
+-  const FunctionType *Conv1FuncRet = getConversionOpReturnTyAsFunction(Conv1);
+-  const FunctionType *Conv2FuncRet = getConversionOpReturnTyAsFunction(Conv2);
++  const FunctionType_clang *Conv1FuncRet = getConversionOpReturnTyAsFunction(Conv1);
++  const FunctionType_clang *Conv2FuncRet = getConversionOpReturnTyAsFunction(Conv2);
+ 
+   if (Conv1FuncRet && Conv2FuncRet &&
+       Conv1FuncRet->getCallConv() != Conv2FuncRet->getCallConv()) {
+@@ -4021,7 +4021,7 @@ compareConversionFunctions(Sema &S, FunctionDecl *Function1,
+     const auto *CallOpProto = CallOp->getType()->castAs<FunctionProtoType>();
+ 
+     CallingConv_clang CallOpCC =
+-        CallOp->getType()->castAs<FunctionType>()->getCallConv();
++        CallOp->getType()->castAs<FunctionType_clang>()->getCallConv();
+     CallingConv_clang DefaultFree = S.Context.getDefaultCallingConvention(
+         CallOpProto->isVariadic(), /*IsCXXMethod=*/false);
+     CallingConv_clang DefaultMember = S.Context.getDefaultCallingConvention(
+@@ -6799,7 +6799,7 @@ void Sema::AddOverloadCandidate(
+     ADLCallKind IsADLCandidate, ConversionSequenceList EarlyConversions,
+     OverloadCandidateParamOrder PO, bool AggregateCandidateDeduction) {
+   const FunctionProtoType *Proto
+-    = dyn_cast<FunctionProtoType>(Function->getType()->getAs<FunctionType>());
++    = dyn_cast<FunctionProtoType>(Function->getType()->getAs<FunctionType_clang>());
+   assert(Proto && "Functions without a prototype cannot be overloaded");
+   assert(!Function->getDescribedFunctionTemplate() &&
+          "Use AddTemplateOverloadCandidate for function templates");
+@@ -7393,7 +7393,7 @@ Sema::AddMethodCandidate(CXXMethodDecl *Method, DeclAccessPair FoundDecl,
+                          ConversionSequenceList EarlyConversions,
+                          OverloadCandidateParamOrder PO) {
+   const FunctionProtoType *Proto
+-    = dyn_cast<FunctionProtoType>(Method->getType()->getAs<FunctionType>());
++    = dyn_cast<FunctionProtoType>(Method->getType()->getAs<FunctionType_clang>());
+   assert(Proto && "Methods without a prototype cannot be overloaded");
+   assert(!isa<CXXConstructorDecl>(Method) &&
+          "Use AddOverloadCandidate for constructors");
+@@ -10988,10 +10988,10 @@ static bool shouldSkipNotingLambdaConversionDecl(const FunctionDecl *Fn) {
+ 
+   CXXMethodDecl *CallOp = RD->getLambdaCallOperator();
+   CallingConv_clang CallOpCC =
+-      CallOp->getType()->castAs<FunctionType>()->getCallConv();
+-  QualType ConvRTy = ConvD->getType()->castAs<FunctionType>()->getReturnType();
++      CallOp->getType()->castAs<FunctionType_clang>()->getCallConv();
++  QualType ConvRTy = ConvD->getType()->castAs<FunctionType_clang>()->getReturnType();
+   CallingConv_clang ConvToCC =
+-      ConvRTy->getPointeeType()->castAs<FunctionType>()->getCallConv();
++      ConvRTy->getPointeeType()->castAs<FunctionType_clang>()->getCallConv();
+ 
+   return ConvToCC != CallOpCC;
+ }
+@@ -12085,7 +12085,7 @@ static void NoteSurrogateCandidate(Sema &S, OverloadCandidate *Cand) {
+     isPointer = true;
+   }
+   // Desugar down to a function type.
+-  FnType = QualType(FnType->getAs<FunctionType>(), 0);
++  FnType = QualType(FnType->getAs<FunctionType_clang>(), 0);
+   // Reconstruct the pointer/reference as appropriate.
+   if (isPointer) FnType = S.Context.getPointerType(FnType);
+   if (isRValueReference) FnType = S.Context.getRValueReferenceType(FnType);
+@@ -13465,7 +13465,7 @@ static void AddOverloadedCallCandidate(Sema &S,
+       return;
+     }
+     // Prevent ill-formed function decls to be added as overload candidates.
+-    if (!isa<FunctionProtoType>(Func->getType()->getAs<FunctionType>()))
++    if (!isa<FunctionProtoType>(Func->getType()->getAs<FunctionType_clang>()))
+       return;
+ 
+     S.AddOverloadCandidate(Func, FoundDecl, Args, CandidateSet,
+diff --git a/src/clang/lib/Sema/SemaStmt.cpp b/src/clang/lib/Sema/SemaStmt.cpp
+index 5cbf0ee..2ad42f7 100644
+--- a/src/clang/lib/Sema/SemaStmt.cpp
++++ b/src/clang/lib/Sema/SemaStmt.cpp
+@@ -798,8 +798,8 @@ bool Sema::checkMustTailAttr(const Stmt *St, const Attr &MTA) {
+     else
+       Diag(St->getBeginLoc(), diag::err_musttail_callconv_mismatch) << false;
+     Diag(CalleeLoc, diag::note_musttail_callconv_mismatch)
+-        << FunctionType::getNameForCallConv(CallerType.Func->getCallConv())
+-        << FunctionType::getNameForCallConv(CalleeType.Func->getCallConv());
++        << FunctionType_clang::getNameForCallConv(CallerType.Func->getCallConv())
++        << FunctionType_clang::getNameForCallConv(CalleeType.Func->getCallConv());
+     Diag(MTA.getLocation(), diag::note_tail_call_required) << &MTA;
+     return false;
+   }
+@@ -3495,7 +3495,7 @@ StmtResult Sema::ActOnCapScopeReturnStmt(SourceLocation ReturnLoc,
+   const VarDecl *NRVOCandidate = getCopyElisionCandidate(NRInfo, FnRetType);
+ 
+   if (auto *CurBlock = dyn_cast<BlockScopeInfo>(CurCap)) {
+-    if (CurBlock->FunctionType->castAs<FunctionType>()->getNoReturnAttr()) {
++    if (CurBlock->FunctionType->castAs<FunctionType_clang>()->getNoReturnAttr()) {
+       Diag(ReturnLoc, diag::err_noreturn_block_has_return_expr);
+       return StmtError();
+     }
+@@ -3505,7 +3505,7 @@ StmtResult Sema::ActOnCapScopeReturnStmt(SourceLocation ReturnLoc,
+   } else {
+     assert(CurLambda && "unknown kind of captured scope");
+     if (CurLambda->CallOperator->getType()
+-            ->castAs<FunctionType>()
++            ->castAs<FunctionType_clang>()
+             ->getNoReturnAttr()) {
+       Diag(ReturnLoc, diag::err_noreturn_lambda_has_return_expr);
+       return StmtError();
+diff --git a/src/clang/lib/Sema/SemaSwift.cpp b/src/clang/lib/Sema/SemaSwift.cpp
+index bf56ae8..914f49a 100644
+--- a/src/clang/lib/Sema/SemaSwift.cpp
++++ b/src/clang/lib/Sema/SemaSwift.cpp
+@@ -692,7 +692,7 @@ void SemaSwift::handleAsyncAttr(Decl *D, const ParsedAttr &AL) {
+     }
+     QualType BlockTy =
+         CompletionBlockType->castAs<BlockPointerType>()->getPointeeType();
+-    if (!BlockTy->castAs<FunctionType>()->getReturnType()->isVoidType()) {
++    if (!BlockTy->castAs<FunctionType_clang>()->getReturnType()->isVoidType()) {
+       Diag(CompletionBlock->getLocation(), diag::err_swift_async_bad_block_type)
+           << CompletionBlock->getType();
+       return;
+diff --git a/src/clang/lib/Sema/SemaTemplateDeduction.cpp b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+index 9702606..f92ba50 100644
+--- a/src/clang/lib/Sema/SemaTemplateDeduction.cpp
++++ b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+@@ -1337,8 +1337,8 @@ static bool hasInconsistentOrSupersetQualifiersOf(QualType ParamType,
+ }
+ 
+ bool Sema::isSameOrCompatibleFunctionType(QualType P, QualType A) {
+-  const FunctionType *PF = P->getAs<FunctionType>(),
+-                     *AF = A->getAs<FunctionType>();
++  const FunctionType_clang *PF = P->getAs<FunctionType_clang>(),
++                     *AF = A->getAs<FunctionType_clang>();
+ 
+   // Just compare if not functions.
+   if (!PF || !AF)
+@@ -5320,7 +5320,7 @@ bool Sema::DeduceReturnType(FunctionDecl *FD, SourceLocation Loc,
+     // Build the new return type from scratch.
+     CallingConv_clang RetTyCC = FD->getReturnType()
+                               ->getPointeeType()
+-                              ->castAs<FunctionType>()
++                              ->castAs<FunctionType_clang>()
+                               ->getCallConv();
+     QualType RetType = getLambdaConversionFunctionResultType(
+         CallOp->getType()->castAs<FunctionProtoType>(), RetTyCC);
+diff --git a/src/clang/lib/Sema/SemaTemplateInstantiate.cpp b/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
+index a5c0480..644361c 100644
+--- a/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
++++ b/src/clang/lib/Sema/SemaTemplateInstantiate.cpp
+@@ -3006,7 +3006,7 @@ namespace {
+       return VisitFunctionType(T);
+     }
+ 
+-    TemplateTypeParmDecl *VisitFunctionType(const FunctionType *T) {
++    TemplateTypeParmDecl *VisitFunctionType(const FunctionType_clang *T) {
+       return Visit(T->getReturnType());
+     }
+ 
+diff --git a/src/clang/lib/Sema/SemaTemplateInstantiateDecl.cpp b/src/clang/lib/Sema/SemaTemplateInstantiateDecl.cpp
+index a12d2ef..940747d 100644
+--- a/src/clang/lib/Sema/SemaTemplateInstantiateDecl.cpp
++++ b/src/clang/lib/Sema/SemaTemplateInstantiateDecl.cpp
+@@ -1235,7 +1235,7 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
+     if (auto *F = dyn_cast<FunctionDecl>(DC))
+       RT = F->getReturnType();
+     else if (isa<BlockDecl>(DC))
+-      RT = cast<FunctionType>(SemaRef.getCurBlock()->FunctionType)
++      RT = cast<FunctionType_clang>(SemaRef.getCurBlock()->FunctionType)
+                ->getReturnType();
+     else
+       llvm_unreachable("Unknown context type");
+diff --git a/src/clang/lib/Sema/SemaType.cpp b/src/clang/lib/Sema/SemaType.cpp
+index f39fc07..bab0d98 100644
+--- a/src/clang/lib/Sema/SemaType.cpp
++++ b/src/clang/lib/Sema/SemaType.cpp
+@@ -1755,7 +1755,7 @@ static bool checkQualifiedFunction(Sema &S, QualType T, SourceLocation Loc,
+     return false;
+ 
+   S.Diag(Loc, diag::err_compound_qualified_function_type)
+-    << QFK << isa<FunctionType>(T.IgnoreParens()) << T
++    << QFK << isa<FunctionType_clang>(T.IgnoreParens()) << T
+     << getFunctionQualifiersAsString(FPT);
+   return true;
+ }
+@@ -5054,7 +5054,7 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
+       if (FTI.isAmbiguous)
+         warnAboutAmbiguousFunction(S, D, DeclType, T);
+ 
+-      FunctionType::ExtInfo EI(
++      FunctionType_clang::ExtInfo EI(
+           getCCForDeclaratorChunk(S, D, DeclType.getAttrs(), FTI, chunkIndex));
+ 
+       // OpenCL disallows functions without a prototype, but it doesn't enforce
+@@ -6831,14 +6831,14 @@ namespace {
+     };
+ 
+     QualType Original;
+-    const FunctionType *Fn;
++    const FunctionType_clang *Fn;
+     SmallVector<unsigned char /*WrapKind*/, 8> Stack;
+ 
+     FunctionTypeUnwrapper(Sema &S, QualType T) : Original(T) {
+       while (true) {
+         const Type *Ty = T.getTypePtr();
+-        if (isa<FunctionType>(Ty)) {
+-          Fn = cast<FunctionType>(Ty);
++        if (isa<FunctionType_clang>(Ty)) {
++          Fn = cast<FunctionType_clang>(Ty);
+           return;
+         } else if (isa<ParenType>(Ty)) {
+           T = cast<ParenType>(Ty)->getInnerType();
+@@ -6879,9 +6879,9 @@ namespace {
+     }
+ 
+     bool isFunctionType() const { return (Fn != nullptr); }
+-    const FunctionType *get() const { return Fn; }
++    const FunctionType_clang *get() const { return Fn; }
+ 
+-    QualType wrap(Sema &S, const FunctionType *New) {
++    QualType wrap(Sema &S, const FunctionType_clang *New) {
+       // If T wasn't modified from the unwrapped type, do nothing.
+       if (New == get()) return Original;
+ 
+@@ -7585,7 +7585,7 @@ handleNonBlockingNonAllocatingTypeAttr(TypeProcessingState &TPState,
+ 
+   QualType NewType = S.Context.getFunctionType(FPT->getReturnType(),
+                                                FPT->getParamTypes(), EPI);
+-  QT = Unwrapped.wrap(S, NewType->getAs<FunctionType>());
++  QT = Unwrapped.wrap(S, NewType->getAs<FunctionType_clang>());
+   return true;
+ }
+ 
+@@ -7612,7 +7612,7 @@ static bool checkMutualExclusion(TypeProcessingState &state,
+ static bool handleArmStateAttribute(Sema &S,
+                                     FunctionProtoType::ExtProtoInfo &EPI,
+                                     ParsedAttr &Attr,
+-                                    FunctionType::ArmStateValue State) {
++                                    FunctionType_clang::ArmStateValue State) {
+   if (!Attr.getNumArgs()) {
+     S.Diag(Attr.getLoc(), diag::err_missing_arm_state) << Attr;
+     Attr.setInvalid();
+@@ -7626,13 +7626,13 @@ static bool handleArmStateAttribute(Sema &S,
+       return true;
+ 
+     unsigned Shift;
+-    FunctionType::ArmStateValue ExistingState;
++    FunctionType_clang::ArmStateValue ExistingState;
+     if (StateName == "za") {
+-      Shift = FunctionType::SME_ZAShift;
+-      ExistingState = FunctionType::getArmZAState(EPI.AArch64SMEAttributes);
++      Shift = FunctionType_clang::SME_ZAShift;
++      ExistingState = FunctionType_clang::getArmZAState(EPI.AArch64SMEAttributes);
+     } else if (StateName == "zt0") {
+-      Shift = FunctionType::SME_ZT0Shift;
+-      ExistingState = FunctionType::getArmZT0State(EPI.AArch64SMEAttributes);
++      Shift = FunctionType_clang::SME_ZT0Shift;
++      ExistingState = FunctionType_clang::getArmZT0State(EPI.AArch64SMEAttributes);
+     } else {
+       S.Diag(LiteralLoc, diag::err_unknown_arm_state) << StateName;
+       Attr.setInvalid();
+@@ -7642,7 +7642,7 @@ static bool handleArmStateAttribute(Sema &S,
+     // __arm_in(S), __arm_out(S), __arm_inout(S) and __arm_preserves(S)
+     // are all mutually exclusive for the same S, so check if there are
+     // conflicting attributes.
+-    if (ExistingState != FunctionType::ARM_None && ExistingState != State) {
++    if (ExistingState != FunctionType_clang::ARM_None && ExistingState != State) {
+       S.Diag(LiteralLoc, diag::err_conflicting_attributes_arm_state)
+           << StateName;
+       Attr.setInvalid();
+@@ -7650,7 +7650,7 @@ static bool handleArmStateAttribute(Sema &S,
+     }
+ 
+     EPI.setArmSMEAttribute(
+-        (FunctionType::AArch64SMETypeAttributes)((State << Shift)));
++        (FunctionType_clang::AArch64SMETypeAttributes)((State << Shift)));
+   }
+   return false;
+ }
+@@ -7672,7 +7672,7 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+       return false;
+ 
+     // Otherwise we can process right away.
+-    FunctionType::ExtInfo EI = unwrapped.get()->getExtInfo().withNoReturn(true);
++    FunctionType_clang::ExtInfo EI = unwrapped.get()->getExtInfo().withNoReturn(true);
+     type = unwrapped.wrap(S, S.Context.adjustFunctionType(unwrapped.get(), EI));
+     return true;
+   }
+@@ -7690,7 +7690,7 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+     }
+ 
+     // Otherwise we can process right away.
+-    FunctionType::ExtInfo EI =
++    FunctionType_clang::ExtInfo EI =
+         unwrapped.get()->getExtInfo().withCmseNSCall(true);
+     type = unwrapped.wrap(S, S.Context.adjustFunctionType(unwrapped.get(), EI));
+     return true;
+@@ -7713,7 +7713,7 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+     // Only actually change the underlying type in ARC builds.
+     QualType origType = type;
+     if (state.getSema().getLangOpts().ObjCAutoRefCount) {
+-      FunctionType::ExtInfo EI
++      FunctionType_clang::ExtInfo EI
+         = unwrapped.get()->getExtInfo().withProducesResult(true);
+       type = unwrapped.wrap(S, S.Context.adjustFunctionType(unwrapped.get(), EI));
+     }
+@@ -7731,7 +7731,7 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+     if (!unwrapped.isFunctionType())
+       return false;
+ 
+-    FunctionType::ExtInfo EI =
++    FunctionType_clang::ExtInfo EI =
+         unwrapped.get()->getExtInfo().withNoCallerSavedRegs(true);
+     type = unwrapped.wrap(S, S.Context.adjustFunctionType(unwrapped.get(), EI));
+     return true;
+@@ -7752,7 +7752,7 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+     if (!unwrapped.isFunctionType())
+       return true;
+ 
+-    FunctionType::ExtInfo EI =
++    FunctionType_clang::ExtInfo EI =
+       unwrapped.get()->getExtInfo().withNoCfCheck(true);
+     type = unwrapped.wrap(S, S.Context.adjustFunctionType(unwrapped.get(), EI));
+     return true;
+@@ -7768,17 +7768,17 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+       return false;
+ 
+     // Diagnose regparm with fastcall.
+-    const FunctionType *fn = unwrapped.get();
++    const FunctionType_clang *fn = unwrapped.get();
+     CallingConv_clang CC = fn->getCallConv();
+     if (CC == CC_X86FastCall) {
+       S.Diag(attr.getLoc(), diag::err_attributes_are_not_compatible)
+-          << FunctionType::getNameForCallConv(CC) << "regparm"
++          << FunctionType_clang::getNameForCallConv(CC) << "regparm"
+           << attr.isRegularKeywordAttribute();
+       attr.setInvalid();
+       return true;
+     }
+ 
+-    FunctionType::ExtInfo EI =
++    FunctionType_clang::ExtInfo EI =
+       unwrapped.get()->getExtInfo().withRegParm(value);
+     type = unwrapped.wrap(S, S.Context.adjustFunctionType(unwrapped.get(), EI));
+     return true;
+@@ -7817,27 +7817,27 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+       if (checkMutualExclusion(state, EPI, attr,
+                                ParsedAttr::AT_ArmStreamingCompatible))
+         return true;
+-      EPI.setArmSMEAttribute(FunctionType::SME_PStateSMEnabledMask);
++      EPI.setArmSMEAttribute(FunctionType_clang::SME_PStateSMEnabledMask);
+       break;
+     case ParsedAttr::AT_ArmStreamingCompatible:
+       if (checkMutualExclusion(state, EPI, attr, ParsedAttr::AT_ArmStreaming))
+         return true;
+-      EPI.setArmSMEAttribute(FunctionType::SME_PStateSMCompatibleMask);
++      EPI.setArmSMEAttribute(FunctionType_clang::SME_PStateSMCompatibleMask);
+       break;
+     case ParsedAttr::AT_ArmPreserves:
+-      if (handleArmStateAttribute(S, EPI, attr, FunctionType::ARM_Preserves))
++      if (handleArmStateAttribute(S, EPI, attr, FunctionType_clang::ARM_Preserves))
+         return true;
+       break;
+     case ParsedAttr::AT_ArmIn:
+-      if (handleArmStateAttribute(S, EPI, attr, FunctionType::ARM_In))
++      if (handleArmStateAttribute(S, EPI, attr, FunctionType_clang::ARM_In))
+         return true;
+       break;
+     case ParsedAttr::AT_ArmOut:
+-      if (handleArmStateAttribute(S, EPI, attr, FunctionType::ARM_Out))
++      if (handleArmStateAttribute(S, EPI, attr, FunctionType_clang::ARM_Out))
+         return true;
+       break;
+     case ParsedAttr::AT_ArmInOut:
+-      if (handleArmStateAttribute(S, EPI, attr, FunctionType::ARM_InOut))
++      if (handleArmStateAttribute(S, EPI, attr, FunctionType_clang::ARM_InOut))
+         return true;
+       break;
+     default:
+@@ -7846,7 +7846,7 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+ 
+     QualType newtype = S.Context.getFunctionType(FnTy->getReturnType(),
+                                                  FnTy->getParamTypes(), EPI);
+-    type = unwrapped.wrap(S, newtype->getAs<FunctionType>());
++    type = unwrapped.wrap(S, newtype->getAs<FunctionType_clang>());
+     return true;
+   }
+ 
+@@ -7897,7 +7897,7 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+                .getFunctionTypeWithExceptionSpec(
+                    QualType{Proto, 0},
+                    FunctionProtoType::ExceptionSpecInfo{EST_NoThrow})
+-               ->getAs<FunctionType>());
++               ->getAs<FunctionType_clang>());
+     return true;
+   }
+ 
+@@ -7916,7 +7916,7 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+   if (S.CheckCallingConvAttr(attr, CC, /*FunctionDecl=*/nullptr, CFT))
+     return true;
+ 
+-  const FunctionType *fn = unwrapped.get();
++  const FunctionType_clang *fn = unwrapped.get();
+   CallingConv_clang CCOld = fn->getCallConv();
+   Attr *CCAttr = getCCTypeAttr(S.Context, attr);
+ 
+@@ -7925,8 +7925,8 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+     // and the CCs don't match.
+     if (S.getCallingConvAttributedType(type)) {
+       S.Diag(attr.getLoc(), diag::err_attributes_are_not_compatible)
+-          << FunctionType::getNameForCallConv(CC)
+-          << FunctionType::getNameForCallConv(CCOld)
++          << FunctionType_clang::getNameForCallConv(CC)
++          << FunctionType_clang::getNameForCallConv(CCOld)
+           << attr.isRegularKeywordAttribute();
+       attr.setInvalid();
+       return true;
+@@ -7947,19 +7947,19 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+       // compatibility.
+       if (CC == CC_X86StdCall || CC == CC_X86FastCall)
+         return S.Diag(attr.getLoc(), diag::warn_cconv_unsupported)
+-               << FunctionType::getNameForCallConv(CC)
++               << FunctionType_clang::getNameForCallConv(CC)
+                << (int)Sema::CallingConventionIgnoredReason::VariadicFunction;
+ 
+       attr.setInvalid();
+       return S.Diag(attr.getLoc(), diag::err_cconv_varargs)
+-             << FunctionType::getNameForCallConv(CC);
++             << FunctionType_clang::getNameForCallConv(CC);
+     }
+   }
+ 
+   // Also diagnose fastcall with regparm.
+   if (CC == CC_X86FastCall && fn->getHasRegParm()) {
+     S.Diag(attr.getLoc(), diag::err_attributes_are_not_compatible)
+-        << "regparm" << FunctionType::getNameForCallConv(CC_X86FastCall)
++        << "regparm" << FunctionType_clang::getNameForCallConv(CC_X86FastCall)
+         << attr.isRegularKeywordAttribute();
+     attr.setInvalid();
+     return true;
+@@ -7997,7 +7997,7 @@ bool Sema::hasExplicitCallingConv(QualType T) {
+ void Sema::adjustMemberFunctionCC(QualType &T, bool HasThisPointer,
+                                   bool IsCtorOrDtor, SourceLocation Loc) {
+   FunctionTypeUnwrapper Unwrapped(*this, T);
+-  const FunctionType *FT = Unwrapped.get();
++  const FunctionType_clang *FT = Unwrapped.get();
+   bool IsVariadic = (isa<FunctionProtoType>(FT) &&
+                      cast<FunctionProtoType>(FT)->isVariadic());
+   CallingConv_clang CurCC = FT->getCallConv();
+@@ -8014,7 +8014,7 @@ void Sema::adjustMemberFunctionCC(QualType &T, bool HasThisPointer,
+     // Again, this is what MS compiler does.
+     if (CurCC != CC_X86StdCall)
+       Diag(Loc, diag::warn_cconv_unsupported)
+-          << FunctionType::getNameForCallConv(CurCC)
++          << FunctionType_clang::getNameForCallConv(CurCC)
+           << (int)Sema::CallingConventionIgnoredReason::ConstructorDestructor;
+   // Default adjustment.
+   } else {
+diff --git a/src/clang/lib/Serialization/ASTReaderDecl.cpp b/src/clang/lib/Serialization/ASTReaderDecl.cpp
+index 6f7fa90..b051e6f 100644
+--- a/src/clang/lib/Serialization/ASTReaderDecl.cpp
++++ b/src/clang/lib/Serialization/ASTReaderDecl.cpp
+@@ -1039,7 +1039,7 @@ void ASTDeclReader::VisitFunctionDecl(FunctionDecl *FD) {
+   // back to the type as written if it involves a deduced return type.
+   if (FD->getTypeSourceInfo() && FD->getTypeSourceInfo()
+                                      ->getType()
+-                                     ->castAs<FunctionType>()
++                                     ->castAs<FunctionType_clang>()
+                                      ->getReturnType()
+                                      ->getContainedAutoType()) {
+     // We'll set up the real type in Visit, once we've finished loading the
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/NullabilityChecker.cpp b/src/clang/lib/StaticAnalyzer/Checkers/NullabilityChecker.cpp
+index 32bb748..b84574c 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/NullabilityChecker.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/NullabilityChecker.cpp
+@@ -872,7 +872,7 @@ void NullabilityChecker::checkPostCall(const CallEvent &Call,
+   // ObjC Messages handles in a different callback.
+   if (Call.getKind() == CE_ObjCMessage)
+     return;
+-  const FunctionType *FuncType = Decl->getFunctionType();
++  const FunctionType_clang *FuncType = Decl->getFunctionType();
+   if (!FuncType)
+     return;
+   QualType ReturnType = FuncType->getReturnType();
+diff --git a/src/clang/lib/StaticAnalyzer/Core/CallEvent.cpp b/src/clang/lib/StaticAnalyzer/Core/CallEvent.cpp
+index 8a5c2b7..1cd50f5 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/CallEvent.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/CallEvent.cpp
+@@ -365,7 +365,7 @@ QualType CallEvent::getDeclaredResultType(const Decl *D) {
+     // type is inferred. (That's signified with a dependent result type.)
+     if (const TypeSourceInfo *TSI = BD->getSignatureAsWritten()) {
+       QualType Ty = TSI->getType();
+-      if (const FunctionType *FT = Ty->getAs<FunctionType>())
++      if (const FunctionType_clang *FT = Ty->getAs<FunctionType_clang>())
+         Ty = FT->getReturnType();
+       if (!Ty->isDependentType())
+         return Ty;
+diff --git a/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp b/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp
+index c6b1b85..b4bd793 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp
+@@ -1077,7 +1077,7 @@ const VarRegion *MemRegionManager::getVarRegion(const VarDecl *D,
+             T = TSI->getType();
+           if (T.isNull())
+             T = getContext().VoidTy;
+-          if (!T->getAs<FunctionType>()) {
++          if (!T->getAs<FunctionType_clang>()) {
+             FunctionProtoType::ExtProtoInfo Ext;
+             T = getContext().getFunctionType(T, std::nullopt, Ext);
+           }
+diff --git a/src/clang/tools/libclang/CIndex.cpp b/src/clang/tools/libclang/CIndex.cpp
+index 3fe961a..ef19d78 100644
+--- a/src/clang/tools/libclang/CIndex.cpp
++++ b/src/clang/tools/libclang/CIndex.cpp
+@@ -811,7 +811,7 @@ bool CursorVisitor::VisitDeclaratorDecl(DeclaratorDecl *DD) {
+ 
+ static bool HasTrailingReturnType(FunctionDecl *ND) {
+   const QualType Ty = ND->getType();
+-  if (const FunctionType *AFT = Ty->getAs<FunctionType>()) {
++  if (const FunctionType_clang *AFT = Ty->getAs<FunctionType_clang>()) {
+     if (const FunctionProtoType *FT = dyn_cast<FunctionProtoType>(AFT))
+       return FT->hasTrailingReturn();
+   }
+diff --git a/src/clang/tools/libclang/CXType.cpp b/src/clang/tools/libclang/CXType.cpp
+index 991767d..15752a8 100644
+--- a/src/clang/tools/libclang/CXType.cpp
++++ b/src/clang/tools/libclang/CXType.cpp
+@@ -657,7 +657,7 @@ CXCallingConv clang_getFunctionTypeCallingConv(CXType X) {
+   if (T.isNull())
+     return CXCallingConv_Invalid;
+   
+-  if (const FunctionType *FD = T->getAs<FunctionType>()) {
++  if (const FunctionType_clang *FD = T->getAs<FunctionType_clang>()) {
+ #define TCALLINGCONV(X) case CC_##X: return CXCallingConv_##X
+     switch (FD->getCallConv()) {
+       TCALLINGCONV(C);
+@@ -729,7 +729,7 @@ CXType clang_getResultType(CXType X) {
+   if (T.isNull())
+     return MakeCXType(QualType(), GetTU(X));
+   
+-  if (const FunctionType *FD = T->getAs<FunctionType>())
++  if (const FunctionType_clang *FD = T->getAs<FunctionType_clang>())
+     return MakeCXType(FD->getReturnType(), GetTU(X));
+ 
+   return MakeCXType(QualType(), GetTU(X));

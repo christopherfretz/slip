@@ -1,0 +1,3850 @@
+From 33d7ab8167c1e914e0a51c6e8b69dc83cc4d6ce9 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:34 -0500
+Subject: [PATCH] StringLiteral is called StringLiteral_clang: the places that
+ Slip's map found
+
+---
+ src/clang/examples/Attribute/Attribute.cpp    |  4 +-
+ src/clang/include/clang/AST/ASTContext.h      |  4 +-
+ src/clang/include/clang/AST/Decl.h            | 28 +++++++-------
+ src/clang/include/clang/AST/Expr.h            | 34 ++++++++---------
+ src/clang/include/clang/AST/ExprObjC.h        |  8 ++--
+ src/clang/include/clang/AST/JSONNodeDumper.h  |  2 +-
+ src/clang/include/clang/AST/Mangle.h          |  6 +--
+ src/clang/include/clang/AST/Stmt.h            | 38 +++++++++----------
+ src/clang/include/clang/AST/TextNodeDumper.h  |  2 +-
+ .../include/clang/ASTMatchers/ASTMatchers.h   |  4 +-
+ .../clang/ASTMatchers/ASTMatchersInternal.h   |  4 +-
+ src/clang/include/clang/Parse/Parser.h        |  2 +-
+ src/clang/include/clang/Sema/Sema.h           | 32 ++++++++--------
+ src/clang/include/clang/Sema/SemaObjC.h       |  2 +-
+ .../Core/PathSensitive/MemRegion.h            | 10 ++---
+ src/clang/lib/AST/ASTContext.cpp              |  6 +--
+ src/clang/lib/AST/ASTImporter.cpp             | 12 +++---
+ .../lib/AST/ASTStructuralEquivalence.cpp      |  2 +-
+ src/clang/lib/AST/Decl.cpp                    | 16 ++++----
+ src/clang/lib/AST/DeclPrinter.cpp             |  2 +-
+ src/clang/lib/AST/Expr.cpp                    | 30 +++++++--------
+ src/clang/lib/AST/ExprConstant.cpp            | 28 +++++++-------
+ src/clang/lib/AST/Interp/Compiler.cpp         | 10 ++---
+ src/clang/lib/AST/Interp/Compiler.h           |  2 +-
+ src/clang/lib/AST/Interp/Program.cpp          |  2 +-
+ src/clang/lib/AST/Interp/Program.h            |  4 +-
+ src/clang/lib/AST/ItaniumMangle.cpp           |  6 +--
+ src/clang/lib/AST/JSONNodeDumper.cpp          |  4 +-
+ src/clang/lib/AST/MicrosoftMangle.cpp         |  8 ++--
+ src/clang/lib/AST/ODRHash.cpp                 |  2 +-
+ src/clang/lib/AST/OSLog.cpp                   |  2 +-
+ src/clang/lib/AST/OpenMPClause.cpp            |  2 +-
+ src/clang/lib/AST/Stmt.cpp                    | 18 ++++-----
+ src/clang/lib/AST/StmtPrinter.cpp             |  4 +-
+ src/clang/lib/AST/StmtProfile.cpp             |  2 +-
+ src/clang/lib/AST/TextNodeDumper.cpp          |  4 +-
+ .../lib/ASTMatchers/ASTMatchersInternal.cpp   |  2 +-
+ src/clang/lib/Analysis/ReachableCode.cpp      |  2 +-
+ src/clang/lib/Analysis/ThreadSafetyCommon.cpp |  4 +-
+ src/clang/lib/CodeGen/CGBuiltin.cpp           | 18 ++++-----
+ src/clang/lib/CodeGen/CGDebugInfo.cpp         |  2 +-
+ src/clang/lib/CodeGen/CGDebugInfo.h           |  2 +-
+ src/clang/lib/CodeGen/CGExpr.cpp              |  4 +-
+ src/clang/lib/CodeGen/CGExprAgg.cpp           |  2 +-
+ src/clang/lib/CodeGen/CGExprCXX.cpp           |  6 +--
+ src/clang/lib/CodeGen/CGExprConstant.cpp      | 16 ++++----
+ src/clang/lib/CodeGen/CGObjCGNU.cpp           |  6 +--
+ src/clang/lib/CodeGen/CGObjCMac.cpp           | 10 ++---
+ src/clang/lib/CodeGen/CGObjCRuntime.h         |  2 +-
+ src/clang/lib/CodeGen/CGOpenMPRuntime.cpp     |  2 +-
+ src/clang/lib/CodeGen/CGStmt.cpp              |  2 +-
+ src/clang/lib/CodeGen/CodeGenFunction.h       |  2 +-
+ src/clang/lib/CodeGen/CodeGenModule.cpp       |  8 ++--
+ src/clang/lib/CodeGen/CodeGenModule.h         |  8 ++--
+ .../lib/Edit/RewriteObjCFoundationAPI.cpp     |  4 +-
+ .../Frontend/Rewrite/RewriteModernObjC.cpp    |  4 +-
+ .../lib/Frontend/Rewrite/RewriteObjC.cpp      |  4 +-
+ src/clang/lib/Parse/ParseCXXInlineMethods.cpp |  8 ++--
+ src/clang/lib/Parse/ParseDeclCXX.cpp          |  6 +--
+ src/clang/lib/Parse/ParseInit.cpp             |  4 +-
+ src/clang/lib/Parse/ParseOpenMP.cpp           |  2 +-
+ src/clang/lib/Parse/ParsePragma.cpp           | 16 ++++----
+ src/clang/lib/Parse/ParseStmtAsm.cpp          |  2 +-
+ src/clang/lib/Parse/Parser.cpp                |  6 +--
+ src/clang/lib/Sema/SemaARM.cpp                |  4 +-
+ src/clang/lib/Sema/SemaAttr.cpp               | 10 ++---
+ src/clang/lib/Sema/SemaCast.cpp               |  2 +-
+ src/clang/lib/Sema/SemaChecking.cpp           | 38 +++++++++----------
+ src/clang/lib/Sema/SemaDecl.cpp               | 14 +++----
+ src/clang/lib/Sema/SemaDeclAttr.cpp           | 20 +++++-----
+ src/clang/lib/Sema/SemaDeclCXX.cpp            |  8 ++--
+ src/clang/lib/Sema/SemaExpr.cpp               | 30 +++++++--------
+ src/clang/lib/Sema/SemaExprCXX.cpp            |  4 +-
+ src/clang/lib/Sema/SemaExprObjC.cpp           | 20 +++++-----
+ src/clang/lib/Sema/SemaInit.cpp               | 22 +++++------
+ src/clang/lib/Sema/SemaLookup.cpp             |  2 +-
+ src/clang/lib/Sema/SemaObjC.cpp               |  8 ++--
+ src/clang/lib/Sema/SemaOpenMP.cpp             |  8 ++--
+ src/clang/lib/Sema/SemaOverload.cpp           | 12 +++---
+ src/clang/lib/Sema/SemaStmtAsm.cpp            | 20 +++++-----
+ src/clang/lib/Sema/SemaTemplateDeduction.cpp  |  2 +-
+ src/clang/lib/Sema/SemaType.cpp               |  4 +-
+ src/clang/lib/Sema/TreeTransform.h            |  2 +-
+ src/clang/lib/Serialization/ASTReaderDecl.cpp |  8 ++--
+ src/clang/lib/Serialization/ASTReaderStmt.cpp | 20 +++++-----
+ src/clang/lib/Serialization/ASTWriterDecl.cpp |  2 +-
+ src/clang/lib/Serialization/ASTWriterStmt.cpp |  2 +-
+ .../Checkers/CStringChecker.cpp               | 14 +++----
+ .../Checkers/CheckSecuritySyntaxOnly.cpp      |  8 ++--
+ .../StaticAnalyzer/Checkers/ChrootChecker.cpp |  2 +-
+ .../Checkers/ExprInspectionChecker.cpp        |  8 ++--
+ .../Checkers/IdenticalExprChecker.cpp         |  4 +-
+ .../Checkers/OSObjectCStyleCast.cpp           |  2 +-
+ .../Checkers/WebKit/PtrTypesSemantics.cpp     |  2 +-
+ .../lib/StaticAnalyzer/Core/MemRegion.cpp     |  4 +-
+ .../lib/StaticAnalyzer/Core/RegionStore.cpp   | 10 ++---
+ .../lib/StaticAnalyzer/Core/SValBuilder.cpp   |  2 +-
+ src/clang/lib/Tooling/ASTDiff/ASTDiff.cpp     |  2 +-
+ .../lib/Tooling/Refactoring/ASTSelection.cpp  |  2 +-
+ src/clang/lib/Tooling/Syntax/BuildTree.cpp    |  2 +-
+ src/clang/tools/libclang/CIndex.cpp           | 24 ++++++------
+ src/clang/unittests/AST/AttrTest.cpp          |  2 +-
+ 102 files changed, 425 insertions(+), 425 deletions(-)
+
+diff --git a/src/clang/examples/Attribute/Attribute.cpp b/src/clang/examples/Attribute/Attribute.cpp
+index 9d6cf9a..fa75fa1 100644
+--- a/src/clang/examples/Attribute/Attribute.cpp
++++ b/src/clang/examples/Attribute/Attribute.cpp
+@@ -72,8 +72,8 @@ struct ExampleAttrInfo : public ParsedAttrInfo {
+     // If there are arguments, the first argument should be a string literal.
+     if (Attr.getNumArgs() > 0) {
+       auto *Arg0 = Attr.getArgAsExpr(0);
+-      StringLiteral *Literal =
+-          dyn_cast<StringLiteral>(Arg0->IgnoreParenCasts());
++      StringLiteral_clang *Literal =
++          dyn_cast<StringLiteral_clang>(Arg0->IgnoreParenCasts());
+       if (!Literal) {
+         unsigned ID = S.getDiagnostics().getCustomDiagID(
+             DiagnosticsEngine::Error, "first argument to the 'example' "
+diff --git a/src/clang/include/clang/AST/ASTContext.h b/src/clang/include/clang/AST/ASTContext.h
+index 92d921d..c7c538f 100644
+--- a/src/clang/include/clang/AST/ASTContext.h
++++ b/src/clang/include/clang/AST/ASTContext.h
+@@ -318,7 +318,7 @@ class ASTContext : public RefCountedBase<ASTContext> {
+   /// value.
+   ///
+   /// This is lazily created.  This is intentionally not serialized.
+-  mutable llvm::StringMap<StringLiteral *> StringLiteralCache;
++  mutable llvm::StringMap<StringLiteral_clang *> StringLiteralCache;
+ 
+   /// MD5 hash of CUID. It is calculated when first used and cached by this
+   /// data member.
+@@ -3223,7 +3223,7 @@ public:
+   /// Return a string representing the human readable name for the specified
+   /// function declaration or file name. Used by SourceLocExpr and
+   /// PredefinedExpr to cache evaluated results.
+-  StringLiteral *getPredefinedStringLiteralFromCache(StringRef Key) const;
++  StringLiteral_clang *getPredefinedStringLiteralFromCache(StringRef Key) const;
+ 
+   /// Return a declaration for the global GUID object representing the given
+   /// GUID value.
+diff --git a/src/clang/include/clang/AST/Decl.h b/src/clang/include/clang/AST/Decl.h
+index 40f855d..b432d3d 100644
+--- a/src/clang/include/clang/AST/Decl.h
++++ b/src/clang/include/clang/AST/Decl.h
+@@ -68,7 +68,7 @@ class NamespaceDecl;
+ class ParmVarDecl;
+ class RecordDecl;
+ class Stmt;
+-class StringLiteral;
++class StringLiteral_clang;
+ class TagDecl;
+ class TemplateArgumentList;
+ class TemplateArgumentListInfo;
+@@ -1957,7 +1957,7 @@ public:
+   /// Stashed information about a defaulted/deleted function body.
+   class DefaultedOrDeletedFunctionInfo final
+       : llvm::TrailingObjects<DefaultedOrDeletedFunctionInfo, DeclAccessPair,
+-                              StringLiteral *> {
++                              StringLiteral_clang *> {
+     friend TrailingObjects;
+     unsigned NumLookups;
+     bool HasDeletedMessage;
+@@ -1969,7 +1969,7 @@ public:
+   public:
+     static DefaultedOrDeletedFunctionInfo *
+     Create(ASTContext &Context, ArrayRef<DeclAccessPair> Lookups,
+-           StringLiteral *DeletedMessage = nullptr);
++           StringLiteral_clang *DeletedMessage = nullptr);
+ 
+     /// Get the unqualified lookup results that should be used in this
+     /// defaulted function definition.
+@@ -1977,12 +1977,12 @@ public:
+       return {getTrailingObjects<DeclAccessPair>(), NumLookups};
+     }
+ 
+-    StringLiteral *getDeletedMessage() const {
+-      return HasDeletedMessage ? *getTrailingObjects<StringLiteral *>()
++    StringLiteral_clang *getDeletedMessage() const {
++      return HasDeletedMessage ? *getTrailingObjects<StringLiteral_clang *>()
+                                : nullptr;
+     }
+ 
+-    void setDeletedMessage(StringLiteral *Message);
++    void setDeletedMessage(StringLiteral_clang *Message);
+   };
+ 
+ private:
+@@ -2470,7 +2470,7 @@ public:
+     return FunctionDeclBits.IsDeleted && !isDefaulted();
+   }
+ 
+-  void setDeletedAsWritten(bool D = true, StringLiteral *Message = nullptr);
++  void setDeletedAsWritten(bool D = true, StringLiteral_clang *Message = nullptr);
+ 
+   /// Determines whether this function is "main", which is the
+   /// entry point into an executable program.
+@@ -2627,7 +2627,7 @@ public:
+   }
+ 
+   /// Get the message that indicates why this function was deleted.
+-  StringLiteral *getDeletedMessage() const {
++  StringLiteral_clang *getDeletedMessage() const {
+     return FunctionDeclBits.HasDefaultedOrDeletedInfo
+                ? DefaultedOrDeletedInfo->getDeletedMessage()
+                : nullptr;
+@@ -4391,10 +4391,10 @@ private:
+ };
+ 
+ class FileScopeAsmDecl : public Decl {
+-  StringLiteral *AsmString;
++  StringLiteral_clang *AsmString;
+   SourceLocation RParenLoc;
+ 
+-  FileScopeAsmDecl(DeclContext *DC, StringLiteral *asmstring,
++  FileScopeAsmDecl(DeclContext *DC, StringLiteral_clang *asmstring,
+                    SourceLocation StartL, SourceLocation EndL)
+     : Decl(FileScopeAsm, DC, StartL), AsmString(asmstring), RParenLoc(EndL) {}
+ 
+@@ -4402,7 +4402,7 @@ class FileScopeAsmDecl : public Decl {
+ 
+ public:
+   static FileScopeAsmDecl *Create(ASTContext &C, DeclContext *DC,
+-                                  StringLiteral *Str, SourceLocation AsmLoc,
++                                  StringLiteral_clang *Str, SourceLocation AsmLoc,
+                                   SourceLocation RParenLoc);
+ 
+   static FileScopeAsmDecl *CreateDeserialized(ASTContext &C, GlobalDeclID ID);
+@@ -4414,9 +4414,9 @@ public:
+     return SourceRange(getAsmLoc(), getRParenLoc());
+   }
+ 
+-  const StringLiteral *getAsmString() const { return AsmString; }
+-  StringLiteral *getAsmString() { return AsmString; }
+-  void setAsmString(StringLiteral *Asm) { AsmString = Asm; }
++  const StringLiteral_clang *getAsmString() const { return AsmString; }
++  StringLiteral_clang *getAsmString() { return AsmString; }
++  void setAsmString(StringLiteral_clang *Asm) { AsmString = Asm; }
+ 
+   static bool classof(const Decl *D) { return classofKind(D->getKind()); }
+   static bool classofKind(Kind K) { return K == FileScopeAsm; }
+diff --git a/src/clang/include/clang/AST/Expr.h b/src/clang/include/clang/AST/Expr.h
+index 66805cd..3c4db3e 100644
+--- a/src/clang/include/clang/AST/Expr.h
++++ b/src/clang/include/clang/AST/Expr.h
+@@ -54,7 +54,7 @@ namespace clang {
+   class ObjCPropertyRefExpr;
+   class OpaqueValueExpr;
+   class ParmVarDecl;
+-  class StringLiteral;
++  class StringLiteral_clang;
+   class TargetInfo;
+   class ValueDecl;
+ 
+@@ -1772,9 +1772,9 @@ enum class StringLiteralKind {
+ ///   char X[2] = "foobar";
+ /// In this case, getByteLength() will return 6, but the string literal will
+ /// have type "char[2]".
+-class StringLiteral final
++class StringLiteral_clang final
+     : public Expr,
+-      private llvm::TrailingObjects<StringLiteral, unsigned, SourceLocation,
++      private llvm::TrailingObjects<StringLiteral_clang, unsigned, SourceLocation,
+                                     char> {
+   friend class ASTStmtReader;
+   friend TrailingObjects;
+@@ -1814,12 +1814,12 @@ class StringLiteral final
+   }
+ 
+   /// Build a string literal.
+-  StringLiteral(const ASTContext &Ctx, StringRef Str, StringLiteralKind Kind,
++  StringLiteral_clang(const ASTContext &Ctx, StringRef Str, StringLiteralKind Kind,
+                 bool Pascal, QualType Ty, const SourceLocation *Loc,
+                 unsigned NumConcatenated);
+ 
+   /// Build an empty string literal.
+-  StringLiteral(EmptyShell Empty, unsigned NumConcatenated, unsigned Length,
++  StringLiteral_clang(EmptyShell Empty, unsigned NumConcatenated, unsigned Length,
+                 unsigned CharByteWidth);
+ 
+   /// Map a target and string kind to the appropriate character width.
+@@ -1835,20 +1835,20 @@ class StringLiteral final
+ public:
+   /// This is the "fully general" constructor that allows representation of
+   /// strings formed from multiple concatenated tokens.
+-  static StringLiteral *Create(const ASTContext &Ctx, StringRef Str,
++  static StringLiteral_clang *Create(const ASTContext &Ctx, StringRef Str,
+                                StringLiteralKind Kind, bool Pascal, QualType Ty,
+                                const SourceLocation *Loc,
+                                unsigned NumConcatenated);
+ 
+   /// Simple constructor for string literals made from one token.
+-  static StringLiteral *Create(const ASTContext &Ctx, StringRef Str,
++  static StringLiteral_clang *Create(const ASTContext &Ctx, StringRef Str,
+                                StringLiteralKind Kind, bool Pascal, QualType Ty,
+                                SourceLocation Loc) {
+     return Create(Ctx, Str, Kind, Pascal, Ty, &Loc, 1);
+   }
+ 
+   /// Construct an empty string literal.
+-  static StringLiteral *CreateEmpty(const ASTContext &Ctx,
++  static StringLiteral_clang *CreateEmpty(const ASTContext &Ctx,
+                                     unsigned NumConcatenated, unsigned Length,
+                                     unsigned CharByteWidth);
+ 
+@@ -1997,14 +1997,14 @@ class PredefinedExpr final
+   // hasFunctionName() is true and is always a "StringLiteral *".
+ 
+   PredefinedExpr(SourceLocation L, QualType FNTy, PredefinedIdentKind IK,
+-                 bool IsTransparent, StringLiteral *SL);
++                 bool IsTransparent, StringLiteral_clang *SL);
+ 
+   explicit PredefinedExpr(EmptyShell Empty, bool HasFunctionName);
+ 
+   /// True if this PredefinedExpr has storage for a function name.
+   bool hasFunctionName() const { return PredefinedExprBits.HasFunctionName; }
+ 
+-  void setFunctionName(StringLiteral *SL) {
++  void setFunctionName(StringLiteral_clang *SL) {
+     assert(hasFunctionName() &&
+            "This PredefinedExpr has no storage for a function name!");
+     *getTrailingObjects<Stmt *>() = SL;
+@@ -2017,7 +2017,7 @@ public:
+   /// StringLiteral.
+   static PredefinedExpr *Create(const ASTContext &Ctx, SourceLocation L,
+                                 QualType FNTy, PredefinedIdentKind IK,
+-                                bool IsTransparent, StringLiteral *SL);
++                                bool IsTransparent, StringLiteral_clang *SL);
+ 
+   /// Create an empty PredefinedExpr.
+   static PredefinedExpr *CreateEmpty(const ASTContext &Ctx,
+@@ -2032,15 +2032,15 @@ public:
+   SourceLocation getLocation() const { return PredefinedExprBits.Loc; }
+   void setLocation(SourceLocation L) { PredefinedExprBits.Loc = L; }
+ 
+-  StringLiteral *getFunctionName() {
++  StringLiteral_clang *getFunctionName() {
+     return hasFunctionName()
+-               ? static_cast<StringLiteral *>(*getTrailingObjects<Stmt *>())
++               ? static_cast<StringLiteral_clang *>(*getTrailingObjects<Stmt *>())
+                : nullptr;
+   }
+ 
+-  const StringLiteral *getFunctionName() const {
++  const StringLiteral_clang *getFunctionName() const {
+     return hasFunctionName()
+-               ? static_cast<StringLiteral *>(*getTrailingObjects<Stmt *>())
++               ? static_cast<StringLiteral_clang *>(*getTrailingObjects<Stmt *>())
+                : nullptr;
+   }
+ 
+@@ -4825,7 +4825,7 @@ private:
+ 
+ /// Stores data related to a single #embed directive.
+ struct EmbedDataStorage {
+-  StringLiteral *BinaryData;
++  StringLiteral_clang *BinaryData;
+   size_t getDataElementCount() const { return BinaryData->getByteLength(); }
+ };
+ 
+@@ -4871,7 +4871,7 @@ public:
+   SourceLocation getBeginLoc() const { return EmbedKeywordLoc; }
+   SourceLocation getEndLoc() const { return EmbedKeywordLoc; }
+ 
+-  StringLiteral *getDataStringLiteral() const { return Data->BinaryData; }
++  StringLiteral_clang *getDataStringLiteral() const { return Data->BinaryData; }
+   EmbedDataStorage *getData() const { return Data; }
+ 
+   unsigned getStartingElementPos() const { return Begin; }
+diff --git a/src/clang/include/clang/AST/ExprObjC.h b/src/clang/include/clang/AST/ExprObjC.h
+index f833916..5525850 100644
+--- a/src/clang/include/clang/AST/ExprObjC.h
++++ b/src/clang/include/clang/AST/ExprObjC.h
+@@ -53,7 +53,7 @@ class ObjCStringLiteral : public Expr {
+   SourceLocation AtLoc;
+ 
+ public:
+-  ObjCStringLiteral(StringLiteral *SL, QualType T, SourceLocation L)
++  ObjCStringLiteral(StringLiteral_clang *SL, QualType T, SourceLocation L)
+       : Expr(ObjCStringLiteralClass, T, VK_PRValue, OK_Ordinary), String(SL),
+         AtLoc(L) {
+     setDependence(ExprDependence::None);
+@@ -61,9 +61,9 @@ public:
+   explicit ObjCStringLiteral(EmptyShell Empty)
+       : Expr(ObjCStringLiteralClass, Empty) {}
+ 
+-  StringLiteral *getString() { return cast<StringLiteral>(String); }
+-  const StringLiteral *getString() const { return cast<StringLiteral>(String); }
+-  void setString(StringLiteral *S) { String = S; }
++  StringLiteral_clang *getString() { return cast<StringLiteral_clang>(String); }
++  const StringLiteral_clang *getString() const { return cast<StringLiteral_clang>(String); }
++  void setString(StringLiteral_clang *S) { String = S; }
+ 
+   SourceLocation getAtLoc() const { return AtLoc; }
+   void setAtLoc(SourceLocation L) { AtLoc = L; }
+diff --git a/src/clang/include/clang/AST/JSONNodeDumper.h b/src/clang/include/clang/AST/JSONNodeDumper.h
+index 55bd583..fd72839 100644
+--- a/src/clang/include/clang/AST/JSONNodeDumper.h
++++ b/src/clang/include/clang/AST/JSONNodeDumper.h
+@@ -327,7 +327,7 @@ public:
+   void VisitCharacterLiteral(const CharacterLiteral *CL);
+   void VisitFixedPointLiteral(const FixedPointLiteral *FPL);
+   void VisitFloatingLiteral(const FloatingLiteral *FL);
+-  void VisitStringLiteral(const StringLiteral *SL);
++  void VisitStringLiteral(const StringLiteral_clang *SL);
+   void VisitCXXBoolLiteralExpr(const CXXBoolLiteralExpr *BLE);
+ 
+   void VisitIfStmt(const IfStmt *IS);
+diff --git a/src/clang/include/clang/AST/Mangle.h b/src/clang/include/clang/AST/Mangle.h
+index 9973659..14f0976 100644
+--- a/src/clang/include/clang/AST/Mangle.h
++++ b/src/clang/include/clang/AST/Mangle.h
+@@ -35,7 +35,7 @@ namespace clang {
+   struct MethodVFTableLocation;
+   class NamedDecl;
+   class ObjCMethodDecl;
+-  class StringLiteral;
++  class StringLiteral_clang;
+   struct ThisAdjustment;
+   struct ThunkInfo;
+   class VarDecl;
+@@ -119,7 +119,7 @@ public:
+ 
+   bool shouldMangleDeclName(const NamedDecl *D);
+   virtual bool shouldMangleCXXName(const NamedDecl *D) = 0;
+-  virtual bool shouldMangleStringLiteral(const StringLiteral *SL) = 0;
++  virtual bool shouldMangleStringLiteral(const StringLiteral_clang *SL) = 0;
+ 
+   virtual bool isUniqueInternalLinkageDecl(const NamedDecl *ND) {
+     return false;
+@@ -142,7 +142,7 @@ public:
+   virtual void mangleCXXRTTI(QualType T, raw_ostream &) = 0;
+   virtual void mangleCXXRTTIName(QualType T, raw_ostream &,
+                                  bool NormalizeIntegers = false) = 0;
+-  virtual void mangleStringLiteral(const StringLiteral *SL, raw_ostream &) = 0;
++  virtual void mangleStringLiteral(const StringLiteral_clang *SL, raw_ostream &) = 0;
+   virtual void mangleMSGuidDecl(const MSGuidDecl *GD, raw_ostream&);
+ 
+   void mangleGlobalBlock(const BlockDecl *BD,
+diff --git a/src/clang/include/clang/AST/Stmt.h b/src/clang/include/clang/AST/Stmt.h
+index bbd7634..c9089f6 100644
+--- a/src/clang/include/clang/AST/Stmt.h
++++ b/src/clang/include/clang/AST/Stmt.h
+@@ -64,7 +64,7 @@ class PrinterHelper;
+ struct PrintingPolicy;
+ class RecordDecl;
+ class SourceManager;
+-class StringLiteral;
++class StringLiteral_clang;
+ class Token;
+ class VarDecl;
+ enum class CharacterLiteralKind;
+@@ -470,7 +470,7 @@ protected:
+ 
+   class StringLiteralBitfields {
+     friend class ASTStmtReader;
+-    friend class StringLiteral;
++    friend class StringLiteral_clang;
+ 
+     LLVM_PREFERRED_TYPE(ExprBitfields)
+     unsigned : NumExprBits;
+@@ -3265,20 +3265,20 @@ class GCCAsmStmt : public AsmStmt {
+   friend class ASTStmtReader;
+ 
+   SourceLocation RParenLoc;
+-  StringLiteral *AsmStr;
++  StringLiteral_clang *AsmStr;
+ 
+   // FIXME: If we wanted to, we could allocate all of these in one big array.
+-  StringLiteral **Constraints = nullptr;
+-  StringLiteral **Clobbers = nullptr;
++  StringLiteral_clang **Constraints = nullptr;
++  StringLiteral_clang **Clobbers = nullptr;
+   IdentifierInfo **Names = nullptr;
+   unsigned NumLabels = 0;
+ 
+ public:
+   GCCAsmStmt(const ASTContext &C, SourceLocation asmloc, bool issimple,
+              bool isvolatile, unsigned numoutputs, unsigned numinputs,
+-             IdentifierInfo **names, StringLiteral **constraints, Expr **exprs,
+-             StringLiteral *asmstr, unsigned numclobbers,
+-             StringLiteral **clobbers, unsigned numlabels,
++             IdentifierInfo **names, StringLiteral_clang **constraints, Expr **exprs,
++             StringLiteral_clang *asmstr, unsigned numclobbers,
++             StringLiteral_clang **clobbers, unsigned numlabels,
+              SourceLocation rparenloc);
+ 
+   /// Build an empty inline-assembly statement.
+@@ -3289,9 +3289,9 @@ public:
+ 
+   //===--- Asm String Analysis ---===//
+ 
+-  const StringLiteral *getAsmString() const { return AsmStr; }
+-  StringLiteral *getAsmString() { return AsmStr; }
+-  void setAsmString(StringLiteral *E) { AsmStr = E; }
++  const StringLiteral_clang *getAsmString() const { return AsmStr; }
++  StringLiteral_clang *getAsmString() { return AsmStr; }
++  void setAsmString(StringLiteral_clang *E) { AsmStr = E; }
+ 
+   /// AsmStringPiece - this is part of a decomposed asm string specification
+   /// (for use with the AnalyzeAsmString function below).  An asm string is
+@@ -3362,10 +3362,10 @@ public:
+ 
+   StringRef getOutputConstraint(unsigned i) const;
+ 
+-  const StringLiteral *getOutputConstraintLiteral(unsigned i) const {
++  const StringLiteral_clang *getOutputConstraintLiteral(unsigned i) const {
+     return Constraints[i];
+   }
+-  StringLiteral *getOutputConstraintLiteral(unsigned i) {
++  StringLiteral_clang *getOutputConstraintLiteral(unsigned i) {
+     return Constraints[i];
+   }
+ 
+@@ -3390,10 +3390,10 @@ public:
+ 
+   StringRef getInputConstraint(unsigned i) const;
+ 
+-  const StringLiteral *getInputConstraintLiteral(unsigned i) const {
++  const StringLiteral_clang *getInputConstraintLiteral(unsigned i) const {
+     return Constraints[i + NumOutputs];
+   }
+-  StringLiteral *getInputConstraintLiteral(unsigned i) {
++  StringLiteral_clang *getInputConstraintLiteral(unsigned i) {
+     return Constraints[i + NumOutputs];
+   }
+ 
+@@ -3452,12 +3452,12 @@ public:
+ private:
+   void setOutputsAndInputsAndClobbers(const ASTContext &C,
+                                       IdentifierInfo **Names,
+-                                      StringLiteral **Constraints,
++                                      StringLiteral_clang **Constraints,
+                                       Stmt **Exprs,
+                                       unsigned NumOutputs,
+                                       unsigned NumInputs,
+                                       unsigned NumLabels,
+-                                      StringLiteral **Clobbers,
++                                      StringLiteral_clang **Clobbers,
+                                       unsigned NumClobbers);
+ 
+ public:
+@@ -3470,8 +3470,8 @@ public:
+ 
+   StringRef getClobber(unsigned i) const;
+ 
+-  StringLiteral *getClobberStringLiteral(unsigned i) { return Clobbers[i]; }
+-  const StringLiteral *getClobberStringLiteral(unsigned i) const {
++  StringLiteral_clang *getClobberStringLiteral(unsigned i) { return Clobbers[i]; }
++  const StringLiteral_clang *getClobberStringLiteral(unsigned i) const {
+     return Clobbers[i];
+   }
+ 
+diff --git a/src/clang/include/clang/AST/TextNodeDumper.h b/src/clang/include/clang/AST/TextNodeDumper.h
+index 39dd1f5..79c5192 100644
+--- a/src/clang/include/clang/AST/TextNodeDumper.h
++++ b/src/clang/include/clang/AST/TextNodeDumper.h
+@@ -277,7 +277,7 @@ public:
+   void VisitIntegerLiteral(const IntegerLiteral *Node);
+   void VisitFixedPointLiteral(const FixedPointLiteral *Node);
+   void VisitFloatingLiteral(const FloatingLiteral *Node);
+-  void VisitStringLiteral(const StringLiteral *Str);
++  void VisitStringLiteral(const StringLiteral_clang *Str);
+   void VisitInitListExpr(const InitListExpr *ILE);
+   void VisitGenericSelectionExpr(const GenericSelectionExpr *E);
+   void VisitUnaryOperator(const UnaryOperator *Node);
+diff --git a/src/clang/include/clang/ASTMatchers/ASTMatchers.h b/src/clang/include/clang/ASTMatchers/ASTMatchers.h
+index ca44c3e..0a3dc91 100644
+--- a/src/clang/include/clang/ASTMatchers/ASTMatchers.h
++++ b/src/clang/include/clang/ASTMatchers/ASTMatchers.h
+@@ -2431,7 +2431,7 @@ extern const internal::VariadicDynCastAllOfMatcher<Stmt, CXXBoolLiteralExpr>
+ ///   char *s = "abcd";
+ ///   wchar_t *ws = L"abcd";
+ /// \endcode
+-extern const internal::VariadicDynCastAllOfMatcher<Stmt, StringLiteral>
++extern const internal::VariadicDynCastAllOfMatcher<Stmt, StringLiteral_clang>
+     stringLiteral;
+ 
+ /// Matches character literals (also matches wchar_t).
+@@ -7111,7 +7111,7 @@ extern const AstTypeMatcher<ConstantArrayType> constantArrayType;
+ ///   matches "abcd", L"abcd"
+ AST_POLYMORPHIC_MATCHER_P(hasSize,
+                           AST_POLYMORPHIC_SUPPORTED_TYPES(ConstantArrayType,
+-                                                          StringLiteral),
++                                                          StringLiteral_clang),
+                           unsigned, N) {
+   return internal::HasSizeMatcher<NodeType>::hasSize(Node, N);
+ }
+diff --git a/src/clang/include/clang/ASTMatchers/ASTMatchersInternal.h b/src/clang/include/clang/ASTMatchers/ASTMatchersInternal.h
+index c1cc63f..cf093e1 100644
+--- a/src/clang/include/clang/ASTMatchers/ASTMatchersInternal.h
++++ b/src/clang/include/clang/ASTMatchers/ASTMatchersInternal.h
+@@ -2177,8 +2177,8 @@ struct HasSizeMatcher {
+ };
+ 
+ template <>
+-inline bool HasSizeMatcher<StringLiteral>::hasSize(
+-    const StringLiteral &Node, unsigned int N) {
++inline bool HasSizeMatcher<StringLiteral_clang>::hasSize(
++    const StringLiteral_clang &Node, unsigned int N) {
+   return Node.getLength() == N;
+ }
+ 
+diff --git a/src/clang/include/clang/Parse/Parser.h b/src/clang/include/clang/Parse/Parser.h
+index f256d60..31178b3 100644
+--- a/src/clang/include/clang/Parse/Parser.h
++++ b/src/clang/include/clang/Parse/Parser.h
+@@ -1643,7 +1643,7 @@ private:
+                                      const ParsedTemplateInfo &TemplateInfo,
+                                      const VirtSpecifiers &VS,
+                                      SourceLocation PureSpecLoc);
+-  StringLiteral *ParseCXXDeletedFunctionMessage();
++  StringLiteral_clang *ParseCXXDeletedFunctionMessage();
+   void SkipDeletedFunctionBody();
+   void ParseCXXNonStaticMemberInitializer(Decl *VarD);
+   void ParseLexedAttributes(ParsingClass &Class);
+diff --git a/src/clang/include/clang/Sema/Sema.h b/src/clang/include/clang/Sema/Sema.h
+index 9ae0e3d..3ab9152 100644
+--- a/src/clang/include/clang/Sema/Sema.h
++++ b/src/clang/include/clang/Sema/Sema.h
+@@ -197,7 +197,7 @@ class SemaWasm;
+ class SemaX86;
+ class StandardConversionSequence;
+ class Stmt;
+-class StringLiteral;
++class StringLiteral_clang;
+ class SwitchStmt;
+ class TemplateArgument;
+ class TemplateArgumentList;
+@@ -1718,10 +1718,10 @@ public:
+   };
+   SmallVector<AlignPackIncludeState, 8> AlignPackIncludeStack;
+   // Segment #pragmas.
+-  PragmaStack<StringLiteral *> DataSegStack;
+-  PragmaStack<StringLiteral *> BSSSegStack;
+-  PragmaStack<StringLiteral *> ConstSegStack;
+-  PragmaStack<StringLiteral *> CodeSegStack;
++  PragmaStack<StringLiteral_clang *> DataSegStack;
++  PragmaStack<StringLiteral_clang *> BSSSegStack;
++  PragmaStack<StringLiteral_clang *> ConstSegStack;
++  PragmaStack<StringLiteral_clang *> CodeSegStack;
+ 
+   // #pragma strict_gs_check.
+   PragmaStack<bool> StrictGuardStackCheckStack;
+@@ -1759,7 +1759,7 @@ public:
+   };
+ 
+   /// Last section used with #pragma init_seg.
+-  StringLiteral *CurInitSeg;
++  StringLiteral_clang *CurInitSeg;
+   SourceLocation CurInitSegLoc;
+ 
+   /// Sections used with #pragma alloc_text.
+@@ -1919,15 +1919,15 @@ public:
+   void ActOnPragmaMSSeg(SourceLocation PragmaLocation,
+                         PragmaMsStackAction Action,
+                         llvm::StringRef StackSlotLabel,
+-                        StringLiteral *SegmentName, llvm::StringRef PragmaName);
++                        StringLiteral_clang *SegmentName, llvm::StringRef PragmaName);
+ 
+   /// Called on well formed \#pragma section().
+   void ActOnPragmaMSSection(SourceLocation PragmaLocation, int SectionFlags,
+-                            StringLiteral *SegmentName);
++                            StringLiteral_clang *SegmentName);
+ 
+   /// Called on well-formed \#pragma init_seg().
+   void ActOnPragmaMSInitSeg(SourceLocation PragmaLocation,
+-                            StringLiteral *SegmentName);
++                            StringLiteral_clang *SegmentName);
+ 
+   /// Called on well-formed \#pragma alloc_text().
+   void ActOnPragmaMSAllocText(
+@@ -2172,7 +2172,7 @@ public:
+            isConstantEvaluatedOverride;
+   }
+ 
+-  SourceLocation getLocationOfStringLiteralByte(const StringLiteral *SL,
++  SourceLocation getLocationOfStringLiteralByte(const StringLiteral_clang *SL,
+                                                 unsigned ByteNo) const;
+ 
+   enum FormatArgumentPassingKind {
+@@ -2218,7 +2218,7 @@ public:
+   };
+   static FormatStringType GetFormatStringType(const FormatAttr *Format);
+ 
+-  bool FormatStringHasSArg(const StringLiteral *FExpr);
++  bool FormatStringHasSArg(const StringLiteral_clang *FExpr);
+ 
+   /// Check for comparisons of floating-point values using == and !=. Issue a
+   /// warning if the comparison is not likely to do what the programmer
+@@ -4538,7 +4538,7 @@ public:
+   /// Check Target Version attrs
+   bool checkTargetVersionAttr(SourceLocation Loc, Decl *D, StringRef Str);
+   bool checkTargetClonesAttrString(
+-      SourceLocation LiteralLoc, StringRef Str, const StringLiteral *Literal,
++      SourceLocation LiteralLoc, StringRef Str, const StringLiteral_clang *Literal,
+       Decl *D, bool &HasDefault, bool &HasCommas, bool &HasNotDefault,
+       SmallVectorImpl<SmallString<64>> &StringsBuffer);
+ 
+@@ -5996,11 +5996,11 @@ public:
+ 
+   void ActOnPureSpecifier(Decl *D, SourceLocation PureSpecLoc);
+   void SetDeclDeleted(Decl *dcl, SourceLocation DelLoc,
+-                      StringLiteral *Message = nullptr);
++                      StringLiteral_clang *Message = nullptr);
+   void SetDeclDefaulted(Decl *dcl, SourceLocation DefaultLoc);
+ 
+   void SetFunctionBodyKind(Decl *D, SourceLocation Loc, FnBodyKind BodyKind,
+-                           StringLiteral *DeletedMessage = nullptr);
++                           StringLiteral_clang *DeletedMessage = nullptr);
+   void ActOnStartTrailingRequiresClause(Scope *S, Declarator &D);
+   ExprResult ActOnFinishTrailingRequiresClause(ExprResult ConstraintExpr);
+   ExprResult ActOnRequiresClause(ExprResult ConstraintExpr);
+@@ -7109,7 +7109,7 @@ public:
+ 
+   // #embed
+   ExprResult ActOnEmbedExpr(SourceLocation EmbedKeywordLoc,
+-                            StringLiteral *BinaryData);
++                            StringLiteral_clang *BinaryData);
+ 
+   // Build a potentially resolved SourceLocExpr.
+   ExprResult BuildSourceLocExpr(SourceLocIdentKind Kind, QualType ResultTy,
+@@ -9373,7 +9373,7 @@ public:
+   LookupLiteralOperator(Scope *S, LookupResult &R, ArrayRef<QualType> ArgTys,
+                         bool AllowRaw, bool AllowTemplate,
+                         bool AllowStringTemplate, bool DiagnoseMissing,
+-                        StringLiteral *StringLit = nullptr);
++                        StringLiteral_clang *StringLit = nullptr);
+ 
+   void ArgumentDependentLookup(DeclarationName Name, SourceLocation Loc,
+                                ArrayRef<Expr *> Args, ADLResult &Functions);
+diff --git a/src/clang/include/clang/Sema/SemaObjC.h b/src/clang/include/clang/Sema/SemaObjC.h
+index 07c3c1a..c977668 100644
+--- a/src/clang/include/clang/Sema/SemaObjC.h
++++ b/src/clang/include/clang/Sema/SemaObjC.h
+@@ -659,7 +659,7 @@ public:
+   ExprResult ParseObjCStringLiteral(SourceLocation *AtLocs,
+                                     ArrayRef<Expr *> Strings);
+ 
+-  ExprResult BuildObjCStringLiteral(SourceLocation AtLoc, StringLiteral *S);
++  ExprResult BuildObjCStringLiteral(SourceLocation AtLoc, StringLiteral_clang *S);
+ 
+   /// BuildObjCNumericLiteral - builds an ObjCBoxedExpr AST node for the
+   /// numeric literal expression. Type of the expression will be "NSNumber *"
+diff --git a/src/clang/include/clang/StaticAnalyzer/Core/PathSensitive/MemRegion.h b/src/clang/include/clang/StaticAnalyzer/Core/PathSensitive/MemRegion.h
+index 0d95662..8ee7899 100644
+--- a/src/clang/include/clang/StaticAnalyzer/Core/PathSensitive/MemRegion.h
++++ b/src/clang/include/clang/StaticAnalyzer/Core/PathSensitive/MemRegion.h
+@@ -829,20 +829,20 @@ public:
+ class StringRegion : public TypedValueRegion {
+   friend class MemRegionManager;
+ 
+-  const StringLiteral *Str;
++  const StringLiteral_clang *Str;
+ 
+-  StringRegion(const StringLiteral *str, const GlobalInternalSpaceRegion *sreg)
++  StringRegion(const StringLiteral_clang *str, const GlobalInternalSpaceRegion *sreg)
+       : TypedValueRegion(sreg, StringRegionKind), Str(str) {
+     assert(str);
+   }
+ 
+   static void ProfileRegion(llvm::FoldingSetNodeID &ID,
+-                            const StringLiteral *Str,
++                            const StringLiteral_clang *Str,
+                             const MemRegion *superRegion);
+ 
+ public:
+   LLVM_ATTRIBUTE_RETURNS_NONNULL
+-  const StringLiteral *getStringLiteral() const { return Str; }
++  const StringLiteral_clang *getStringLiteral() const { return Str; }
+ 
+   QualType getValueType() const override { return Str->getType(); }
+ 
+@@ -1485,7 +1485,7 @@ public:
+   /// Return a unique symbolic region belonging to heap memory space.
+   const SymbolicRegion *getSymbolicHeapRegion(SymbolRef sym);
+ 
+-  const StringRegion *getStringRegion(const StringLiteral *Str);
++  const StringRegion *getStringRegion(const StringLiteral_clang *Str);
+ 
+   const ObjCStringRegion *getObjCStringRegion(const ObjCStringLiteral *Str);
+ 
+diff --git a/src/clang/lib/AST/ASTContext.cpp b/src/clang/lib/AST/ASTContext.cpp
+index 0697779..d3e1015 100644
+--- a/src/clang/lib/AST/ASTContext.cpp
++++ b/src/clang/lib/AST/ASTContext.cpp
+@@ -12736,11 +12736,11 @@ QualType ASTContext::getStringLiteralArrayType(QualType EltTy,
+                               ArraySizeModifier::Normal, /*IndexTypeQuals*/ 0);
+ }
+ 
+-StringLiteral *
++StringLiteral_clang *
+ ASTContext::getPredefinedStringLiteralFromCache(StringRef Key) const {
+-  StringLiteral *&Result = StringLiteralCache[Key];
++  StringLiteral_clang *&Result = StringLiteralCache[Key];
+   if (!Result)
+-    Result = StringLiteral::Create(
++    Result = StringLiteral_clang::Create(
+         *this, Key, StringLiteralKind::Ordinary,
+         /*Pascal*/ false, getStringLiteralArrayType(CharTy, Key.size()),
+         SourceLocation());
+diff --git a/src/clang/lib/AST/ASTImporter.cpp b/src/clang/lib/AST/ASTImporter.cpp
+index f0b6d41..de881fd 100644
+--- a/src/clang/lib/AST/ASTImporter.cpp
++++ b/src/clang/lib/AST/ASTImporter.cpp
+@@ -584,7 +584,7 @@ namespace clang {
+     ExpectedStmt VisitImaginaryLiteral(ImaginaryLiteral *E);
+     ExpectedStmt VisitFixedPointLiteral(FixedPointLiteral *E);
+     ExpectedStmt VisitCharacterLiteral(CharacterLiteral *E);
+-    ExpectedStmt VisitStringLiteral(StringLiteral *E);
++    ExpectedStmt VisitStringLiteral(StringLiteral_clang *E);
+     ExpectedStmt VisitCompoundLiteralExpr(CompoundLiteralExpr *E);
+     ExpectedStmt VisitAtomicExpr(AtomicExpr *E);
+     ExpectedStmt VisitAddrLabelExpr(AddrLabelExpr *E);
+@@ -3971,7 +3971,7 @@ ExpectedDecl ASTNodeImporter::VisitFunctionDecl(FunctionDecl *D) {
+     // decl and its redeclarations may be required.
+   }
+ 
+-  StringLiteral *Msg = D->getDeletedMessage();
++  StringLiteral_clang *Msg = D->getDeletedMessage();
+   if (Msg) {
+     auto Imported = import(Msg);
+     if (!Imported)
+@@ -6758,7 +6758,7 @@ ExpectedStmt ASTNodeImporter::VisitGCCAsmStmt(GCCAsmStmt *S) {
+     Names.push_back(ToII);
+   }
+ 
+-  SmallVector<StringLiteral *, 4> Clobbers;
++  SmallVector<StringLiteral_clang *, 4> Clobbers;
+   for (unsigned I = 0, E = S->getNumClobbers(); I != E; I++) {
+     if (auto ClobberOrErr = import(S->getClobberStringLiteral(I)))
+       Clobbers.push_back(*ClobberOrErr);
+@@ -6767,7 +6767,7 @@ ExpectedStmt ASTNodeImporter::VisitGCCAsmStmt(GCCAsmStmt *S) {
+ 
+   }
+ 
+-  SmallVector<StringLiteral *, 4> Constraints;
++  SmallVector<StringLiteral_clang *, 4> Constraints;
+   for (unsigned I = 0, E = S->getNumOutputs(); I != E; I++) {
+     if (auto OutputOrErr = import(S->getOutputConstraintLiteral(I)))
+       Constraints.push_back(*OutputOrErr);
+@@ -7578,7 +7578,7 @@ ExpectedStmt ASTNodeImporter::VisitCharacterLiteral(CharacterLiteral *E) {
+       E->getValue(), E->getKind(), *ToTypeOrErr, *ToLocationOrErr);
+ }
+ 
+-ExpectedStmt ASTNodeImporter::VisitStringLiteral(StringLiteral *E) {
++ExpectedStmt ASTNodeImporter::VisitStringLiteral(StringLiteral_clang *E) {
+   ExpectedType ToTypeOrErr = import(E->getType());
+   if (!ToTypeOrErr)
+     return ToTypeOrErr.takeError();
+@@ -7588,7 +7588,7 @@ ExpectedStmt ASTNodeImporter::VisitStringLiteral(StringLiteral *E) {
+       E->tokloc_begin(), E->tokloc_end(), ToLocations.begin()))
+     return std::move(Err);
+ 
+-  return StringLiteral::Create(
++  return StringLiteral_clang::Create(
+       Importer.getToContext(), E->getBytes(), E->getKind(), E->isPascal(),
+       *ToTypeOrErr, ToLocations.data(), ToLocations.size());
+ }
+diff --git a/src/clang/lib/AST/ASTStructuralEquivalence.cpp b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+index a5ad9b2..7cb61a3 100644
+--- a/src/clang/lib/AST/ASTStructuralEquivalence.cpp
++++ b/src/clang/lib/AST/ASTStructuralEquivalence.cpp
+@@ -308,7 +308,7 @@ class StmtComparer {
+     return E1->getTemplateDepth() == E2->getTemplateDepth();
+   }
+ 
+-  bool IsStmtEquivalent(const StringLiteral *E1, const StringLiteral *E2) {
++  bool IsStmtEquivalent(const StringLiteral_clang *E1, const StringLiteral_clang *E2) {
+     return E1->getBytes() == E2->getBytes();
+   }
+ 
+diff --git a/src/clang/lib/AST/Decl.cpp b/src/clang/lib/AST/Decl.cpp
+index 3b043a8..947a6e2 100644
+--- a/src/clang/lib/AST/Decl.cpp
++++ b/src/clang/lib/AST/Decl.cpp
+@@ -3087,11 +3087,11 @@ bool FunctionDecl::isVariadic() const {
+ FunctionDecl::DefaultedOrDeletedFunctionInfo *
+ FunctionDecl::DefaultedOrDeletedFunctionInfo::Create(
+     ASTContext &Context, ArrayRef<DeclAccessPair> Lookups,
+-    StringLiteral *DeletedMessage) {
++    StringLiteral_clang *DeletedMessage) {
+   static constexpr size_t Alignment =
+       std::max({alignof(DefaultedOrDeletedFunctionInfo),
+-                alignof(DeclAccessPair), alignof(StringLiteral *)});
+-  size_t Size = totalSizeToAlloc<DeclAccessPair, StringLiteral *>(
++                alignof(DeclAccessPair), alignof(StringLiteral_clang *)});
++  size_t Size = totalSizeToAlloc<DeclAccessPair, StringLiteral_clang *>(
+       Lookups.size(), DeletedMessage != nullptr);
+ 
+   DefaultedOrDeletedFunctionInfo *Info =
+@@ -3102,7 +3102,7 @@ FunctionDecl::DefaultedOrDeletedFunctionInfo::Create(
+   std::uninitialized_copy(Lookups.begin(), Lookups.end(),
+                           Info->getTrailingObjects<DeclAccessPair>());
+   if (DeletedMessage)
+-    *Info->getTrailingObjects<StringLiteral *>() = DeletedMessage;
++    *Info->getTrailingObjects<StringLiteral_clang *>() = DeletedMessage;
+   return Info;
+ }
+ 
+@@ -3115,7 +3115,7 @@ void FunctionDecl::setDefaultedOrDeletedInfo(
+   DefaultedOrDeletedInfo = Info;
+ }
+ 
+-void FunctionDecl::setDeletedAsWritten(bool D, StringLiteral *Message) {
++void FunctionDecl::setDeletedAsWritten(bool D, StringLiteral_clang *Message) {
+   FunctionDeclBits.IsDeleted = D;
+ 
+   if (Message) {
+@@ -3129,14 +3129,14 @@ void FunctionDecl::setDeletedAsWritten(bool D, StringLiteral *Message) {
+ }
+ 
+ void FunctionDecl::DefaultedOrDeletedFunctionInfo::setDeletedMessage(
+-    StringLiteral *Message) {
++    StringLiteral_clang *Message) {
+   // We should never get here with the DefaultedOrDeletedInfo populated, but
+   // no space allocated for the deleted message, since that would require
+   // recreating this, but setDefaultedOrDeletedInfo() disallows overwriting
+   // an already existing DefaultedOrDeletedFunctionInfo.
+   assert(HasDeletedMessage &&
+          "No space to store a delete message in this DefaultedOrDeletedInfo");
+-  *getTrailingObjects<StringLiteral *>() = Message;
++  *getTrailingObjects<StringLiteral_clang *>() = Message;
+ }
+ 
+ FunctionDecl::DefaultedOrDeletedFunctionInfo *
+@@ -5576,7 +5576,7 @@ SourceRange TypeAliasDecl::getSourceRange() const {
+ void FileScopeAsmDecl::anchor() {}
+ 
+ FileScopeAsmDecl *FileScopeAsmDecl::Create(ASTContext &C, DeclContext *DC,
+-                                           StringLiteral *Str,
++                                           StringLiteral_clang *Str,
+                                            SourceLocation AsmLoc,
+                                            SourceLocation RParenLoc) {
+   return new (C, DC) FileScopeAsmDecl(DC, Str, AsmLoc, RParenLoc);
+diff --git a/src/clang/lib/AST/DeclPrinter.cpp b/src/clang/lib/AST/DeclPrinter.cpp
+index 26773a6..3d8039b 100644
+--- a/src/clang/lib/AST/DeclPrinter.cpp
++++ b/src/clang/lib/AST/DeclPrinter.cpp
+@@ -829,7 +829,7 @@ void DeclPrinter::VisitFunctionDecl(FunctionDecl *D) {
+     Out << " = 0";
+   else if (D->isDeletedAsWritten()) {
+     Out << " = delete";
+-    if (const StringLiteral *M = D->getDeletedMessage()) {
++    if (const StringLiteral_clang *M = D->getDeletedMessage()) {
+       Out << "(";
+       M->outputString(Out);
+       Out << ")";
+diff --git a/src/clang/lib/AST/Expr.cpp b/src/clang/lib/AST/Expr.cpp
+index 56b891b..1014a13 100644
+--- a/src/clang/lib/AST/Expr.cpp
++++ b/src/clang/lib/AST/Expr.cpp
+@@ -616,7 +616,7 @@ std::string SYCLUniqueStableNameExpr::ComputeName(ASTContext &Context,
+ 
+ PredefinedExpr::PredefinedExpr(SourceLocation L, QualType FNTy,
+                                PredefinedIdentKind IK, bool IsTransparent,
+-                               StringLiteral *SL)
++                               StringLiteral_clang *SL)
+     : Expr(PredefinedExprClass, FNTy, VK_LValue, OK_Ordinary) {
+   PredefinedExprBits.Kind = llvm::to_underlying(IK);
+   assert((getIdentKind() == IK) &&
+@@ -637,7 +637,7 @@ PredefinedExpr::PredefinedExpr(EmptyShell Empty, bool HasFunctionName)
+ 
+ PredefinedExpr *PredefinedExpr::Create(const ASTContext &Ctx, SourceLocation L,
+                                        QualType FNTy, PredefinedIdentKind IK,
+-                                       bool IsTransparent, StringLiteral *SL) {
++                                       bool IsTransparent, StringLiteral_clang *SL) {
+   bool HasFunctionName = SL != nullptr;
+   void *Mem = Ctx.Allocate(totalSizeToAlloc<Stmt *>(HasFunctionName),
+                            alignof(PredefinedExpr));
+@@ -1096,7 +1096,7 @@ double FloatingLiteral::getValueAsApproximateDouble() const {
+   return V.convertToDouble();
+ }
+ 
+-unsigned StringLiteral::mapCharByteWidth(TargetInfo const &Target,
++unsigned StringLiteral_clang::mapCharByteWidth(TargetInfo const &Target,
+                                          StringLiteralKind SK) {
+   unsigned CharByteWidth = 0;
+   switch (SK) {
+@@ -1123,7 +1123,7 @@ unsigned StringLiteral::mapCharByteWidth(TargetInfo const &Target,
+   return CharByteWidth;
+ }
+ 
+-StringLiteral::StringLiteral(const ASTContext &Ctx, StringRef Str,
++StringLiteral_clang::StringLiteral_clang(const ASTContext &Ctx, StringRef Str,
+                              StringLiteralKind Kind, bool Pascal, QualType Ty,
+                              const SourceLocation *Loc,
+                              unsigned NumConcatenated)
+@@ -1180,7 +1180,7 @@ StringLiteral::StringLiteral(const ASTContext &Ctx, StringRef Str,
+   setDependence(ExprDependence::None);
+ }
+ 
+-StringLiteral::StringLiteral(EmptyShell Empty, unsigned NumConcatenated,
++StringLiteral_clang::StringLiteral_clang(EmptyShell Empty, unsigned NumConcatenated,
+                              unsigned Length, unsigned CharByteWidth)
+     : Expr(StringLiteralClass, Empty) {
+   StringLiteralBits.CharByteWidth = CharByteWidth;
+@@ -1188,29 +1188,29 @@ StringLiteral::StringLiteral(EmptyShell Empty, unsigned NumConcatenated,
+   *getTrailingObjects<unsigned>() = Length;
+ }
+ 
+-StringLiteral *StringLiteral::Create(const ASTContext &Ctx, StringRef Str,
++StringLiteral_clang *StringLiteral_clang::Create(const ASTContext &Ctx, StringRef Str,
+                                      StringLiteralKind Kind, bool Pascal,
+                                      QualType Ty, const SourceLocation *Loc,
+                                      unsigned NumConcatenated) {
+   void *Mem = Ctx.Allocate(totalSizeToAlloc<unsigned, SourceLocation, char>(
+                                1, NumConcatenated, Str.size()),
+-                           alignof(StringLiteral));
++                           alignof(StringLiteral_clang));
+   return new (Mem)
+-      StringLiteral(Ctx, Str, Kind, Pascal, Ty, Loc, NumConcatenated);
++      StringLiteral_clang(Ctx, Str, Kind, Pascal, Ty, Loc, NumConcatenated);
+ }
+ 
+-StringLiteral *StringLiteral::CreateEmpty(const ASTContext &Ctx,
++StringLiteral_clang *StringLiteral_clang::CreateEmpty(const ASTContext &Ctx,
+                                           unsigned NumConcatenated,
+                                           unsigned Length,
+                                           unsigned CharByteWidth) {
+   void *Mem = Ctx.Allocate(totalSizeToAlloc<unsigned, SourceLocation, char>(
+                                1, NumConcatenated, Length * CharByteWidth),
+-                           alignof(StringLiteral));
++                           alignof(StringLiteral_clang));
+   return new (Mem)
+-      StringLiteral(EmptyShell(), NumConcatenated, Length, CharByteWidth);
++      StringLiteral_clang(EmptyShell(), NumConcatenated, Length, CharByteWidth);
+ }
+ 
+-void StringLiteral::outputString(raw_ostream &OS) const {
++void StringLiteral_clang::outputString(raw_ostream &OS) const {
+   switch (getKind()) {
+   case StringLiteralKind::Unevaluated:
+   case StringLiteralKind::Ordinary:
+@@ -1326,7 +1326,7 @@ void StringLiteral::outputString(raw_ostream &OS) const {
+ /// string.
+ ///
+ SourceLocation
+-StringLiteral::getLocationOfByte(unsigned ByteNo, const SourceManager &SM,
++StringLiteral_clang::getLocationOfByte(unsigned ByteNo, const SourceManager &SM,
+                                  const LangOptions &Features,
+                                  const TargetInfo &Target, unsigned *StartToken,
+                                  unsigned *StartTokenByteOffset) const {
+@@ -2292,7 +2292,7 @@ APValue SourceLocExpr::EvaluateInContext(const ASTContext &Ctx,
+ 
+   auto MakeStringLiteral = [&](StringRef Tmp) {
+     using LValuePathEntry = APValue::LValuePathEntry;
+-    StringLiteral *Res = Ctx.getPredefinedStringLiteralFromCache(Tmp);
++    StringLiteral_clang *Res = Ctx.getPredefinedStringLiteralFromCache(Tmp);
+     // Decay the string to a pointer to the first character.
+     LValuePathEntry Path[1] = {LValuePathEntry::ArrayIndex(0)};
+     return APValue(Res, CharUnits::Zero(), Path, /*OnePastTheEnd=*/false);
+@@ -2437,7 +2437,7 @@ bool InitListExpr::isStringLiteralInit() const {
+   if (!Init)
+     return false;
+   Init = Init->IgnoreParenImpCasts();
+-  return isa<StringLiteral>(Init) || isa<ObjCEncodeExpr>(Init);
++  return isa<StringLiteral_clang>(Init) || isa<ObjCEncodeExpr>(Init);
+ }
+ 
+ bool InitListExpr::isTransparent() const {
+diff --git a/src/clang/lib/AST/ExprConstant.cpp b/src/clang/lib/AST/ExprConstant.cpp
+index 868b113..20b116d 100644
+--- a/src/clang/lib/AST/ExprConstant.cpp
++++ b/src/clang/lib/AST/ExprConstant.cpp
+@@ -2229,7 +2229,7 @@ static bool CheckLValueConstantExpression(EvalInfo &Info, SourceLocation Loc,
+     StringRef Ident;
+     if (Base.is<TypeInfoLValue>())
+       InvalidBaseKind = 0;
+-    else if (isa_and_nonnull<StringLiteral>(BaseE))
++    else if (isa_and_nonnull<StringLiteral_clang>(BaseE))
+       InvalidBaseKind = 1;
+     else if (isa_and_nonnull<MaterializeTemporaryExpr>(BaseE) ||
+              isa_and_nonnull<LifetimeExtendedTemporaryDecl>(BaseVD))
+@@ -3472,7 +3472,7 @@ static APSInt extractStringLiteralCharacter(EvalInfo &Info, const Expr *Lit,
+ 
+   if (auto PE = dyn_cast<PredefinedExpr>(Lit))
+     Lit = PE->getFunctionName();
+-  const StringLiteral *S = cast<StringLiteral>(Lit);
++  const StringLiteral_clang *S = cast<StringLiteral_clang>(Lit);
+   const ConstantArrayType *CAT =
+       Info.Ctx.getAsConstantArrayType(S->getType());
+   assert(CAT && "string literal isn't an array");
+@@ -3489,7 +3489,7 @@ static APSInt extractStringLiteralCharacter(EvalInfo &Info, const Expr *Lit,
+ //
+ // FIXME: This is inefficient; we should probably introduce something similar
+ // to the LLVM ConstantDataArray to make this cheaper.
+-static void expandStringLiteral(EvalInfo &Info, const StringLiteral *S,
++static void expandStringLiteral(EvalInfo &Info, const StringLiteral_clang *S,
+                                 APValue &Result,
+                                 QualType AllocType = QualType()) {
+   const ConstantArrayType *CAT = Info.Ctx.getAsConstantArrayType(
+@@ -4383,7 +4383,7 @@ handleLValueToRValueConversion(EvalInfo &Info, const Expr *Conv, QualType Type,
+ 
+       CompleteObject LitObj(LVal.Base, &Lit, Base->getType());
+       return extractSubobject(Info, Conv, LitObj, LVal.Designator, RVal, AK);
+-    } else if (isa<StringLiteral>(Base) || isa<PredefinedExpr>(Base)) {
++    } else if (isa<StringLiteral_clang>(Base) || isa<PredefinedExpr>(Base)) {
+       // Special-case character extraction so we don't have to construct an
+       // APValue for the whole string.
+       assert(LVal.Designator.Entries.size() <= 1 &&
+@@ -8500,7 +8500,7 @@ public:
+   bool VisitMaterializeTemporaryExpr(const MaterializeTemporaryExpr *E);
+   bool VisitCompoundLiteralExpr(const CompoundLiteralExpr *E);
+   bool VisitMemberExpr(const MemberExpr *E);
+-  bool VisitStringLiteral(const StringLiteral *E) { return Success(E); }
++  bool VisitStringLiteral(const StringLiteral_clang *E) { return Success(E); }
+   bool VisitObjCEncodeExpr(const ObjCEncodeExpr *E) { return Success(E); }
+   bool VisitCXXTypeidExpr(const CXXTypeidExpr *E);
+   bool VisitCXXUuidofExpr(const CXXUuidofExpr *E);
+@@ -9182,8 +9182,8 @@ public:
+     QualType ArrayTy = Info.Ctx.getConstantArrayType(
+         CharTy, Size, nullptr, ArraySizeModifier::Normal, 0);
+ 
+-    StringLiteral *SL =
+-        StringLiteral::Create(Info.Ctx, ResultStr, StringLiteralKind::Ordinary,
++    StringLiteral_clang *SL =
++        StringLiteral_clang::Create(Info.Ctx, ResultStr, StringLiteralKind::Ordinary,
+                               /*Pascal*/ false, ArrayTy, E->getLocation());
+ 
+     evaluateLValue(SL, Result);
+@@ -11165,7 +11165,7 @@ namespace {
+     bool VisitCXXConstructExpr(const CXXConstructExpr *E,
+                                const LValue &Subobject,
+                                APValue *Value, QualType Type);
+-    bool VisitStringLiteral(const StringLiteral *E,
++    bool VisitStringLiteral(const StringLiteral_clang *E,
+                             QualType AllocType = QualType()) {
+       expandStringLiteral(Info, E, Result, AllocType);
+       return true;
+@@ -11238,7 +11238,7 @@ bool ArrayExprEvaluator::VisitInitListExpr(const InitListExpr *E,
+   // C++11 [dcl.init.string]p1: A char array [...] can be initialized by [...]
+   // an appropriately-typed string literal enclosed in braces.
+   if (E->isStringLiteralInit()) {
+-    auto *SL = dyn_cast<StringLiteral>(E->getInit(0)->IgnoreParenImpCasts());
++    auto *SL = dyn_cast<StringLiteral_clang>(E->getInit(0)->IgnoreParenImpCasts());
+     // FIXME: Support ObjCEncodeExpr here once we support it in
+     // ArrayExprEvaluator generally.
+     if (!SL)
+@@ -11320,7 +11320,7 @@ bool ArrayExprEvaluator::VisitCXXParenListOrInitListExpr(
+     if (ArrayIndex >= NumEltsToInit)
+       break;
+     if (auto *EmbedS = dyn_cast<EmbedExpr>(Init->IgnoreParenImpCasts())) {
+-      StringLiteral *SL = EmbedS->getDataStringLiteral();
++      StringLiteral_clang *SL = EmbedS->getDataStringLiteral();
+       for (unsigned I = EmbedS->getStartingElementPos(),
+                     N = EmbedS->getDataElementCount();
+            I != EmbedS->getStartingElementPos() + N; ++I) {
+@@ -11962,7 +11962,7 @@ static bool EvaluateBuiltinConstantPForLValue(const APValue &LV) {
+     // A null base is acceptable.
+     return true;
+   } else if (const Expr *E = Base.dyn_cast<const Expr *>()) {
+-    if (!isa<StringLiteral>(E))
++    if (!isa<StringLiteral_clang>(E))
+       return false;
+     return LV.getLValueOffset().isZero();
+   } else if (Base.is<TypeInfoLValue>()) {
+@@ -12653,7 +12653,7 @@ bool IntExprEvaluator::VisitBuiltinCallExpr(const CallExpr *E,
+ 
+   case Builtin::BI__builtin_ptrauth_string_discriminator: {
+     const auto *Literal =
+-        cast<StringLiteral>(E->getArg(0)->IgnoreParenImpCasts());
++        cast<StringLiteral_clang>(E->getArg(0)->IgnoreParenImpCasts());
+     uint64_t Result = getPointerAuthStableSipHash(Literal->getString());
+     return Success(Result, E);
+   }
+@@ -14739,7 +14739,7 @@ static bool TryEvaluateBuiltinNaN(const ASTContext &Context,
+                                   const Expr *Arg,
+                                   bool SNaN,
+                                   llvm::APFloat &Result) {
+-  const StringLiteral *S = dyn_cast<StringLiteral>(Arg->IgnoreParenCasts());
++  const StringLiteral_clang *S = dyn_cast<StringLiteral_clang>(Arg->IgnoreParenCasts());
+   if (!S) return false;
+ 
+   const llvm::fltSemantics &Sem = Context.getFloatTypeSemantics(ResultTy);
+@@ -17062,7 +17062,7 @@ static bool EvaluateBuiltinStrLen(const Expr *E, uint64_t &Result,
+   QualType CharTy = E->getType()->getPointeeType();
+ 
+   // Fast path: if it's a string literal, search the string value.
+-  if (const StringLiteral *S = dyn_cast_or_null<StringLiteral>(
++  if (const StringLiteral_clang *S = dyn_cast_or_null<StringLiteral_clang>(
+           String.getLValueBase().dyn_cast<const Expr *>())) {
+     StringRef Str = S->getBytes();
+     int64_t Off = String.Offset.getQuantity();
+diff --git a/src/clang/lib/AST/Interp/Compiler.cpp b/src/clang/lib/AST/Interp/Compiler.cpp
+index 0fc93c1..0c2eb55 100644
+--- a/src/clang/lib/AST/Interp/Compiler.cpp
++++ b/src/clang/lib/AST/Interp/Compiler.cpp
+@@ -1879,7 +1879,7 @@ bool Compiler<Emitter>::VisitAbstractConditionalOperator(
+ }
+ 
+ template <class Emitter>
+-bool Compiler<Emitter>::VisitStringLiteral(const StringLiteral *E) {
++bool Compiler<Emitter>::VisitStringLiteral(const StringLiteral_clang *E) {
+   if (DiscardResult)
+     return true;
+ 
+@@ -1945,8 +1945,8 @@ bool Compiler<Emitter>::VisitObjCEncodeExpr(const ObjCEncodeExpr *E) {
+   auto &A = Ctx.getASTContext();
+   std::string Str;
+   A.getObjCEncodingForType(E->getEncodedType(), Str);
+-  StringLiteral *SL =
+-      StringLiteral::Create(A, Str, StringLiteralKind::Ordinary,
++  StringLiteral_clang *SL =
++      StringLiteral_clang::Create(A, Str, StringLiteralKind::Ordinary,
+                             /*Pascal=*/false, E->getType(), E->getAtLoc());
+   return this->delegate(SL);
+ }
+@@ -1967,8 +1967,8 @@ bool Compiler<Emitter>::VisitSYCLUniqueStableNameExpr(
+   QualType ArrayTy = A.getConstantArrayType(CharTy, Size, nullptr,
+                                             ArraySizeModifier::Normal, 0);
+ 
+-  StringLiteral *SL =
+-      StringLiteral::Create(A, ResultStr, StringLiteralKind::Ordinary,
++  StringLiteral_clang *SL =
++      StringLiteral_clang::Create(A, ResultStr, StringLiteralKind::Ordinary,
+                             /*Pascal=*/false, ArrayTy, E->getLocation());
+ 
+   unsigned StringIndex = P.createGlobalString(SL);
+diff --git a/src/clang/lib/AST/Interp/Compiler.h b/src/clang/lib/AST/Interp/Compiler.h
+index 084f5ae..679af71 100644
+--- a/src/clang/lib/AST/Interp/Compiler.h
++++ b/src/clang/lib/AST/Interp/Compiler.h
+@@ -147,7 +147,7 @@ public:
+   bool VisitArrayInitLoopExpr(const ArrayInitLoopExpr *E);
+   bool VisitOpaqueValueExpr(const OpaqueValueExpr *E);
+   bool VisitAbstractConditionalOperator(const AbstractConditionalOperator *E);
+-  bool VisitStringLiteral(const StringLiteral *E);
++  bool VisitStringLiteral(const StringLiteral_clang *E);
+   bool VisitObjCStringLiteral(const ObjCStringLiteral *E);
+   bool VisitObjCEncodeExpr(const ObjCEncodeExpr *E);
+   bool VisitSYCLUniqueStableNameExpr(const SYCLUniqueStableNameExpr *E);
+diff --git a/src/clang/lib/AST/Interp/Program.cpp b/src/clang/lib/AST/Interp/Program.cpp
+index 5dd59d9..2ab58f1 100644
+--- a/src/clang/lib/AST/Interp/Program.cpp
++++ b/src/clang/lib/AST/Interp/Program.cpp
+@@ -33,7 +33,7 @@ const void *Program::getNativePointer(unsigned Idx) {
+   return NativePointers[Idx];
+ }
+ 
+-unsigned Program::createGlobalString(const StringLiteral *S) {
++unsigned Program::createGlobalString(const StringLiteral_clang *S) {
+   const size_t CharWidth = S->getCharByteWidth();
+   const size_t BitWidth = CharWidth * Ctx.getCharBit();
+ 
+diff --git a/src/clang/lib/AST/Interp/Program.h b/src/clang/lib/AST/Interp/Program.h
+index 1cabc52..dbcad4f 100644
+--- a/src/clang/lib/AST/Interp/Program.h
++++ b/src/clang/lib/AST/Interp/Program.h
+@@ -29,7 +29,7 @@ namespace clang {
+ class RecordDecl;
+ class Expr;
+ class FunctionDecl;
+-class StringLiteral;
++class StringLiteral_clang;
+ class VarDecl;
+ 
+ namespace interp {
+@@ -64,7 +64,7 @@ public:
+   const void *getNativePointer(unsigned Idx);
+ 
+   /// Emits a string literal among global data.
+-  unsigned createGlobalString(const StringLiteral *S);
++  unsigned createGlobalString(const StringLiteral_clang *S);
+ 
+   /// Returns a pointer to a global.
+   Pointer getPtrGlobal(unsigned Idx) const;
+diff --git a/src/clang/lib/AST/ItaniumMangle.cpp b/src/clang/lib/AST/ItaniumMangle.cpp
+index 7cc2dfa..38f13a0 100644
+--- a/src/clang/lib/AST/ItaniumMangle.cpp
++++ b/src/clang/lib/AST/ItaniumMangle.cpp
+@@ -89,7 +89,7 @@ public:
+   /// @{
+ 
+   bool shouldMangleCXXName(const NamedDecl *D) override;
+-  bool shouldMangleStringLiteral(const StringLiteral *) override {
++  bool shouldMangleStringLiteral(const StringLiteral_clang *) override {
+     return false;
+   }
+ 
+@@ -130,7 +130,7 @@ public:
+   void mangleItaniumThreadLocalWrapper(const VarDecl *D,
+                                        raw_ostream &) override;
+ 
+-  void mangleStringLiteral(const StringLiteral *, raw_ostream &) override;
++  void mangleStringLiteral(const StringLiteral_clang *, raw_ostream &) override;
+ 
+   void mangleLambdaSig(const CXXRecordDecl *Lambda, raw_ostream &) override;
+ 
+@@ -7316,7 +7316,7 @@ void ItaniumMangleContextImpl::mangleCanonicalTypeName(
+   mangleCXXRTTIName(Ty, Out, NormalizeIntegers);
+ }
+ 
+-void ItaniumMangleContextImpl::mangleStringLiteral(const StringLiteral *, raw_ostream &) {
++void ItaniumMangleContextImpl::mangleStringLiteral(const StringLiteral_clang *, raw_ostream &) {
+   llvm_unreachable("Can't mangle string literals");
+ }
+ 
+diff --git a/src/clang/lib/AST/JSONNodeDumper.cpp b/src/clang/lib/AST/JSONNodeDumper.cpp
+index eeb314b..c4c7b87 100644
+--- a/src/clang/lib/AST/JSONNodeDumper.cpp
++++ b/src/clang/lib/AST/JSONNodeDumper.cpp
+@@ -975,7 +975,7 @@ void JSONNodeDumper::VisitFunctionDecl(const FunctionDecl *FD) {
+     JOS.attribute("explicitlyDefaulted",
+                   FD->isDeleted() ? "deleted" : "default");
+ 
+-  if (StringLiteral *Msg = FD->getDeletedMessage())
++  if (StringLiteral_clang *Msg = FD->getDeletedMessage())
+     JOS.attribute("deletedMessage", Msg->getString());
+ }
+ 
+@@ -1629,7 +1629,7 @@ void JSONNodeDumper::VisitFloatingLiteral(const FloatingLiteral *FL) {
+   FL->getValue().toString(Buffer);
+   JOS.attribute("value", Buffer);
+ }
+-void JSONNodeDumper::VisitStringLiteral(const StringLiteral *SL) {
++void JSONNodeDumper::VisitStringLiteral(const StringLiteral_clang *SL) {
+   std::string Buffer;
+   llvm::raw_string_ostream SS(Buffer);
+   SL->outputString(SS);
+diff --git a/src/clang/lib/AST/MicrosoftMangle.cpp b/src/clang/lib/AST/MicrosoftMangle.cpp
+index 7f5becd..3023c77 100644
+--- a/src/clang/lib/AST/MicrosoftMangle.cpp
++++ b/src/clang/lib/AST/MicrosoftMangle.cpp
+@@ -153,7 +153,7 @@ public:
+   MicrosoftMangleContextImpl(ASTContext &Context, DiagnosticsEngine &Diags,
+                              bool IsAux = false);
+   bool shouldMangleCXXName(const NamedDecl *D) override;
+-  bool shouldMangleStringLiteral(const StringLiteral *SL) override;
++  bool shouldMangleStringLiteral(const StringLiteral_clang *SL) override;
+   void mangleCXXName(GlobalDecl GD, raw_ostream &Out) override;
+   void mangleVirtualMemPtrThunk(const CXXMethodDecl *MD,
+                                 const MethodVFTableLocation &ML,
+@@ -212,7 +212,7 @@ public:
+                                  raw_ostream &Out) override;
+   void mangleSEHFinallyBlock(GlobalDecl EnclosingDecl,
+                              raw_ostream &Out) override;
+-  void mangleStringLiteral(const StringLiteral *SL, raw_ostream &Out) override;
++  void mangleStringLiteral(const StringLiteral_clang *SL, raw_ostream &Out) override;
+   bool getNextDiscriminator(const NamedDecl *ND, unsigned &disc) {
+     const DeclContext *DC = getEffectiveDeclContext(ND);
+     if (!DC->isFunctionOrMethod())
+@@ -560,7 +560,7 @@ bool MicrosoftMangleContextImpl::shouldMangleCXXName(const NamedDecl *D) {
+ }
+ 
+ bool
+-MicrosoftMangleContextImpl::shouldMangleStringLiteral(const StringLiteral *SL) {
++MicrosoftMangleContextImpl::shouldMangleStringLiteral(const StringLiteral_clang *SL) {
+   return true;
+ }
+ 
+@@ -4144,7 +4144,7 @@ MicrosoftMangleContextImpl::mangleDynamicAtExitDestructor(const VarDecl *D,
+   mangleInitFiniStub(D, 'F', Out);
+ }
+ 
+-void MicrosoftMangleContextImpl::mangleStringLiteral(const StringLiteral *SL,
++void MicrosoftMangleContextImpl::mangleStringLiteral(const StringLiteral_clang *SL,
+                                                      raw_ostream &Out) {
+   // <char-type> ::= 0   # char, char16_t, char32_t
+   //                     # (little endian char data in mangling)
+diff --git a/src/clang/lib/AST/ODRHash.cpp b/src/clang/lib/AST/ODRHash.cpp
+index fbfe923..1301322 100644
+--- a/src/clang/lib/AST/ODRHash.cpp
++++ b/src/clang/lib/AST/ODRHash.cpp
+@@ -703,7 +703,7 @@ void ODRHash::AddFunctionDecl(const FunctionDecl *Function,
+   AddBoolean(Function->isDeletedAsWritten());
+   AddBoolean(Function->isExplicitlyDefaulted());
+ 
+-  StringLiteral *DeletedMessage = Function->getDeletedMessage();
++  StringLiteral_clang *DeletedMessage = Function->getDeletedMessage();
+   AddBoolean(DeletedMessage);
+ 
+   if (DeletedMessage)
+diff --git a/src/clang/lib/AST/OSLog.cpp b/src/clang/lib/AST/OSLog.cpp
+index 5e32041..80e89ac 100644
+--- a/src/clang/lib/AST/OSLog.cpp
++++ b/src/clang/lib/AST/OSLog.cpp
+@@ -201,7 +201,7 @@ bool clang::analyze_os_log::computeOSLogBufferLayout(
+     llvm_unreachable("non-os_log builtin passed to computeOSLogBufferLayout");
+   }
+ 
+-  const StringLiteral *Lit = cast<StringLiteral>(StringArg->IgnoreParenCasts());
++  const StringLiteral_clang *Lit = cast<StringLiteral_clang>(StringArg->IgnoreParenCasts());
+   assert(Lit && (Lit->isOrdinary() || Lit->isUTF8()));
+   StringRef Data = Lit->getString();
+   OSLogFormatStringHandler H(VarArgs);
+diff --git a/src/clang/lib/AST/OpenMPClause.cpp b/src/clang/lib/AST/OpenMPClause.cpp
+index 042a5df..df0a83d 100644
+--- a/src/clang/lib/AST/OpenMPClause.cpp
++++ b/src/clang/lib/AST/OpenMPClause.cpp
+@@ -1857,7 +1857,7 @@ void OMPClausePrinter::VisitOMPSeverityClause(OMPSeverityClause *Node) {
+ 
+ void OMPClausePrinter::VisitOMPMessageClause(OMPMessageClause *Node) {
+   OS << "message(\""
+-     << cast<StringLiteral>(Node->getMessageString())->getString() << "\")";
++     << cast<StringLiteral_clang>(Node->getMessageString())->getString() << "\")";
+ }
+ 
+ void OMPClausePrinter::VisitOMPScheduleClause(OMPScheduleClause *Node) {
+diff --git a/src/clang/lib/AST/Stmt.cpp b/src/clang/lib/AST/Stmt.cpp
+index 7e4dfd2..b585553 100644
+--- a/src/clang/lib/AST/Stmt.cpp
++++ b/src/clang/lib/AST/Stmt.cpp
+@@ -541,12 +541,12 @@ StringRef GCCAsmStmt::getInputConstraint(unsigned i) const {
+ 
+ void GCCAsmStmt::setOutputsAndInputsAndClobbers(const ASTContext &C,
+                                                 IdentifierInfo **Names,
+-                                                StringLiteral **Constraints,
++                                                StringLiteral_clang **Constraints,
+                                                 Stmt **Exprs,
+                                                 unsigned NumOutputs,
+                                                 unsigned NumInputs,
+                                                 unsigned NumLabels,
+-                                                StringLiteral **Clobbers,
++                                                StringLiteral_clang **Clobbers,
+                                                 unsigned NumClobbers) {
+   this->NumOutputs = NumOutputs;
+   this->NumInputs = NumInputs;
+@@ -565,11 +565,11 @@ void GCCAsmStmt::setOutputsAndInputsAndClobbers(const ASTContext &C,
+ 
+   unsigned NumConstraints = NumOutputs + NumInputs;
+   C.Deallocate(this->Constraints);
+-  this->Constraints = new (C) StringLiteral*[NumConstraints];
++  this->Constraints = new (C) StringLiteral_clang*[NumConstraints];
+   std::copy(Constraints, Constraints + NumConstraints, this->Constraints);
+ 
+   C.Deallocate(this->Clobbers);
+-  this->Clobbers = new (C) StringLiteral*[NumClobbers];
++  this->Clobbers = new (C) StringLiteral_clang*[NumClobbers];
+   std::copy(Clobbers, Clobbers + NumClobbers, this->Clobbers);
+ }
+ 
+@@ -848,9 +848,9 @@ void MSAsmStmt::setInputExpr(unsigned i, Expr *E) {
+ GCCAsmStmt::GCCAsmStmt(const ASTContext &C, SourceLocation asmloc,
+                        bool issimple, bool isvolatile, unsigned numoutputs,
+                        unsigned numinputs, IdentifierInfo **names,
+-                       StringLiteral **constraints, Expr **exprs,
+-                       StringLiteral *asmstr, unsigned numclobbers,
+-                       StringLiteral **clobbers, unsigned numlabels,
++                       StringLiteral_clang **constraints, Expr **exprs,
++                       StringLiteral_clang *asmstr, unsigned numclobbers,
++                       StringLiteral_clang **clobbers, unsigned numlabels,
+                        SourceLocation rparenloc)
+     : AsmStmt(GCCAsmStmtClass, asmloc, issimple, isvolatile, numoutputs,
+               numinputs, numclobbers),
+@@ -864,10 +864,10 @@ GCCAsmStmt::GCCAsmStmt(const ASTContext &C, SourceLocation asmloc,
+   std::copy(exprs, exprs + NumExprs, Exprs);
+ 
+   unsigned NumConstraints = NumOutputs + NumInputs;
+-  Constraints = new (C) StringLiteral*[NumConstraints];
++  Constraints = new (C) StringLiteral_clang*[NumConstraints];
+   std::copy(constraints, constraints + NumConstraints, Constraints);
+ 
+-  Clobbers = new (C) StringLiteral*[NumClobbers];
++  Clobbers = new (C) StringLiteral_clang*[NumClobbers];
+   std::copy(clobbers, clobbers + NumClobbers, Clobbers);
+ }
+ 
+diff --git a/src/clang/lib/AST/StmtPrinter.cpp b/src/clang/lib/AST/StmtPrinter.cpp
+index a9d6f45..1e2ae6d 100644
+--- a/src/clang/lib/AST/StmtPrinter.cpp
++++ b/src/clang/lib/AST/StmtPrinter.cpp
+@@ -1418,7 +1418,7 @@ void StmtPrinter::VisitImaginaryLiteral(ImaginaryLiteral *Node) {
+   OS << "i";
+ }
+ 
+-void StmtPrinter::VisitStringLiteral(StringLiteral *Str) {
++void StmtPrinter::VisitStringLiteral(StringLiteral_clang *Str) {
+   Str->outputString(OS);
+ }
+ 
+@@ -2056,7 +2056,7 @@ void StmtPrinter::VisitMSPropertySubscriptExpr(MSPropertySubscriptExpr *Node) {
+ void StmtPrinter::VisitUserDefinedLiteral(UserDefinedLiteral *Node) {
+   switch (Node->getLiteralOperatorKind()) {
+   case UserDefinedLiteral::LOK_Raw:
+-    OS << cast<StringLiteral>(Node->getArg(0)->IgnoreImpCasts())->getString();
++    OS << cast<StringLiteral_clang>(Node->getArg(0)->IgnoreImpCasts())->getString();
+     break;
+   case UserDefinedLiteral::LOK_Template: {
+     const auto *DRE = cast<DeclRefExpr>(Node->getCallee()->IgnoreImpCasts());
+diff --git a/src/clang/lib/AST/StmtProfile.cpp b/src/clang/lib/AST/StmtProfile.cpp
+index de83e76..dfbbaa5 100644
+--- a/src/clang/lib/AST/StmtProfile.cpp
++++ b/src/clang/lib/AST/StmtProfile.cpp
+@@ -1381,7 +1381,7 @@ void StmtProfiler::VisitImaginaryLiteral(const ImaginaryLiteral *S) {
+   VisitExpr(S);
+ }
+ 
+-void StmtProfiler::VisitStringLiteral(const StringLiteral *S) {
++void StmtProfiler::VisitStringLiteral(const StringLiteral_clang *S) {
+   VisitExpr(S);
+   ID.AddString(S->getBytes());
+   ID.AddInteger(llvm::to_underlying(S->getKind()));
+diff --git a/src/clang/lib/AST/TextNodeDumper.cpp b/src/clang/lib/AST/TextNodeDumper.cpp
+index 5bc0807..f7de0b2 100644
+--- a/src/clang/lib/AST/TextNodeDumper.cpp
++++ b/src/clang/lib/AST/TextNodeDumper.cpp
+@@ -1449,7 +1449,7 @@ void TextNodeDumper::VisitFloatingLiteral(const FloatingLiteral *Node) {
+   OS << " " << Node->getValueAsApproximateDouble();
+ }
+ 
+-void TextNodeDumper::VisitStringLiteral(const StringLiteral *Str) {
++void TextNodeDumper::VisitStringLiteral(const StringLiteral_clang *Str) {
+   ColorScope Color(OS, ShowColors, ValueColor);
+   OS << " ";
+   Str->outputString(OS);
+@@ -2125,7 +2125,7 @@ void TextNodeDumper::VisitFunctionDecl(const FunctionDecl *D) {
+   if (D->isTrivial())
+     OS << " trivial";
+ 
+-  if (const StringLiteral *M = D->getDeletedMessage())
++  if (const StringLiteral_clang *M = D->getDeletedMessage())
+     AddChild("delete message", [=] { Visit(M); });
+ 
+   if (D->isIneligibleOrNotSelected())
+diff --git a/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp b/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
+index bf87b1a..abaabd3 100644
+--- a/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
++++ b/src/clang/lib/ASTMatchers/ASTMatchersInternal.cpp
+@@ -925,7 +925,7 @@ const internal::VariadicDynCastAllOfMatcher<Stmt, NullStmt> nullStmt;
+ const internal::VariadicDynCastAllOfMatcher<Stmt, AsmStmt> asmStmt;
+ const internal::VariadicDynCastAllOfMatcher<Stmt, CXXBoolLiteralExpr>
+     cxxBoolLiteral;
+-const internal::VariadicDynCastAllOfMatcher<Stmt, StringLiteral> stringLiteral;
++const internal::VariadicDynCastAllOfMatcher<Stmt, StringLiteral_clang> stringLiteral;
+ const internal::VariadicDynCastAllOfMatcher<Stmt, ObjCStringLiteral> objcStringLiteral;
+ const internal::VariadicDynCastAllOfMatcher<Stmt, CharacterLiteral>
+     characterLiteral;
+diff --git a/src/clang/lib/Analysis/ReachableCode.cpp b/src/clang/lib/Analysis/ReachableCode.cpp
+index acbe147..70fd2c1 100644
+--- a/src/clang/lib/Analysis/ReachableCode.cpp
++++ b/src/clang/lib/Analysis/ReachableCode.cpp
+@@ -43,7 +43,7 @@ static bool isEnumConstant(const Expr *Ex) {
+ 
+ static bool isTrivialExpression(const Expr *Ex) {
+   Ex = Ex->IgnoreParenCasts();
+-  return isa<IntegerLiteral>(Ex) || isa<StringLiteral>(Ex) ||
++  return isa<IntegerLiteral>(Ex) || isa<StringLiteral_clang>(Ex) ||
+          isa<CXXBoolLiteralExpr>(Ex) || isa<ObjCBoolLiteralExpr>(Ex) ||
+          isa<CharacterLiteral>(Ex) ||
+          isEnumConstant(Ex);
+diff --git a/src/clang/lib/Analysis/ThreadSafetyCommon.cpp b/src/clang/lib/Analysis/ThreadSafetyCommon.cpp
+index 3e8c959..b8851fc 100644
+--- a/src/clang/lib/Analysis/ThreadSafetyCommon.cpp
++++ b/src/clang/lib/Analysis/ThreadSafetyCommon.cpp
+@@ -44,7 +44,7 @@ std::string threadSafety::getSourceLiteralString(const Expr *CE) {
+       return toString(cast<IntegerLiteral>(CE)->getValue(), 10, true);
+     case Stmt::StringLiteralClass: {
+       std::string ret("\"");
+-      ret += cast<StringLiteral>(CE)->getString();
++      ret += cast<StringLiteral_clang>(CE)->getString();
+       ret += "\"";
+       return ret;
+     }
+@@ -176,7 +176,7 @@ CapabilityExpr SExprBuilder::translateAttrExpr(const Expr *AttrExp,
+   if (!AttrExp)
+     return CapabilityExpr();
+ 
+-  if (const auto* SLit = dyn_cast<StringLiteral>(AttrExp)) {
++  if (const auto* SLit = dyn_cast<StringLiteral_clang>(AttrExp)) {
+     if (SLit->getString() == "*")
+       // The "*" expr is a universal lock, which essentially turns off
+       // checks until it is removed from the lockset.
+diff --git a/src/clang/lib/CodeGen/CGBuiltin.cpp b/src/clang/lib/CodeGen/CGBuiltin.cpp
+index 86d4705..16b47d6 100644
+--- a/src/clang/lib/CodeGen/CGBuiltin.cpp
++++ b/src/clang/lib/CodeGen/CGBuiltin.cpp
+@@ -3446,7 +3446,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
+   }
+   case Builtin::BI__builtin_allow_runtime_check: {
+     StringRef Kind =
+-        cast<StringLiteral>(E->getArg(0)->IgnoreParenCasts())->getString();
++        cast<StringLiteral_clang>(E->getArg(0)->IgnoreParenCasts())->getString();
+     LLVMContext &Ctx = CGM.getLLVMContext();
+     llvm::Value *Allow = Builder.CreateCall(
+         CGM.getIntrinsic(llvm::Intrinsic::allow_runtime_check),
+@@ -4993,7 +4993,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
+     // Re-encode each wide string to UTF8 and make an MDString.
+     SmallVector<Metadata *, 1> Strings;
+     for (const Expr *Arg : E->arguments()) {
+-      const auto *Str = cast<StringLiteral>(Arg->IgnoreParenCasts());
++      const auto *Str = cast<StringLiteral_clang>(Arg->IgnoreParenCasts());
+       assert(Str->getCharByteWidth() == 2);
+       StringRef WideBytes = Str->getBytes();
+       std::string StrUtf8;
+@@ -5021,7 +5021,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
+     // Get the annotation string, go through casts. Sema requires this to be a
+     // non-wide string literal, potentially casted, so the cast<> is safe.
+     const Expr *AnnotationStrExpr = E->getArg(1)->IgnoreParenCasts();
+-    StringRef Str = cast<StringLiteral>(AnnotationStrExpr)->getString();
++    StringRef Str = cast<StringLiteral_clang>(AnnotationStrExpr)->getString();
+     return RValue::get(
+         EmitAnnotationCall(F, AnnVal, Str, E->getExprLoc(), nullptr));
+   }
+@@ -8495,7 +8495,7 @@ static Value *EmitSpecialRegisterBuiltin(CodeGenFunction &CGF,
+ 
+   if (SysReg.empty()) {
+     const Expr *SysRegStrExpr = E->getArg(0)->IgnoreParenCasts();
+-    SysReg = cast<clang::StringLiteral>(SysRegStrExpr)->getString();
++    SysReg = cast<clang::StringLiteral_clang>(SysRegStrExpr)->getString();
+   }
+ 
+   llvm::Metadata *Ops[] = { llvm::MDString::get(Context, SysReg) };
+@@ -14138,7 +14138,7 @@ static Value *EmitX86SExtMask(CodeGenFunction &CGF, Value *Op,
+ 
+ Value *CodeGenFunction::EmitX86CpuIs(const CallExpr *E) {
+   const Expr *CPUExpr = E->getArg(0)->IgnoreParenCasts();
+-  StringRef CPUStr = cast<clang::StringLiteral>(CPUExpr)->getString();
++  StringRef CPUStr = cast<clang::StringLiteral_clang>(CPUExpr)->getString();
+   return EmitX86CpuIs(CPUStr);
+ }
+ 
+@@ -14229,7 +14229,7 @@ Value *CodeGenFunction::EmitX86CpuIs(StringRef CPUStr) {
+ 
+ Value *CodeGenFunction::EmitX86CpuSupports(const CallExpr *E) {
+   const Expr *FeatureExpr = E->getArg(0)->IgnoreParenCasts();
+-  StringRef FeatureStr = cast<StringLiteral>(FeatureExpr)->getString();
++  StringRef FeatureStr = cast<StringLiteral_clang>(FeatureExpr)->getString();
+   if (!getContext().getTargetInfo().validateCpuSupports(FeatureStr))
+     return Builder.getFalse();
+   return EmitX86CpuSupports(FeatureStr);
+@@ -14316,7 +14316,7 @@ Value *CodeGenFunction::EmitX86CpuInit() {
+ 
+ Value *CodeGenFunction::EmitAArch64CpuSupports(const CallExpr *E) {
+   const Expr *ArgExpr = E->getArg(0)->IgnoreParenCasts();
+-  StringRef ArgStr = cast<StringLiteral>(ArgExpr)->getString();
++  StringRef ArgStr = cast<StringLiteral_clang>(ArgExpr)->getString();
+   llvm::SmallVector<StringRef, 8> Features;
+   ArgStr.split(Features, "+");
+   for (auto &Feature : Features) {
+@@ -16894,7 +16894,7 @@ Value *CodeGenFunction::EmitPPCBuiltinExpr(unsigned BuiltinID,
+ 
+   case Builtin::BI__builtin_cpu_is: {
+     const Expr *CPUExpr = E->getArg(0)->IgnoreParenCasts();
+-    StringRef CPUStr = cast<clang::StringLiteral>(CPUExpr)->getString();
++    StringRef CPUStr = cast<clang::StringLiteral_clang>(CPUExpr)->getString();
+     llvm::Triple Triple = getTarget().getTriple();
+ 
+     unsigned LinuxSupportMethod, LinuxIDValue, AIXSupportMethod, AIXIDValue;
+@@ -16934,7 +16934,7 @@ Value *CodeGenFunction::EmitPPCBuiltinExpr(unsigned BuiltinID,
+   case Builtin::BI__builtin_cpu_supports: {
+     llvm::Triple Triple = getTarget().getTriple();
+     const Expr *CPUExpr = E->getArg(0)->IgnoreParenCasts();
+-    StringRef CPUStr = cast<clang::StringLiteral>(CPUExpr)->getString();
++    StringRef CPUStr = cast<clang::StringLiteral_clang>(CPUExpr)->getString();
+     if (Triple.isOSAIX()) {
+       unsigned SupportMethod, FieldIdx, Mask, Value;
+       CmpInst::Predicate CompOp;
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.cpp b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+index 12959b8..f67c052 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.cpp
++++ b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+@@ -5861,7 +5861,7 @@ void CGDebugInfo::EmitGlobalAlias(const llvm::GlobalValue *GV,
+ }
+ 
+ void CGDebugInfo::AddStringLiteralDebugInfo(llvm::GlobalVariable *GV,
+-                                            const StringLiteral *S) {
++                                            const StringLiteral_clang *S) {
+   SourceLocation Loc = S->getStrTokenLoc(0);
+   PresumedLoc PLoc = CGM.getContext().getSourceManager().getPresumedLoc(Loc);
+   if (!PLoc.isValid())
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.h b/src/clang/lib/CodeGen/CGDebugInfo.h
+index 0d935f3..6f7fbaf 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.h
++++ b/src/clang/lib/CodeGen/CGDebugInfo.h
+@@ -575,7 +575,7 @@ public:
+   /// especially useful for sanitizers, as it allows symbolization of
+   /// heap-buffer-overflows on constant strings.
+   void AddStringLiteralDebugInfo(llvm::GlobalVariable *GV,
+-                                 const StringLiteral *S);
++                                 const StringLiteral_clang *S);
+ 
+   /// Emit C++ namespace alias.
+   llvm::DIImportedEntity *EmitNamespaceAlias(const NamespaceAliasDecl &NA);
+diff --git a/src/clang/lib/CodeGen/CGExpr.cpp b/src/clang/lib/CodeGen/CGExpr.cpp
+index 3ef22b1..3767b8c 100644
+--- a/src/clang/lib/CodeGen/CGExpr.cpp
++++ b/src/clang/lib/CodeGen/CGExpr.cpp
+@@ -1567,7 +1567,7 @@ LValue CodeGenFunction::EmitLValueHelper(const Expr *E,
+   case Expr::PredefinedExprClass:
+     return EmitPredefinedLValue(cast<PredefinedExpr>(E));
+   case Expr::StringLiteralClass:
+-    return EmitStringLiteralLValue(cast<StringLiteral>(E));
++    return EmitStringLiteralLValue(cast<StringLiteral_clang>(E));
+   case Expr::ObjCEncodeExprClass:
+     return EmitObjCEncodeExprLValue(cast<ObjCEncodeExpr>(E));
+   case Expr::PseudoObjectExprClass:
+@@ -3257,7 +3257,7 @@ LValue CodeGenFunction::EmitUnaryOpLValue(const UnaryOperator *E) {
+   }
+ }
+ 
+-LValue CodeGenFunction::EmitStringLiteralLValue(const StringLiteral *E) {
++LValue CodeGenFunction::EmitStringLiteralLValue(const StringLiteral_clang *E) {
+   return MakeAddrLValue(CGM.GetAddrOfConstantStringFromLiteral(E),
+                         E->getType(), AlignmentSource::Decl);
+ }
+diff --git a/src/clang/lib/CodeGen/CGExprAgg.cpp b/src/clang/lib/CodeGen/CGExprAgg.cpp
+index d9f44f4..77782aa 100644
+--- a/src/clang/lib/CodeGen/CGExprAgg.cpp
++++ b/src/clang/lib/CodeGen/CGExprAgg.cpp
+@@ -146,7 +146,7 @@ public:
+   void VisitDeclRefExpr(DeclRefExpr *E) { EmitAggLoadOfLValue(E); }
+   void VisitMemberExpr(MemberExpr *ME) { EmitAggLoadOfLValue(ME); }
+   void VisitUnaryDeref(UnaryOperator *E) { EmitAggLoadOfLValue(E); }
+-  void VisitStringLiteral(StringLiteral *E) { EmitAggLoadOfLValue(E); }
++  void VisitStringLiteral(StringLiteral_clang *E) { EmitAggLoadOfLValue(E); }
+   void VisitCompoundLiteralExpr(CompoundLiteralExpr *E);
+   void VisitArraySubscriptExpr(ArraySubscriptExpr *E) {
+     EmitAggLoadOfLValue(E);
+diff --git a/src/clang/lib/CodeGen/CGExprCXX.cpp b/src/clang/lib/CodeGen/CGExprCXX.cpp
+index 8eb6ab7..554e48f 100644
+--- a/src/clang/lib/CodeGen/CGExprCXX.cpp
++++ b/src/clang/lib/CodeGen/CGExprCXX.cpp
+@@ -1043,13 +1043,13 @@ void CodeGenFunction::EmitNewArrayInitializer(
+ 
+   const InitListExpr *ILE = dyn_cast<InitListExpr>(Init);
+   const CXXParenListInitExpr *CPLIE = nullptr;
+-  const StringLiteral *SL = nullptr;
++  const StringLiteral_clang *SL = nullptr;
+   const ObjCEncodeExpr *OCEE = nullptr;
+   const Expr *IgnoreParen = nullptr;
+   if (!ILE) {
+     IgnoreParen = Init->IgnoreParenImpCasts();
+     CPLIE = dyn_cast<CXXParenListInitExpr>(IgnoreParen);
+-    SL = dyn_cast<StringLiteral>(IgnoreParen);
++    SL = dyn_cast<StringLiteral_clang>(IgnoreParen);
+     OCEE = dyn_cast<ObjCEncodeExpr>(IgnoreParen);
+   }
+ 
+@@ -1587,7 +1587,7 @@ llvm::Value *CodeGenFunction::EmitCXXNewExpr(const CXXNewExpr *E) {
+     const CXXParenListInitExpr *CPLIE = dyn_cast<CXXParenListInitExpr>(Init);
+     const Expr *IgnoreParen = Init->IgnoreParenImpCasts();
+     if ((ILE && ILE->isStringLiteralInit()) ||
+-        isa<StringLiteral>(IgnoreParen) || isa<ObjCEncodeExpr>(IgnoreParen)) {
++        isa<StringLiteral_clang>(IgnoreParen) || isa<ObjCEncodeExpr>(IgnoreParen)) {
+       minElements =
+           cast<ConstantArrayType>(Init->getType()->getAsArrayTypeUnsafe())
+               ->getZExtSize();
+diff --git a/src/clang/lib/CodeGen/CGExprConstant.cpp b/src/clang/lib/CodeGen/CGExprConstant.cpp
+index f22321f..2ef991d 100644
+--- a/src/clang/lib/CodeGen/CGExprConstant.cpp
++++ b/src/clang/lib/CodeGen/CGExprConstant.cpp
+@@ -1167,7 +1167,7 @@ public:
+       return Visit(subExpr, destType);
+ 
+     case CK_ArrayToPointerDecay:
+-      if (const auto *S = dyn_cast<StringLiteral>(subExpr))
++      if (const auto *S = dyn_cast<StringLiteral_clang>(subExpr))
+         return CGM.GetAddrOfConstantStringFromLiteral(S).getPointer();
+       return nullptr;
+     case CK_NullToPointer:
+@@ -1343,7 +1343,7 @@ public:
+     for (unsigned i = 0; i < ILE->getNumInits(); ++i) {
+       const Expr *Init = ILE->getInit(i);
+       if (auto *EmbedS = dyn_cast<EmbedExpr>(Init->IgnoreParenImpCasts())) {
+-        StringLiteral *SL = EmbedS->getDataStringLiteral();
++        StringLiteral_clang *SL = EmbedS->getDataStringLiteral();
+         llvm::APSInt Value(CGM.getContext().getTypeSize(DestTy),
+                            DestTy->isUnsignedIntegerType());
+         llvm::Constant *C;
+@@ -1451,7 +1451,7 @@ public:
+     return CGM.EmitNullConstant(Ty);
+   }
+ 
+-  llvm::Constant *VisitStringLiteral(const StringLiteral *E, QualType T) {
++  llvm::Constant *VisitStringLiteral(const StringLiteral_clang *E, QualType T) {
+     // This is a string literal initializing an array in an initializer.
+     return CGM.GetConstantArrayFromStringLiteral(E);
+   }
+@@ -1994,7 +1994,7 @@ private:
+   ConstantLValue VisitStmt(const Stmt *S) { return nullptr; }
+   ConstantLValue VisitConstantExpr(const ConstantExpr *E);
+   ConstantLValue VisitCompoundLiteralExpr(const CompoundLiteralExpr *E);
+-  ConstantLValue VisitStringLiteral(const StringLiteral *E);
++  ConstantLValue VisitStringLiteral(const StringLiteral_clang *E);
+   ConstantLValue VisitObjCBoxedExpr(const ObjCBoxedExpr *E);
+   ConstantLValue VisitObjCEncodeExpr(const ObjCEncodeExpr *E);
+   ConstantLValue VisitObjCStringLiteral(const ObjCStringLiteral *E);
+@@ -2177,7 +2177,7 @@ ConstantLValueEmitter::VisitCompoundLiteralExpr(const CompoundLiteralExpr *E) {
+ }
+ 
+ ConstantLValue
+-ConstantLValueEmitter::VisitStringLiteral(const StringLiteral *E) {
++ConstantLValueEmitter::VisitStringLiteral(const StringLiteral_clang *E) {
+   return CGM.GetAddrOfConstantStringFromLiteral(E);
+ }
+ 
+@@ -2186,7 +2186,7 @@ ConstantLValueEmitter::VisitObjCEncodeExpr(const ObjCEncodeExpr *E) {
+   return CGM.GetAddrOfConstantStringFromObjCEncode(E);
+ }
+ 
+-static ConstantLValue emitConstantObjCStringLiteral(const StringLiteral *S,
++static ConstantLValue emitConstantObjCStringLiteral(const StringLiteral_clang *S,
+                                                     QualType T,
+                                                     CodeGenModule &CGM) {
+   auto C = CGM.getObjCRuntime().GenerateConstantString(S);
+@@ -2202,7 +2202,7 @@ ConstantLValue
+ ConstantLValueEmitter::VisitObjCBoxedExpr(const ObjCBoxedExpr *E) {
+   assert(E->isExpressibleAsConstantInitializer() &&
+          "this boxed expression can't be emitted as a compile-time constant");
+-  const auto *SL = cast<StringLiteral>(E->getSubExpr()->IgnoreParenCasts());
++  const auto *SL = cast<StringLiteral_clang>(E->getSubExpr()->IgnoreParenCasts());
+   return emitConstantObjCStringLiteral(SL, E->getType(), CGM);
+ }
+ 
+@@ -2232,7 +2232,7 @@ ConstantLValueEmitter::VisitCallExpr(const CallExpr *E) {
+       builtin != Builtin::BI__builtin___NSStringMakeConstantString)
+     return nullptr;
+ 
+-  const auto *Literal = cast<StringLiteral>(E->getArg(0)->IgnoreParenCasts());
++  const auto *Literal = cast<StringLiteral_clang>(E->getArg(0)->IgnoreParenCasts());
+   if (builtin == Builtin::BI__builtin___NSStringMakeConstantString) {
+     return CGM.getObjCRuntime().GenerateConstantString(Literal);
+   } else {
+diff --git a/src/clang/lib/CodeGen/CGObjCGNU.cpp b/src/clang/lib/CodeGen/CGObjCGNU.cpp
+index 948b109..1f8ce91 100644
+--- a/src/clang/lib/CodeGen/CGObjCGNU.cpp
++++ b/src/clang/lib/CodeGen/CGObjCGNU.cpp
+@@ -564,7 +564,7 @@ public:
+   CGObjCGNU(CodeGenModule &cgm, unsigned runtimeABIVersion,
+       unsigned protocolClassVersion, unsigned classABI=1);
+ 
+-  ConstantAddress GenerateConstantString(const StringLiteral *) override;
++  ConstantAddress GenerateConstantString(const StringLiteral_clang *) override;
+ 
+   RValue
+   GenerateMessageSend(CodeGenFunction &CGF, ReturnValueSlot Return,
+@@ -988,7 +988,7 @@ class CGObjCGNUstep2 : public CGObjCGNUstep {
+     B.CreateCall(Fn, Args);
+   }
+ 
+-  ConstantAddress GenerateConstantString(const StringLiteral *SL) override {
++  ConstantAddress GenerateConstantString(const StringLiteral_clang *SL) override {
+ 
+     auto Str = SL->getString();
+     CharUnits Align = CGM.getPointerAlign();
+@@ -2588,7 +2588,7 @@ llvm::Constant *CGObjCGNUstep::GetEHType(QualType T) {
+ }
+ 
+ /// Generate an NSConstantString object.
+-ConstantAddress CGObjCGNU::GenerateConstantString(const StringLiteral *SL) {
++ConstantAddress CGObjCGNU::GenerateConstantString(const StringLiteral_clang *SL) {
+ 
+   std::string Str = SL->getString().str();
+   CharUnits Align = CGM.getPointerAlign();
+diff --git a/src/clang/lib/CodeGen/CGObjCMac.cpp b/src/clang/lib/CodeGen/CGObjCMac.cpp
+index 30f3911..4adf510 100644
+--- a/src/clang/lib/CodeGen/CGObjCMac.cpp
++++ b/src/clang/lib/CodeGen/CGObjCMac.cpp
+@@ -1091,8 +1091,8 @@ public:
+     return ObjCABI == 2;
+   }
+ 
+-  ConstantAddress GenerateConstantString(const StringLiteral *SL) override;
+-  ConstantAddress GenerateConstantNSString(const StringLiteral *SL);
++  ConstantAddress GenerateConstantString(const StringLiteral_clang *SL) override;
++  ConstantAddress GenerateConstantNSString(const StringLiteral_clang *SL);
+ 
+   llvm::Function *GenerateMethod(const ObjCMethodDecl *OMD,
+                                  const ObjCContainerDecl *CD=nullptr) override;
+@@ -1941,7 +1941,7 @@ llvm::Constant *CGObjCMac::GetEHType(QualType T) {
+ */
+ 
+ ConstantAddress
+-CGObjCCommonMac::GenerateConstantString(const StringLiteral *SL) {
++CGObjCCommonMac::GenerateConstantString(const StringLiteral_clang *SL) {
+   return (!CGM.getLangOpts().NoConstantCFStrings
+             ? CGM.GetAddrOfConstantCFString(SL)
+             : GenerateConstantNSString(SL));
+@@ -1949,7 +1949,7 @@ CGObjCCommonMac::GenerateConstantString(const StringLiteral *SL) {
+ 
+ static llvm::StringMapEntry<llvm::GlobalVariable *> &
+ GetConstantStringEntry(llvm::StringMap<llvm::GlobalVariable *> &Map,
+-                       const StringLiteral *Literal, unsigned &StringLength) {
++                       const StringLiteral_clang *Literal, unsigned &StringLength) {
+   StringRef String = Literal->getString();
+   StringLength = String.size();
+   return *Map.insert(std::make_pair(String, nullptr)).first;
+@@ -1984,7 +1984,7 @@ llvm::Constant *CGObjCNonFragileABIMac::getNSConstantStringClassRef() {
+ }
+ 
+ ConstantAddress
+-CGObjCCommonMac::GenerateConstantNSString(const StringLiteral *Literal) {
++CGObjCCommonMac::GenerateConstantNSString(const StringLiteral_clang *Literal) {
+   unsigned StringLength = 0;
+   llvm::StringMapEntry<llvm::GlobalVariable *> &Entry =
+     GetConstantStringEntry(NSConstantStringMap, Literal, StringLength);
+diff --git a/src/clang/lib/CodeGen/CGObjCRuntime.h b/src/clang/lib/CodeGen/CGObjCRuntime.h
+index 3bd9812..2eeef38 100644
+--- a/src/clang/lib/CodeGen/CGObjCRuntime.h
++++ b/src/clang/lib/CodeGen/CGObjCRuntime.h
+@@ -148,7 +148,7 @@ public:
+   virtual CatchTypeInfo getCatchAllTypeInfo() { return { nullptr, 0 }; }
+ 
+   /// Generate a constant string object.
+-  virtual ConstantAddress GenerateConstantString(const StringLiteral *) = 0;
++  virtual ConstantAddress GenerateConstantString(const StringLiteral_clang *) = 0;
+ 
+   /// Generate a category.  A category contains a list of methods (and
+   /// accompanying metadata) and a list of protocols.
+diff --git a/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp b/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp
+index a6a87ec..b6ff1a0 100644
+--- a/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp
++++ b/src/clang/lib/CodeGen/CGOpenMPRuntime.cpp
+@@ -2395,7 +2395,7 @@ void CGOpenMPRuntime::emitBarrierCall(CodeGenFunction &CGF, SourceLocation Loc,
+ void CGOpenMPRuntime::emitErrorCall(CodeGenFunction &CGF, SourceLocation Loc,
+                                     Expr *ME, bool IsFatal) {
+   llvm::Value *MVL =
+-      ME ? CGF.EmitStringLiteralLValue(cast<StringLiteral>(ME)).getPointer(CGF)
++      ME ? CGF.EmitStringLiteralLValue(cast<StringLiteral_clang>(ME)).getPointer(CGF)
+          : llvm::ConstantPointerNull::get(CGF.VoidPtrTy);
+   // Build call void __kmpc_error(ident_t *loc, int severity, const char
+   // *message)
+diff --git a/src/clang/lib/CodeGen/CGStmt.cpp b/src/clang/lib/CodeGen/CGStmt.cpp
+index cfe452d..5eb8a70 100644
+--- a/src/clang/lib/CodeGen/CGStmt.cpp
++++ b/src/clang/lib/CodeGen/CGStmt.cpp
+@@ -2436,7 +2436,7 @@ CodeGenFunction::EmitAsmInput(const TargetInfo::ConstraintInfo &Info,
+ /// asm call instruction.  The !srcloc MDNode contains a list of constant
+ /// integers which are the source locations of the start of each line in the
+ /// asm.
+-static llvm::MDNode *getAsmSrcLocInfo(const StringLiteral *Str,
++static llvm::MDNode *getAsmSrcLocInfo(const StringLiteral_clang *Str,
+                                       CodeGenFunction &CGF) {
+   SmallVector<llvm::Metadata *, 8> Locs;
+   // Add the location of the first line to the MDNode.
+diff --git a/src/clang/lib/CodeGen/CodeGenFunction.h b/src/clang/lib/CodeGen/CodeGenFunction.h
+index 60e6841..26a3ddc 100644
+--- a/src/clang/lib/CodeGen/CodeGenFunction.h
++++ b/src/clang/lib/CodeGen/CodeGenFunction.h
+@@ -4267,7 +4267,7 @@ public:
+   // Note: only available for agg return types
+   LValue EmitVAArgExprLValue(const VAArgExpr *E);
+   LValue EmitDeclRefLValue(const DeclRefExpr *E);
+-  LValue EmitStringLiteralLValue(const StringLiteral *E);
++  LValue EmitStringLiteralLValue(const StringLiteral_clang *E);
+   LValue EmitObjCEncodeExprLValue(const ObjCEncodeExpr *E);
+   LValue EmitPredefinedLValue(const PredefinedExpr *E);
+   LValue EmitUnaryOpLValue(const UnaryOperator *E);
+diff --git a/src/clang/lib/CodeGen/CodeGenModule.cpp b/src/clang/lib/CodeGen/CodeGenModule.cpp
+index 6116801..cd4764e 100644
+--- a/src/clang/lib/CodeGen/CodeGenModule.cpp
++++ b/src/clang/lib/CodeGen/CodeGenModule.cpp
+@@ -6167,7 +6167,7 @@ llvm::Function *CodeGenModule::getIntrinsic(unsigned IID,
+ 
+ static llvm::StringMapEntry<llvm::GlobalVariable *> &
+ GetConstantCFStringEntry(llvm::StringMap<llvm::GlobalVariable *> &Map,
+-                         const StringLiteral *Literal, bool TargetIsLSB,
++                         const StringLiteral_clang *Literal, bool TargetIsLSB,
+                          bool &IsUTF16, unsigned &StringLength) {
+   StringRef String = Literal->getString();
+   unsigned NumBytes = String.size();
+@@ -6200,7 +6200,7 @@ GetConstantCFStringEntry(llvm::StringMap<llvm::GlobalVariable *> &Map,
+ }
+ 
+ ConstantAddress
+-CodeGenModule::GetAddrOfConstantCFString(const StringLiteral *Literal) {
++CodeGenModule::GetAddrOfConstantCFString(const StringLiteral_clang *Literal) {
+   unsigned StringLength = 0;
+   bool isUTF16 = false;
+   llvm::StringMapEntry<llvm::GlobalVariable *> &Entry =
+@@ -6421,7 +6421,7 @@ QualType CodeGenModule::getObjCFastEnumerationStateType() {
+ }
+ 
+ llvm::Constant *
+-CodeGenModule::GetConstantArrayFromStringLiteral(const StringLiteral *E) {
++CodeGenModule::GetConstantArrayFromStringLiteral(const StringLiteral_clang *E) {
+   assert(!E->getType()->isPointerType() && "Strings are always arrays");
+ 
+   // Don't emit it as the address of the string, emit the string data itself
+@@ -6487,7 +6487,7 @@ GenerateStringLiteral(llvm::Constant *C, llvm::GlobalValue::LinkageTypes LT,
+ /// GetAddrOfConstantStringFromLiteral - Return a pointer to a
+ /// constant array for the given string literal.
+ ConstantAddress
+-CodeGenModule::GetAddrOfConstantStringFromLiteral(const StringLiteral *S,
++CodeGenModule::GetAddrOfConstantStringFromLiteral(const StringLiteral_clang *S,
+                                                   StringRef Name) {
+   CharUnits Alignment =
+       getContext().getAlignOfGlobalVarInChars(S->getType(), /*VD=*/nullptr);
+diff --git a/src/clang/lib/CodeGen/CodeGenModule.h b/src/clang/lib/CodeGen/CodeGenModule.h
+index 4068489..1228ece 100644
+--- a/src/clang/lib/CodeGen/CodeGenModule.h
++++ b/src/clang/lib/CodeGen/CodeGenModule.h
+@@ -67,7 +67,7 @@ class CharUnits;
+ class Decl;
+ class Expr;
+ class Stmt;
+-class StringLiteral;
++class StringLiteral_clang;
+ class NamedDecl;
+ class PointerAuthSchema;
+ class ValueDecl;
+@@ -1106,14 +1106,14 @@ public:
+   void setAddrOfGlobalBlock(const BlockExpr *BE, llvm::Constant *Addr);
+ 
+   /// Return a pointer to a constant CFString object for the given string.
+-  ConstantAddress GetAddrOfConstantCFString(const StringLiteral *Literal);
++  ConstantAddress GetAddrOfConstantCFString(const StringLiteral_clang *Literal);
+ 
+   /// Return a constant array for the given string.
+-  llvm::Constant *GetConstantArrayFromStringLiteral(const StringLiteral *E);
++  llvm::Constant *GetConstantArrayFromStringLiteral(const StringLiteral_clang *E);
+ 
+   /// Return a pointer to a constant array for the given string literal.
+   ConstantAddress
+-  GetAddrOfConstantStringFromLiteral(const StringLiteral *S,
++  GetAddrOfConstantStringFromLiteral(const StringLiteral_clang *S,
+                                      StringRef Name = ".str");
+ 
+   /// Return a pointer to a constant array for the given ObjCEncodeExpr node.
+diff --git a/src/clang/lib/Edit/RewriteObjCFoundationAPI.cpp b/src/clang/lib/Edit/RewriteObjCFoundationAPI.cpp
+index 81797c8..d299eb0 100644
+--- a/src/clang/lib/Edit/RewriteObjCFoundationAPI.cpp
++++ b/src/clang/lib/Edit/RewriteObjCFoundationAPI.cpp
+@@ -1137,8 +1137,8 @@ static bool doRewriteToUTF8StringBoxedExpressionHelper(
+   if (OrigTy->isArrayType())
+     OrigTy = Ctx.getArrayDecayedType(OrigTy);
+ 
+-  if (const StringLiteral *
+-        StrE = dyn_cast<StringLiteral>(OrigArg->IgnoreParens())) {
++  if (const StringLiteral_clang *
++        StrE = dyn_cast<StringLiteral_clang>(OrigArg->IgnoreParens())) {
+     commit.replaceWithInner(Msg->getSourceRange(), StrE->getSourceRange());
+     commit.insert(StrE->getBeginLoc(), "@");
+     return true;
+diff --git a/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp b/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp
+index 3849e40..6b56795 100644
+--- a/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp
++++ b/src/clang/lib/Frontend/Rewrite/RewriteModernObjC.cpp
+@@ -596,11 +596,11 @@ namespace {
+       return OD->getClassMethod(LoadSel) != nullptr;
+     }
+ 
+-    StringLiteral *getStringLiteral(StringRef Str) {
++    StringLiteral_clang *getStringLiteral(StringRef Str) {
+       QualType StrType = Context->getConstantArrayType(
+           Context->CharTy, llvm::APInt(32, Str.size() + 1), nullptr,
+           ArraySizeModifier::Normal, 0);
+-      return StringLiteral::Create(*Context, Str, StringLiteralKind::Ordinary,
++      return StringLiteral_clang::Create(*Context, Str, StringLiteralKind::Ordinary,
+                                    /*Pascal=*/false, StrType, SourceLocation());
+     }
+   };
+diff --git a/src/clang/lib/Frontend/Rewrite/RewriteObjC.cpp b/src/clang/lib/Frontend/Rewrite/RewriteObjC.cpp
+index bf5176a..b44f7c7 100644
+--- a/src/clang/lib/Frontend/Rewrite/RewriteObjC.cpp
++++ b/src/clang/lib/Frontend/Rewrite/RewriteObjC.cpp
+@@ -496,11 +496,11 @@ namespace {
+                                     SourceLocation(), SourceLocation());
+     }
+ 
+-    StringLiteral *getStringLiteral(StringRef Str) {
++    StringLiteral_clang *getStringLiteral(StringRef Str) {
+       QualType StrType = Context->getConstantArrayType(
+           Context->CharTy, llvm::APInt(32, Str.size() + 1), nullptr,
+           ArraySizeModifier::Normal, 0);
+-      return StringLiteral::Create(*Context, Str, StringLiteralKind::Ordinary,
++      return StringLiteral_clang::Create(*Context, Str, StringLiteralKind::Ordinary,
+                                    /*Pascal=*/false, StrType, SourceLocation());
+     }
+   };
+diff --git a/src/clang/lib/Parse/ParseCXXInlineMethods.cpp b/src/clang/lib/Parse/ParseCXXInlineMethods.cpp
+index 9ccbbf9..cc445ba 100644
+--- a/src/clang/lib/Parse/ParseCXXInlineMethods.cpp
++++ b/src/clang/lib/Parse/ParseCXXInlineMethods.cpp
+@@ -21,17 +21,17 @@
+ using namespace clang;
+ 
+ /// Parse the optional ("message") part of a deleted-function-body.
+-StringLiteral *Parser::ParseCXXDeletedFunctionMessage() {
++StringLiteral_clang *Parser::ParseCXXDeletedFunctionMessage() {
+   if (!Tok.is(tok::l_paren))
+     return nullptr;
+-  StringLiteral *Message = nullptr;
++  StringLiteral_clang *Message = nullptr;
+   BalancedDelimiterTracker BT{*this, tok::l_paren};
+   BT.consumeOpen();
+ 
+   if (isTokenStringLiteral()) {
+     ExprResult Res = ParseUnevaluatedStringLiteralExpression();
+     if (Res.isUsable()) {
+-      Message = Res.getAs<StringLiteral>();
++      Message = Res.getAs<StringLiteral_clang>();
+       Diag(Message->getBeginLoc(), getLangOpts().CPlusPlus26
+                                        ? diag::warn_cxx23_delete_with_message
+                                        : diag::ext_delete_with_message)
+@@ -113,7 +113,7 @@ NamedDecl *Parser::ParseCXXInlineMethodDef(
+                       ? diag::warn_cxx98_compat_defaulted_deleted_function
+                       : diag::ext_defaulted_deleted_function)
+         << 1 /* deleted */;
+-      StringLiteral *Message = ParseCXXDeletedFunctionMessage();
++      StringLiteral_clang *Message = ParseCXXDeletedFunctionMessage();
+       Actions.SetDeclDeleted(FnD, KWLoc, Message);
+       Delete = true;
+       if (auto *DeclAsFunction = dyn_cast<FunctionDecl>(FnD)) {
+diff --git a/src/clang/lib/Parse/ParseDeclCXX.cpp b/src/clang/lib/Parse/ParseDeclCXX.cpp
+index ce827c6..7ea872b 100644
+--- a/src/clang/lib/Parse/ParseDeclCXX.cpp
++++ b/src/clang/lib/Parse/ParseDeclCXX.cpp
+@@ -1002,7 +1002,7 @@ static FixItHint getStaticAssertNoMessageFixIt(const Expr *AssertExpr,
+                                                SourceLocation EndExprLoc) {
+   if (const auto *BO = dyn_cast_or_null<BinaryOperator>(AssertExpr)) {
+     if (BO->getOpcode() == BO_LAnd &&
+-        isa<StringLiteral>(BO->getRHS()->IgnoreImpCasts()))
++        isa<StringLiteral_clang>(BO->getRHS()->IgnoreImpCasts()))
+       return FixItHint::CreateReplacement(BO->getOperatorLoc(), ",");
+   }
+   return FixItHint::CreateInsertion(EndExprLoc, ", \"\"");
+@@ -5083,8 +5083,8 @@ void Parser::ParseMicrosoftUuidAttributeArgs(ParsedAttributes &Attrs) {
+     Toks[0].setLocation(StartLoc);
+     Toks[0].setLiteralData(StrBuffer.data());
+     Toks[0].setLength(StrBuffer.size());
+-    StringLiteral *UuidString =
+-        cast<StringLiteral>(Actions.ActOnUnevaluatedStringLiteral(Toks).get());
++    StringLiteral_clang *UuidString =
++        cast<StringLiteral_clang>(Actions.ActOnUnevaluatedStringLiteral(Toks).get());
+     ArgExprs.push_back(UuidString);
+   }
+ 
+diff --git a/src/clang/lib/Parse/ParseInit.cpp b/src/clang/lib/Parse/ParseInit.cpp
+index 0a9a359..7db4898 100644
+--- a/src/clang/lib/Parse/ParseInit.cpp
++++ b/src/clang/lib/Parse/ParseInit.cpp
+@@ -445,11 +445,11 @@ ExprResult Parser::createEmbedExpr() {
+           Context.MakeIntValue(Str.size(), Context.getSizeType());
+       QualType ArrayTy = Context.getConstantArrayType(
+           Ty, ArraySize, nullptr, ArraySizeModifier::Normal, 0);
+-      return StringLiteral::Create(Context, Str, StringLiteralKind::Ordinary,
++      return StringLiteral_clang::Create(Context, Str, StringLiteralKind::Ordinary,
+                                    false, ArrayTy, StartLoc);
+     };
+ 
+-    StringLiteral *BinaryDataArg = CreateStringLiteralFromStringRef(
++    StringLiteral_clang *BinaryDataArg = CreateStringLiteralFromStringRef(
+         Data->BinaryData, Context.UnsignedCharTy);
+     Res = Actions.ActOnEmbedExpr(StartLoc, BinaryDataArg);
+   }
+diff --git a/src/clang/lib/Parse/ParseOpenMP.cpp b/src/clang/lib/Parse/ParseOpenMP.cpp
+index f5b44d2..e47c731 100644
+--- a/src/clang/lib/Parse/ParseOpenMP.cpp
++++ b/src/clang/lib/Parse/ParseOpenMP.cpp
+@@ -842,7 +842,7 @@ enum OMPContextLvl {
+ 
+ static StringRef stringLiteralParser(Parser &P) {
+   ExprResult Res = P.ParseStringLiteralExpression(true);
+-  return Res.isUsable() ? Res.getAs<StringLiteral>()->getString() : "";
++  return Res.isUsable() ? Res.getAs<StringLiteral_clang>()->getString() : "";
+ }
+ 
+ static StringRef getNameFromIdOrString(Parser &P, Token &Tok,
+diff --git a/src/clang/lib/Parse/ParsePragma.cpp b/src/clang/lib/Parse/ParsePragma.cpp
+index cc6f18b..c39cbd5 100644
+--- a/src/clang/lib/Parse/ParsePragma.cpp
++++ b/src/clang/lib/Parse/ParsePragma.cpp
+@@ -1079,7 +1079,7 @@ bool Parser::HandlePragmaMSSection(StringRef PragmaName,
+   ExprResult StringResult = ParseStringLiteralExpression();
+   if (StringResult.isInvalid())
+     return false; // Already diagnosed.
+-  StringLiteral *SegmentName = cast<StringLiteral>(StringResult.get());
++  StringLiteral_clang *SegmentName = cast<StringLiteral_clang>(StringResult.get());
+   if (SegmentName->getCharByteWidth() != 1) {
+     PP.Diag(PragmaLocation, diag::warn_pragma_expected_non_wide_string)
+         << PragmaName;
+@@ -1188,7 +1188,7 @@ bool Parser::HandlePragmaMSSegment(StringRef PragmaName,
+     }
+   }
+   // Grab the string literal for our section name.
+-  StringLiteral *SegmentName = nullptr;
++  StringLiteral_clang *SegmentName = nullptr;
+   if (Tok.isNot(tok::r_paren)) {
+     if (Tok.isNot(tok::string_literal)) {
+       unsigned DiagID = Action != Sema::PSK_Reset ? !SlotLabel.empty() ?
+@@ -1201,7 +1201,7 @@ bool Parser::HandlePragmaMSSegment(StringRef PragmaName,
+     ExprResult StringResult = ParseStringLiteralExpression();
+     if (StringResult.isInvalid())
+       return false; // Already diagnosed.
+-    SegmentName = cast<StringLiteral>(StringResult.get());
++    SegmentName = cast<StringLiteral_clang>(StringResult.get());
+     if (SegmentName->getCharByteWidth() != 1) {
+       PP.Diag(PragmaLocation, diag::warn_pragma_expected_non_wide_string)
+           << PragmaName;
+@@ -1240,7 +1240,7 @@ bool Parser::HandlePragmaMSInitSeg(StringRef PragmaName,
+     return false;
+ 
+   // Parse either the known section names or the string section name.
+-  StringLiteral *SegmentName = nullptr;
++  StringLiteral_clang *SegmentName = nullptr;
+   if (Tok.isAnyIdentifier()) {
+     auto *II = Tok.getIdentifierInfo();
+     StringRef Section = llvm::StringSwitch<StringRef>(II->getName())
+@@ -1258,14 +1258,14 @@ bool Parser::HandlePragmaMSInitSeg(StringRef PragmaName,
+       Toks[0].setLiteralData(Section.data());
+       Toks[0].setLength(Section.size());
+       SegmentName =
+-          cast<StringLiteral>(Actions.ActOnStringLiteral(Toks, nullptr).get());
++          cast<StringLiteral_clang>(Actions.ActOnStringLiteral(Toks, nullptr).get());
+       PP.Lex(Tok);
+     }
+   } else if (Tok.is(tok::string_literal)) {
+     ExprResult StringResult = ParseStringLiteralExpression();
+     if (StringResult.isInvalid())
+       return false;
+-    SegmentName = cast<StringLiteral>(StringResult.get());
++    SegmentName = cast<StringLiteral_clang>(StringResult.get());
+     if (SegmentName->getCharByteWidth() != 1) {
+       PP.Diag(PragmaLocation, diag::warn_pragma_expected_non_wide_string)
+           << PragmaName;
+@@ -1354,7 +1354,7 @@ bool Parser::HandlePragmaMSAllocText(StringRef PragmaName,
+     ExprResult StringResult = ParseStringLiteralExpression();
+     if (StringResult.isInvalid())
+       return false; // Already diagnosed.
+-    StringLiteral *SegmentName = cast<StringLiteral>(StringResult.get());
++    StringLiteral_clang *SegmentName = cast<StringLiteral_clang>(StringResult.get());
+     if (SegmentName->getCharByteWidth() != 1) {
+       PP.Diag(PragmaLocation, diag::warn_pragma_expected_non_wide_string)
+           << PragmaName;
+@@ -3847,7 +3847,7 @@ bool Parser::HandlePragmaMSOptimize(StringRef PragmaName,
+   ExprResult StringResult = ParseStringLiteralExpression();
+   if (StringResult.isInvalid())
+     return false; // Already diagnosed.
+-  StringLiteral *OptimizationList = cast<StringLiteral>(StringResult.get());
++  StringLiteral_clang *OptimizationList = cast<StringLiteral_clang>(StringResult.get());
+   if (OptimizationList->getCharByteWidth() != 1) {
+     PP.Diag(PragmaLocation, diag::warn_pragma_expected_non_wide_string)
+         << PragmaName;
+diff --git a/src/clang/lib/Parse/ParseStmtAsm.cpp b/src/clang/lib/Parse/ParseStmtAsm.cpp
+index 031416b..6dcc043 100644
+--- a/src/clang/lib/Parse/ParseStmtAsm.cpp
++++ b/src/clang/lib/Parse/ParseStmtAsm.cpp
+@@ -743,7 +743,7 @@ StmtResult Parser::ParseAsmStatement(bool &msAsm) {
+   // Check if GNU-style InlineAsm is disabled.
+   // Error on anything other than empty string.
+   if (!(getLangOpts().GNUAsm || AsmString.isInvalid())) {
+-    const auto *SL = cast<StringLiteral>(AsmString.get());
++    const auto *SL = cast<StringLiteral_clang>(AsmString.get());
+     if (!SL->getString().trim().empty())
+       Diag(Loc, diag::err_gnu_inline_asm_disabled);
+   }
+diff --git a/src/clang/lib/Parse/Parser.cpp b/src/clang/lib/Parse/Parser.cpp
+index 1aba740..450583f 100644
+--- a/src/clang/lib/Parse/Parser.cpp
++++ b/src/clang/lib/Parse/Parser.cpp
+@@ -917,7 +917,7 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
+     // Empty asm string is allowed because it will not introduce
+     // any assembly code.
+     if (!(getLangOpts().GNUAsm || Result.isInvalid())) {
+-      const auto *SL = cast<StringLiteral>(Result.get());
++      const auto *SL = cast<StringLiteral_clang>(Result.get());
+       if (!SL->getString().trim().empty())
+         Diag(StartLoc, diag::err_gnu_inline_asm_disabled);
+     }
+@@ -1406,7 +1406,7 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
+ 
+   // Parse function body eagerly if it is either '= delete;' or '= default;' as
+   // ActOnStartOfFunctionDef needs to know whether the function is deleted.
+-  StringLiteral *DeletedMessage = nullptr;
++  StringLiteral_clang *DeletedMessage = nullptr;
+   Sema::FnBodyKind BodyKind = Sema::FnBodyKind::Other;
+   SourceLocation KWLoc;
+   if (TryConsumeToken(tok::equal)) {
+@@ -1681,7 +1681,7 @@ ExprResult Parser::ParseAsmStringLiteral(bool ForAsmLabel) {
+ 
+   ExprResult AsmString(ParseStringLiteralExpression());
+   if (!AsmString.isInvalid()) {
+-    const auto *SL = cast<StringLiteral>(AsmString.get());
++    const auto *SL = cast<StringLiteral_clang>(AsmString.get());
+     if (!SL->isOrdinary()) {
+       Diag(Tok, diag::err_asm_operand_wide_string_literal)
+         << SL->isWide()
+diff --git a/src/clang/lib/Sema/SemaARM.cpp b/src/clang/lib/Sema/SemaARM.cpp
+index d8dd4fe..c9eb797 100644
+--- a/src/clang/lib/Sema/SemaARM.cpp
++++ b/src/clang/lib/Sema/SemaARM.cpp
+@@ -209,12 +209,12 @@ bool SemaARM::BuiltinARMSpecialReg(unsigned BuiltinID, CallExpr *TheCall,
+     return false;
+ 
+   // Check if the argument is a string literal.
+-  if (!isa<StringLiteral>(Arg->IgnoreParenImpCasts()))
++  if (!isa<StringLiteral_clang>(Arg->IgnoreParenImpCasts()))
+     return Diag(TheCall->getBeginLoc(), diag::err_expr_not_string_literal)
+            << Arg->getSourceRange();
+ 
+   // Check the type of special register given.
+-  StringRef Reg = cast<StringLiteral>(Arg->IgnoreParenImpCasts())->getString();
++  StringRef Reg = cast<StringLiteral_clang>(Arg->IgnoreParenImpCasts())->getString();
+   SmallVector<StringRef, 6> Fields;
+   Reg.split(Fields, ":");
+ 
+diff --git a/src/clang/lib/Sema/SemaAttr.cpp b/src/clang/lib/Sema/SemaAttr.cpp
+index b0c2396..06298b3 100644
+--- a/src/clang/lib/Sema/SemaAttr.cpp
++++ b/src/clang/lib/Sema/SemaAttr.cpp
+@@ -748,10 +748,10 @@ bool Sema::UnifySection(StringRef SectionName,
+ void Sema::ActOnPragmaMSSeg(SourceLocation PragmaLocation,
+                             PragmaMsStackAction Action,
+                             llvm::StringRef StackSlotLabel,
+-                            StringLiteral *SegmentName,
++                            StringLiteral_clang *SegmentName,
+                             llvm::StringRef PragmaName) {
+-  PragmaStack<StringLiteral *> *Stack =
+-    llvm::StringSwitch<PragmaStack<StringLiteral *> *>(PragmaName)
++  PragmaStack<StringLiteral_clang *> *Stack =
++    llvm::StringSwitch<PragmaStack<StringLiteral_clang *> *>(PragmaName)
+         .Case("data_seg", &DataSegStack)
+         .Case("bss_seg", &BSSSegStack)
+         .Case("const_seg", &ConstSegStack)
+@@ -784,12 +784,12 @@ void Sema::ActOnPragmaMSStrictGuardStackCheck(SourceLocation PragmaLocation,
+ 
+ /// Called on well formed \#pragma bss_seg().
+ void Sema::ActOnPragmaMSSection(SourceLocation PragmaLocation,
+-                                int SectionFlags, StringLiteral *SegmentName) {
++                                int SectionFlags, StringLiteral_clang *SegmentName) {
+   UnifySection(SegmentName->getString(), SectionFlags, PragmaLocation);
+ }
+ 
+ void Sema::ActOnPragmaMSInitSeg(SourceLocation PragmaLocation,
+-                                StringLiteral *SegmentName) {
++                                StringLiteral_clang *SegmentName) {
+   // There's no stack to maintain, so we just have a current section.  When we
+   // see the default section, reset our current section back to null so we stop
+   // tacking on unnecessary attributes.
+diff --git a/src/clang/lib/Sema/SemaCast.cpp b/src/clang/lib/Sema/SemaCast.cpp
+index b3fa54b..1668e7e 100644
+--- a/src/clang/lib/Sema/SemaCast.cpp
++++ b/src/clang/lib/Sema/SemaCast.cpp
+@@ -500,7 +500,7 @@ static bool tryDiagnoseOverloadedCast(Sema &S, CastType CT,
+         candidates.BestViableFunction(S, range.getBegin(), Best);
+     assert(Res == OR_Deleted && "Inconsistent overload resolution");
+ 
+-    StringLiteral *Msg = Best->Function->getDeletedMessage();
++    StringLiteral_clang *Msg = Best->Function->getDeletedMessage();
+     candidates.NoteCandidates(
+         PartialDiagnosticAt(range.getBegin(),
+                             S.PDiag(diag::err_ovl_deleted_conversion_in_cast)
+diff --git a/src/clang/lib/Sema/SemaChecking.cpp b/src/clang/lib/Sema/SemaChecking.cpp
+index 01410d6..cdab8af 100644
+--- a/src/clang/lib/Sema/SemaChecking.cpp
++++ b/src/clang/lib/Sema/SemaChecking.cpp
+@@ -120,7 +120,7 @@
+ using namespace clang;
+ using namespace sema;
+ 
+-SourceLocation Sema::getLocationOfStringLiteralByte(const StringLiteral *SL,
++SourceLocation Sema::getLocationOfStringLiteralByte(const StringLiteral_clang *SL,
+                                                     unsigned ByteNo) const {
+   return SL->getLocationOfByte(ByteNo, getSourceManager(), LangOpts,
+                                Context.getTargetInfo());
+@@ -232,7 +232,7 @@ static bool BuiltinAnnotation(Sema &S, CallExpr *TheCall) {
+ 
+   // Second argument should be a constant string.
+   Expr *StrArg = TheCall->getArg(1)->IgnoreParenCasts();
+-  StringLiteral *Literal = dyn_cast<StringLiteral>(StrArg);
++  StringLiteral_clang *Literal = dyn_cast<StringLiteral_clang>(StrArg);
+   if (!Literal || !Literal->isOrdinary()) {
+     S.Diag(StrArg->getBeginLoc(), diag::err_builtin_annotation_second_arg)
+         << StrArg->getSourceRange();
+@@ -254,7 +254,7 @@ static bool BuiltinMSVCAnnotation(Sema &S, CallExpr *TheCall) {
+ 
+   // All arguments should be wide string literals.
+   for (Expr *Arg : TheCall->arguments()) {
+-    auto *Literal = dyn_cast<StringLiteral>(Arg->IgnoreParenCasts());
++    auto *Literal = dyn_cast<StringLiteral_clang>(Arg->IgnoreParenCasts());
+     if (!Literal || !Literal->isWide()) {
+       S.Diag(Arg->getBeginLoc(), diag::err_msvc_annotation_wide_str)
+           << Arg->getSourceRange();
+@@ -1121,7 +1121,7 @@ private:
+ static bool ProcessFormatStringLiteral(const Expr *FormatExpr,
+                                        StringRef &FormatStrRef, size_t &StrLen,
+                                        ASTContext &Context) {
+-  if (const auto *Format = dyn_cast<StringLiteral>(FormatExpr);
++  if (const auto *Format = dyn_cast<StringLiteral_clang>(FormatExpr);
+       Format && (Format->isOrdinary() || Format->isUTF8())) {
+     FormatStrRef = Format->getString();
+     const ConstantArrayType *T =
+@@ -1762,7 +1762,7 @@ static ExprResult PointerAuthStringDiscriminator(Sema &S, CallExpr *Call) {
+   const Expr *Arg = Call->getArg(0)->IgnoreParenImpCasts();
+ 
+   // Operand must be an ordinary or UTF-8 string literal.
+-  const auto *Literal = dyn_cast<StringLiteral>(Arg);
++  const auto *Literal = dyn_cast<StringLiteral_clang>(Arg);
+   if (!Literal || Literal->getCharByteWidth() != 1) {
+     S.Diag(Arg->getExprLoc(), diag::err_ptrauth_string_not_literal)
+         << (Literal ? 1 : 0) << Arg->getSourceRange();
+@@ -1974,12 +1974,12 @@ static bool BuiltinCpu(Sema &S, const TargetInfo &TI, CallExpr *TheCall,
+ 
+   Expr *Arg = TheCall->getArg(0)->IgnoreParenImpCasts();
+   // Check if the argument is a string literal.
+-  if (!isa<StringLiteral>(Arg))
++  if (!isa<StringLiteral_clang>(Arg))
+     return S.Diag(TheCall->getBeginLoc(), diag::err_expr_not_string_literal)
+            << Arg->getSourceRange();
+ 
+   // Check the contents of the string.
+-  StringRef Feature = cast<StringLiteral>(Arg)->getString();
++  StringRef Feature = cast<StringLiteral_clang>(Arg)->getString();
+   if (IsCPUSupports && !TheTI->validateCpuSupports(Feature)) {
+     S.Diag(TheCall->getBeginLoc(), diag::warn_invalid_cpu_supports)
+         << Arg->getSourceRange();
+@@ -2889,7 +2889,7 @@ Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
+   case Builtin::BI__builtin_allow_runtime_check: {
+     Expr *Arg = TheCall->getArg(0);
+     // Check if the argument is a string literal.
+-    if (!isa<StringLiteral>(Arg->IgnoreParenImpCasts())) {
++    if (!isa<StringLiteral_clang>(Arg->IgnoreParenImpCasts())) {
+       Diag(TheCall->getBeginLoc(), diag::err_expr_not_string_literal)
+           << Arg->getSourceRange();
+       return ExprError();
+@@ -4562,7 +4562,7 @@ ExprResult Sema::BuiltinNontemporalOverloaded(ExprResult TheCallResult) {
+ /// and os_trace() functions is correct, and converts it to const char *.
+ ExprResult Sema::CheckOSLogFormatStringArg(Expr *Arg) {
+   Arg = Arg->IgnoreParenCasts();
+-  auto *Literal = dyn_cast<StringLiteral>(Arg);
++  auto *Literal = dyn_cast<StringLiteral_clang>(Arg);
+   if (!Literal) {
+     if (auto *ObjcLiteral = dyn_cast<ObjCStringLiteral>(Arg)) {
+       Literal = ObjcLiteral->getString();
+@@ -5591,11 +5591,11 @@ namespace {
+ // literals as format strings. It takes the offset into account when returning
+ // the string and its length or the source locations to display notes correctly.
+ class FormatStringLiteral {
+-  const StringLiteral *FExpr;
++  const StringLiteral_clang *FExpr;
+   int64_t Offset;
+ 
+  public:
+-  FormatStringLiteral(const StringLiteral *fexpr, int64_t Offset = 0)
++  FormatStringLiteral(const StringLiteral_clang *fexpr, int64_t Offset = 0)
+       : FExpr(fexpr), Offset(Offset) {}
+ 
+   StringRef getString() const {
+@@ -5935,12 +5935,12 @@ tryAgain:
+   }
+   case Stmt::ObjCStringLiteralClass:
+   case Stmt::StringLiteralClass: {
+-    const StringLiteral *StrE = nullptr;
++    const StringLiteral_clang *StrE = nullptr;
+ 
+     if (const ObjCStringLiteral *ObjCFExpr = dyn_cast<ObjCStringLiteral>(E))
+       StrE = ObjCFExpr->getString();
+     else
+-      StrE = cast<StringLiteral>(E);
++      StrE = cast<StringLiteral_clang>(E);
+ 
+     if (StrE) {
+       if (Offset.isNegative() || Offset > StrE->getLength()) {
+@@ -6021,7 +6021,7 @@ static const Expr *maybeConstEvalStringLiteral(ASTContext &Context,
+   Expr::EvalResult Result;
+   if (E->EvaluateAsRValue(Result, Context) && Result.Val.isLValue()) {
+     const auto *LVE = Result.Val.getLValueBase().dyn_cast<const Expr *>();
+-    if (isa_and_nonnull<StringLiteral>(LVE))
++    if (isa_and_nonnull<StringLiteral_clang>(LVE))
+       return LVE;
+   }
+   return nullptr;
+@@ -7882,7 +7882,7 @@ static void CheckFormatString(
+   } // TODO: handle other formats
+ }
+ 
+-bool Sema::FormatStringHasSArg(const StringLiteral *FExpr) {
++bool Sema::FormatStringHasSArg(const StringLiteral_clang *FExpr) {
+   // Str - The format string.  NOTE: this is NOT null-terminated!
+   StringRef StrRef = FExpr->getString();
+   const char *Str = StrRef.data();
+@@ -10753,7 +10753,7 @@ void Sema::CheckImplicitConversion(Expr *E, QualType T, SourceLocation CC,
+ 
+   // Diagnose implicit casts to bool.
+   if (Target->isSpecificBuiltinType(BuiltinType::Bool)) {
+-    if (isa<StringLiteral>(E))
++    if (isa<StringLiteral_clang>(E))
+       // Warn on string literal to bool.  Checks for string literals in logical
+       // and expressions, for instance, assert(0 && "error here"), are
+       // prevented by a check in AnalyzeImplicitConversions().
+@@ -11424,7 +11424,7 @@ static void AnalyzeImplicitConversions(
+         continue;
+ 
+     if (IsLogicalAndOperator &&
+-        isa<StringLiteral>(ChildExpr->IgnoreParenImpCasts()))
++        isa<StringLiteral_clang>(ChildExpr->IgnoreParenImpCasts()))
+       // Ignore checking string literals that are in logical and operators.
+       // This is a common pattern for asserts.
+       continue;
+@@ -11433,11 +11433,11 @@ static void AnalyzeImplicitConversions(
+ 
+   if (BO && BO->isLogicalOp()) {
+     Expr *SubExpr = BO->getLHS()->IgnoreParenImpCasts();
+-    if (!IsLogicalAndOperator || !isa<StringLiteral>(SubExpr))
++    if (!IsLogicalAndOperator || !isa<StringLiteral_clang>(SubExpr))
+       ::CheckBoolLikeConversion(S, SubExpr, BO->getExprLoc());
+ 
+     SubExpr = BO->getRHS()->IgnoreParenImpCasts();
+-    if (!IsLogicalAndOperator || !isa<StringLiteral>(SubExpr))
++    if (!IsLogicalAndOperator || !isa<StringLiteral_clang>(SubExpr))
+       ::CheckBoolLikeConversion(S, SubExpr, BO->getExprLoc());
+   }
+ 
+diff --git a/src/clang/lib/Sema/SemaDecl.cpp b/src/clang/lib/Sema/SemaDecl.cpp
+index b8bb814..efd313f 100644
+--- a/src/clang/lib/Sema/SemaDecl.cpp
++++ b/src/clang/lib/Sema/SemaDecl.cpp
+@@ -7882,7 +7882,7 @@ NamedDecl *Sema::ActOnVariableDeclarator(
+   // Handle GNU asm-label extension (encoded as an attribute).
+   if (Expr *E = (Expr*)D.getAsmLabel()) {
+     // The parser guarantees this is a string.
+-    StringLiteral *SE = cast<StringLiteral>(E);
++    StringLiteral_clang *SE = cast<StringLiteral_clang>(E);
+     StringRef Label = SE->getString();
+     if (S->getFnParent() != nullptr) {
+       switch (SC) {
+@@ -10134,7 +10134,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
+   // Handle GNU asm-label extension (encoded as an attribute).
+   if (Expr *E = (Expr*) D.getAsmLabel()) {
+     // The parser guarantees this is a string.
+-    StringLiteral *SE = cast<StringLiteral>(E);
++    StringLiteral_clang *SE = cast<StringLiteral_clang>(E);
+     NewFD->addAttr(AsmLabelAttr::Create(Context, SE->getString(),
+                                         /*IsLiteralLabel=*/true,
+                                         SE->getStrTokenLoc(0)));
+@@ -12804,7 +12804,7 @@ QualType Sema::deduceVarTypeFromInitializer(VarDecl *VDecl,
+ 
+   // Diagnose auto array declarations in C23, unless it's a supported extension.
+   if (getLangOpts().C23 && Type->isArrayType() &&
+-      !isa_and_present<StringLiteral, InitListExpr>(Init)) {
++      !isa_and_present<StringLiteral_clang, InitListExpr>(Init)) {
+       Diag(Range.getBegin(), diag::err_auto_not_allowed)
+           << (int)Deduced->getContainedAutoType()->getKeyword()
+           << /*in array decl*/ 23 << Range;
+@@ -14277,7 +14277,7 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
+         const auto *Init = ILE->getInit(I);
+         if (!Init)
+           break;
+-        const auto *SL = dyn_cast<StringLiteral>(Init->IgnoreImpCasts());
++        const auto *SL = dyn_cast<StringLiteral_clang>(Init->IgnoreImpCasts());
+         if (!SL)
+           break;
+ 
+@@ -14291,7 +14291,7 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
+             const auto *Init = ILE->getInit(J);
+             if (!Init)
+               break;
+-            const auto *SLJ = dyn_cast<StringLiteral>(Init->IgnoreImpCasts());
++            const auto *SLJ = dyn_cast<StringLiteral_clang>(Init->IgnoreImpCasts());
+             if (!SLJ || SLJ->getNumConcatenated() > 1) {
+               OnlyOneMissingComma = false;
+               break;
+@@ -14409,7 +14409,7 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
+   // Apply section attributes and pragmas to global variables.
+   if (GlobalStorage && var->isThisDeclarationADefinition() &&
+       !inTemplateInstantiation()) {
+-    PragmaStack<StringLiteral *> *Stack = nullptr;
++    PragmaStack<StringLiteral_clang *> *Stack = nullptr;
+     int SectionFlags = ASTContext::PSF_Read;
+     bool MSVCEnv =
+         Context.getTargetInfo().getTriple().isWindowsMSVCEnvironment();
+@@ -20077,7 +20077,7 @@ void Sema::ActOnEnumBody(SourceLocation EnumLoc, SourceRange BraceRange,
+ Decl *Sema::ActOnFileScopeAsmDecl(Expr *expr,
+                                   SourceLocation StartLoc,
+                                   SourceLocation EndLoc) {
+-  StringLiteral *AsmString = cast<StringLiteral>(expr);
++  StringLiteral_clang *AsmString = cast<StringLiteral_clang>(expr);
+ 
+   FileScopeAsmDecl *New = FileScopeAsmDecl::Create(Context, CurContext,
+                                                    AsmString, StartLoc,
+diff --git a/src/clang/lib/Sema/SemaDeclAttr.cpp b/src/clang/lib/Sema/SemaDeclAttr.cpp
+index fe559ca..03f9651 100644
+--- a/src/clang/lib/Sema/SemaDeclAttr.cpp
++++ b/src/clang/lib/Sema/SemaDeclAttr.cpp
+@@ -114,7 +114,7 @@ static bool checkPositiveIntArgument(Sema &S, const AttrInfo &AI, const Expr *Ex
+ bool Sema::checkStringLiteralArgumentAttr(const AttributeCommonInfo &CI,
+                                           const Expr *E, StringRef &Str,
+                                           SourceLocation *ArgLocation) {
+-  const auto *Literal = dyn_cast<StringLiteral>(E->IgnoreParenCasts());
++  const auto *Literal = dyn_cast<StringLiteral_clang>(E->IgnoreParenCasts());
+   if (ArgLocation)
+     *ArgLocation = E->getBeginLoc();
+ 
+@@ -146,7 +146,7 @@ bool Sema::checkStringLiteralArgumentAttr(const ParsedAttr &AL, unsigned ArgNum,
+ 
+   // Now check for an actual string literal.
+   Expr *ArgExpr = AL.getArgAsExpr(ArgNum);
+-  const auto *Literal = dyn_cast<StringLiteral>(ArgExpr->IgnoreParenCasts());
++  const auto *Literal = dyn_cast<StringLiteral_clang>(ArgExpr->IgnoreParenCasts());
+   if (ArgLocation)
+     *ArgLocation = ArgExpr->getBeginLoc();
+ 
+@@ -358,7 +358,7 @@ static void checkAttrArgsAreCapabilityObjs(Sema &S, Decl *D,
+       continue;
+     }
+ 
+-    if (const auto *StrLit = dyn_cast<StringLiteral>(ArgExp)) {
++    if (const auto *StrLit = dyn_cast<StringLiteral_clang>(ArgExp)) {
+       if (StrLit->getLength() == 0 ||
+           (StrLit->isOrdinary() && StrLit->getString() == "*")) {
+         // Pass empty strings to the analyzer without warnings.
+@@ -2268,11 +2268,11 @@ static void handleAvailabilityAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
+   bool IsUnavailable = AL.getUnavailableLoc().isValid();
+   bool IsStrict = AL.getStrictLoc().isValid();
+   StringRef Str;
+-  if (const auto *SE = dyn_cast_if_present<StringLiteral>(AL.getMessageExpr()))
++  if (const auto *SE = dyn_cast_if_present<StringLiteral_clang>(AL.getMessageExpr()))
+     Str = SE->getString();
+   StringRef Replacement;
+   if (const auto *SE =
+-          dyn_cast_if_present<StringLiteral>(AL.getReplacementExpr()))
++          dyn_cast_if_present<StringLiteral_clang>(AL.getReplacementExpr()))
+     Replacement = SE->getString();
+ 
+   if (II->isStr("swift")) {
+@@ -2511,14 +2511,14 @@ static void handleExternalSourceSymbolAttr(Sema &S, Decl *D,
+     return;
+ 
+   StringRef Language;
+-  if (const auto *SE = dyn_cast_if_present<StringLiteral>(AL.getArgAsExpr(0)))
++  if (const auto *SE = dyn_cast_if_present<StringLiteral_clang>(AL.getArgAsExpr(0)))
+     Language = SE->getString();
+   StringRef DefinedIn;
+-  if (const auto *SE = dyn_cast_if_present<StringLiteral>(AL.getArgAsExpr(1)))
++  if (const auto *SE = dyn_cast_if_present<StringLiteral_clang>(AL.getArgAsExpr(1)))
+     DefinedIn = SE->getString();
+   bool IsGeneratedDeclaration = AL.getArgAsIdent(2) != nullptr;
+   StringRef USR;
+-  if (const auto *SE = dyn_cast_if_present<StringLiteral>(AL.getArgAsExpr(3)))
++  if (const auto *SE = dyn_cast_if_present<StringLiteral_clang>(AL.getArgAsExpr(3)))
+     USR = SE->getString();
+ 
+   D->addAttr(::new (S.Context) ExternalSourceSymbolAttr(
+@@ -3050,7 +3050,7 @@ static void handleTargetAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
+ }
+ 
+ bool Sema::checkTargetClonesAttrString(
+-    SourceLocation LiteralLoc, StringRef Str, const StringLiteral *Literal,
++    SourceLocation LiteralLoc, StringRef Str, const StringLiteral_clang *Literal,
+     Decl *D, bool &HasDefault, bool &HasCommas, bool &HasNotDefault,
+     SmallVectorImpl<SmallString<64>> &StringsBuffer) {
+   enum FirstParam { Unsupported, Duplicate, Unknown };
+@@ -3171,7 +3171,7 @@ static void handleTargetClonesAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
+     if (!S.checkStringLiteralArgumentAttr(AL, I, CurStr, &LiteralLoc) ||
+         S.checkTargetClonesAttrString(
+             LiteralLoc, CurStr,
+-            cast<StringLiteral>(AL.getArgAsExpr(I)->IgnoreParenCasts()), D,
++            cast<StringLiteral_clang>(AL.getArgAsExpr(I)->IgnoreParenCasts()), D,
+             HasDefault, HasCommas, HasNotDefault, StringsBuffer))
+       return;
+   }
+diff --git a/src/clang/lib/Sema/SemaDeclCXX.cpp b/src/clang/lib/Sema/SemaDeclCXX.cpp
+index f7fbc8e..086b90c 100644
+--- a/src/clang/lib/Sema/SemaDeclCXX.cpp
++++ b/src/clang/lib/Sema/SemaDeclCXX.cpp
+@@ -16670,7 +16670,7 @@ bool Sema::CheckLiteralOperatorDeclaration(FunctionDecl *FnDecl) {
+ Decl *Sema::ActOnStartLinkageSpecification(Scope *S, SourceLocation ExternLoc,
+                                            Expr *LangStr,
+                                            SourceLocation LBraceLoc) {
+-  StringLiteral *Lit = cast<StringLiteral>(LangStr);
++  StringLiteral_clang *Lit = cast<StringLiteral_clang>(LangStr);
+   assert(Lit->isUnevaluated() && "Unexpected string literal kind");
+ 
+   StringRef Lang = Lit->getString();
+@@ -17166,7 +17166,7 @@ bool Sema::EvaluateStaticAssertMessageAsString(Expr *Message,
+   assert(!Message->isTypeDependent() && !Message->isValueDependent() &&
+          "can't evaluate a dependant static assert message");
+ 
+-  if (const auto *SL = dyn_cast<StringLiteral>(Message)) {
++  if (const auto *SL = dyn_cast<StringLiteral_clang>(Message)) {
+     assert(SL->isUnevaluated() && "expected an unevaluated string");
+     Result.assign(SL->getString().begin(), SL->getString().end());
+     return true;
+@@ -17918,7 +17918,7 @@ NamedDecl *Sema::ActOnFriendFunctionDecl(Scope *S, Declarator &D,
+ }
+ 
+ void Sema::SetDeclDeleted(Decl *Dcl, SourceLocation DelLoc,
+-                          StringLiteral *Message) {
++                          StringLiteral_clang *Message) {
+   AdjustDeclIfTemplate(Dcl);
+ 
+   FunctionDecl *Fn = dyn_cast_or_null<FunctionDecl>(Dcl);
+@@ -18081,7 +18081,7 @@ void Sema::DiagnoseReturnInConstructorExceptionHandler(CXXTryStmt *TryBlock) {
+ }
+ 
+ void Sema::SetFunctionBodyKind(Decl *D, SourceLocation Loc, FnBodyKind BodyKind,
+-                               StringLiteral *DeletedMessage) {
++                               StringLiteral_clang *DeletedMessage) {
+   switch (BodyKind) {
+   case FnBodyKind::Delete:
+     SetDeclDeleted(D, Loc, DeletedMessage);
+diff --git a/src/clang/lib/Sema/SemaExpr.cpp b/src/clang/lib/Sema/SemaExpr.cpp
+index 0a19924..fcab2bb 100644
+--- a/src/clang/lib/Sema/SemaExpr.cpp
++++ b/src/clang/lib/Sema/SemaExpr.cpp
+@@ -263,7 +263,7 @@ bool Sema::DiagnoseUseOfDecl(NamedDecl *D, ArrayRef<SourceLocation> Locs,
+             << Ctor->getParent()
+             << Ctor->getInheritedConstructor().getConstructor()->getParent();
+       else {
+-        StringLiteral *Msg = FD->getDeletedMessage();
++        StringLiteral_clang *Msg = FD->getDeletedMessage();
+         Diag(Loc, diag::err_deleted_function_use)
+             << (Msg != nullptr) << (Msg ? Msg->getString() : StringRef());
+       }
+@@ -1963,7 +1963,7 @@ ExprResult Sema::ActOnUnevaluatedStringLiteral(ArrayRef<Token> StringToks) {
+   for (const Token &Tok : StringToks)
+     StringTokLocs.push_back(Tok.getLocation());
+ 
+-  StringLiteral *Lit = StringLiteral::Create(
++  StringLiteral_clang *Lit = StringLiteral_clang::Create(
+       Context, Literal.GetString(), StringLiteralKind::Unevaluated, false, {},
+       &StringTokLocs[0], StringTokLocs.size());
+ 
+@@ -2099,7 +2099,7 @@ Sema::ActOnStringLiteral(ArrayRef<Token> StringToks, Scope *UDLScope) {
+       Context.getStringLiteralArrayType(CharTy, Literal.GetNumStringChars());
+ 
+   // Pass &StringTokLocs[0], StringTokLocs.size() to factory!
+-  StringLiteral *Lit = StringLiteral::Create(Context, Literal.GetString(),
++  StringLiteral_clang *Lit = StringLiteral_clang::Create(Context, Literal.GetString(),
+                                              Kind, Literal.Pascal, StrTy,
+                                              &StringTokLocs[0],
+                                              StringTokLocs.size());
+@@ -3472,7 +3472,7 @@ ExprResult Sema::BuildPredefinedExpr(SourceLocation Loc,
+   }
+ 
+   QualType ResTy;
+-  StringLiteral *SL = nullptr;
++  StringLiteral_clang *SL = nullptr;
+   if (cast<DeclContext>(currentDecl)->isDependentContext())
+     ResTy = Context.DependentTy;
+   else {
+@@ -3495,14 +3495,14 @@ ExprResult Sema::BuildPredefinedExpr(SourceLocation Loc,
+       ResTy = Context.getConstantArrayType(ResTy, LengthI, nullptr,
+                                            ArraySizeModifier::Normal,
+                                            /*IndexTypeQuals*/ 0);
+-      SL = StringLiteral::Create(Context, RawChars, StringLiteralKind::Wide,
++      SL = StringLiteral_clang::Create(Context, RawChars, StringLiteralKind::Wide,
+                                  /*Pascal*/ false, ResTy, Loc);
+     } else {
+       ResTy = Context.adjustStringLiteralBaseType(Context.CharTy.withConst());
+       ResTy = Context.getConstantArrayType(ResTy, LengthI, nullptr,
+                                            ArraySizeModifier::Normal,
+                                            /*IndexTypeQuals*/ 0);
+-      SL = StringLiteral::Create(Context, Str, StringLiteralKind::Ordinary,
++      SL = StringLiteral_clang::Create(Context, Str, StringLiteralKind::Ordinary,
+                                  /*Pascal*/ false, ResTy, Loc);
+     }
+   }
+@@ -3742,7 +3742,7 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
+           Context.adjustStringLiteralBaseType(Context.CharTy.withConst()),
+           llvm::APInt(32, Length + 1), nullptr, ArraySizeModifier::Normal, 0);
+       Expr *Lit =
+-          StringLiteral::Create(Context, StringRef(TokSpelling.data(), Length),
++          StringLiteral_clang::Create(Context, StringRef(TokSpelling.data(), Length),
+                                 StringLiteralKind::Ordinary,
+                                 /*Pascal*/ false, StrTy, &TokLoc, 1);
+       return BuildLiteralOperatorCall(R, OpNameInfo, Lit, TokLoc);
+@@ -10752,10 +10752,10 @@ static bool checkArithmeticBinOpPointerOperands(Sema &S, SourceLocation Loc,
+ /// literal.
+ static void diagnoseStringPlusInt(Sema &Self, SourceLocation OpLoc,
+                                   Expr *LHSExpr, Expr *RHSExpr) {
+-  StringLiteral* StrExpr = dyn_cast<StringLiteral>(LHSExpr->IgnoreImpCasts());
++  StringLiteral_clang* StrExpr = dyn_cast<StringLiteral_clang>(LHSExpr->IgnoreImpCasts());
+   Expr* IndexExpr = RHSExpr;
+   if (!StrExpr) {
+-    StrExpr = dyn_cast<StringLiteral>(RHSExpr->IgnoreImpCasts());
++    StrExpr = dyn_cast<StringLiteral_clang>(RHSExpr->IgnoreImpCasts());
+     IndexExpr = LHSExpr;
+   }
+ 
+@@ -11797,12 +11797,12 @@ static void diagnoseTautologicalComparison(Sema &S, SourceLocation Loc,
+   // operand is null); the user probably wants string comparison function.
+   Expr *LiteralString = nullptr;
+   Expr *LiteralStringStripped = nullptr;
+-  if ((isa<StringLiteral>(LHSStripped) || isa<ObjCEncodeExpr>(LHSStripped)) &&
++  if ((isa<StringLiteral_clang>(LHSStripped) || isa<ObjCEncodeExpr>(LHSStripped)) &&
+       !RHSStripped->isNullPointerConstant(S.Context,
+                                           Expr::NPC_ValueDependentIsNull)) {
+     LiteralString = LHS;
+     LiteralStringStripped = LHSStripped;
+-  } else if ((isa<StringLiteral>(RHSStripped) ||
++  } else if ((isa<StringLiteral_clang>(RHSStripped) ||
+               isa<ObjCEncodeExpr>(RHSStripped)) &&
+              !LHSStripped->isNullPointerConstant(S.Context,
+                                           Expr::NPC_ValueDependentIsNull)) {
+@@ -14937,14 +14937,14 @@ static void DiagnoseLogicalAndInLogicalOrLHS(Sema &S, SourceLocation OpLoc,
+     if (Bop->getOpcode() == BO_LAnd) {
+       // If it's "string_literal && a || b" don't warn since the precedence
+       // doesn't matter.
+-      if (!isa<StringLiteral>(Bop->getLHS()->IgnoreParenImpCasts()))
++      if (!isa<StringLiteral_clang>(Bop->getLHS()->IgnoreParenImpCasts()))
+         return EmitDiagnosticForLogicalAndInLogicalOr(S, OpLoc, Bop);
+     } else if (Bop->getOpcode() == BO_LOr) {
+       if (BinaryOperator *RBop = dyn_cast<BinaryOperator>(Bop->getRHS())) {
+         // If it's "a || b && string_literal || c" we didn't warn earlier for
+         // "a || b && string_literal", but warn now.
+         if (RBop->getOpcode() == BO_LAnd &&
+-            isa<StringLiteral>(RBop->getRHS()->IgnoreParenImpCasts()))
++            isa<StringLiteral_clang>(RBop->getRHS()->IgnoreParenImpCasts()))
+           return EmitDiagnosticForLogicalAndInLogicalOr(S, OpLoc, RBop);
+       }
+     }
+@@ -14958,7 +14958,7 @@ static void DiagnoseLogicalAndInLogicalOrRHS(Sema &S, SourceLocation OpLoc,
+     if (Bop->getOpcode() == BO_LAnd) {
+       // If it's "a || b && string_literal" don't warn since the precedence
+       // doesn't matter.
+-      if (!isa<StringLiteral>(Bop->getRHS()->IgnoreParenImpCasts()))
++      if (!isa<StringLiteral_clang>(Bop->getRHS()->IgnoreParenImpCasts()))
+         return EmitDiagnosticForLogicalAndInLogicalOr(S, OpLoc, Bop);
+     }
+   }
+@@ -16566,7 +16566,7 @@ ExprResult Sema::BuildSourceLocExpr(SourceLocIdentKind Kind, QualType ResultTy,
+ }
+ 
+ ExprResult Sema::ActOnEmbedExpr(SourceLocation EmbedKeywordLoc,
+-                                StringLiteral *BinaryData) {
++                                StringLiteral_clang *BinaryData) {
+   EmbedDataStorage *Data = new (Context) EmbedDataStorage;
+   Data->BinaryData = BinaryData;
+   return new (Context)
+diff --git a/src/clang/lib/Sema/SemaExprCXX.cpp b/src/clang/lib/Sema/SemaExprCXX.cpp
+index de50786..4287cd9 100644
+--- a/src/clang/lib/Sema/SemaExprCXX.cpp
++++ b/src/clang/lib/Sema/SemaExprCXX.cpp
+@@ -3317,7 +3317,7 @@ bool Sema::FindDeallocationFunction(SourceLocation StartLoc, CXXRecordDecl *RD,
+     // FIXME: DiagnoseUseOfDecl?
+     if (Operator->isDeleted()) {
+       if (Diagnose) {
+-        StringLiteral *Msg = Operator->getDeletedMessage();
++        StringLiteral_clang *Msg = Operator->getDeletedMessage();
+         Diag(StartLoc, diag::err_deleted_function_use)
+             << (Msg != nullptr) << (Msg ? Msg->getString() : StringRef());
+         NoteDeletedFunction(Operator);
+@@ -4104,7 +4104,7 @@ Sema::IsStringLiteralToNonConstPointerConversion(Expr *From, QualType ToType) {
+   // be converted to an rvalue of type "pointer to char"; a wide
+   // string literal can be converted to an rvalue of type "pointer
+   // to wchar_t" (C++ 4.2p2).
+-  if (StringLiteral *StrLit = dyn_cast<StringLiteral>(From->IgnoreParens()))
++  if (StringLiteral_clang *StrLit = dyn_cast<StringLiteral_clang>(From->IgnoreParens()))
+     if (const PointerType *ToPtrType = ToType->getAs<PointerType>())
+       if (const BuiltinType *ToPointeeType
+           = ToPtrType->getPointeeType()->getAs<BuiltinType>()) {
+diff --git a/src/clang/lib/Sema/SemaExprObjC.cpp b/src/clang/lib/Sema/SemaExprObjC.cpp
+index 7ccecf0..c1322c8 100644
+--- a/src/clang/lib/Sema/SemaExprObjC.cpp
++++ b/src/clang/lib/Sema/SemaExprObjC.cpp
+@@ -42,7 +42,7 @@ ExprResult SemaObjC::ParseObjCStringLiteral(SourceLocation *AtLocs,
+   // have strings formed out of multiple @ strings with multiple pptokens in
+   // each one, e.g. @"foo" "bar" @"baz" "qux"   which need to be turned into one
+   // StringLiteral for ObjCStringLiteral to hold onto.
+-  StringLiteral *S = cast<StringLiteral>(Strings[0]);
++  StringLiteral_clang *S = cast<StringLiteral_clang>(Strings[0]);
+ 
+   // If we have a multi-part string, merge it all together.
+   if (Strings.size() != 1) {
+@@ -51,7 +51,7 @@ ExprResult SemaObjC::ParseObjCStringLiteral(SourceLocation *AtLocs,
+     SmallVector<SourceLocation, 8> StrLocs;
+ 
+     for (Expr *E : Strings) {
+-      S = cast<StringLiteral>(E);
++      S = cast<StringLiteral_clang>(E);
+ 
+       // ObjC strings can't be wide or UTF.
+       if (!S->isOrdinary()) {
+@@ -74,7 +74,7 @@ ExprResult SemaObjC::ParseObjCStringLiteral(SourceLocation *AtLocs,
+     QualType StrTy = Context.getConstantArrayType(
+         CAT->getElementType(), llvm::APInt(32, StrBuf.size() + 1), nullptr,
+         CAT->getSizeModifier(), CAT->getIndexTypeCVRQualifiers());
+-    S = StringLiteral::Create(Context, StrBuf, StringLiteralKind::Ordinary,
++    S = StringLiteral_clang::Create(Context, StrBuf, StringLiteralKind::Ordinary,
+                               /*Pascal=*/false, StrTy, &StrLocs[0],
+                               StrLocs.size());
+   }
+@@ -83,7 +83,7 @@ ExprResult SemaObjC::ParseObjCStringLiteral(SourceLocation *AtLocs,
+ }
+ 
+ ExprResult SemaObjC::BuildObjCStringLiteral(SourceLocation AtLoc,
+-                                            StringLiteral *S) {
++                                            StringLiteral_clang *S) {
+   ASTContext &Context = getASTContext();
+   // Verify that this composite string is acceptable for ObjC strings.
+   if (CheckObjCString(S))
+@@ -455,7 +455,7 @@ static ExprResult CheckObjCCollectionLiteralElement(Sema &S, Expr *Element,
+       }
+     }
+     // If this is potentially an Objective-C string literal, add the '@'.
+-    else if (StringLiteral *String = dyn_cast<StringLiteral>(OrigElement)) {
++    else if (StringLiteral_clang *String = dyn_cast<StringLiteral_clang>(OrigElement)) {
+       if (String->isOrdinary()) {
+         S.Diag(OrigElement->getBeginLoc(), diag::err_box_literal_collection)
+             << 0 << OrigElement->getSourceRange()
+@@ -480,7 +480,7 @@ static ExprResult CheckObjCCollectionLiteralElement(Sema &S, Expr *Element,
+   if (ArrayLiteral)
+     if (ObjCStringLiteral *getString =
+           dyn_cast<ObjCStringLiteral>(OrigElement)) {
+-      if (StringLiteral *SL = getString->getString()) {
++      if (StringLiteral_clang *SL = getString->getString()) {
+         unsigned numConcat = SL->getNumConcatenated();
+         if (numConcat > 1) {
+           // Only warn if the concatenated string doesn't come from a macro.
+@@ -542,7 +542,7 @@ ExprResult SemaObjC::BuildObjCBoxedExpr(SourceRange SR, Expr *ValueExpr) {
+       if (auto *CE = dyn_cast<ImplicitCastExpr>(ValueExpr))
+         if (CE->getCastKind() == CK_ArrayToPointerDecay)
+           if (auto *SL =
+-                  dyn_cast<StringLiteral>(CE->getSubExpr()->IgnoreParens())) {
++                  dyn_cast<StringLiteral_clang>(CE->getSubExpr()->IgnoreParens())) {
+             assert((SL->isOrdinary() || SL->isUTF8()) &&
+                    "unexpected character encoding");
+             StringRef Str = SL->getString();
+@@ -943,7 +943,7 @@ CheckObjCDictionaryLiteralDuplicateKeys(Sema &S,
+       SourceLocation Loc = BE->getExprLoc();
+ 
+       // Check for @("foo").
+-      if (auto *Str = dyn_cast<StringLiteral>(Boxed->IgnoreParenImpCasts())) {
++      if (auto *Str = dyn_cast<StringLiteral_clang>(Boxed->IgnoreParenImpCasts())) {
+         checkOneKey(StringKeys, Str->getBytes(), Loc);
+         continue;
+       }
+@@ -2576,7 +2576,7 @@ DiagnoseCStringFormatDirectiveInObjCAPI(Sema &S,
+   Expr *FormatExpr = Args[Idx];
+   if (ObjCStringLiteral *OSL =
+       dyn_cast<ObjCStringLiteral>(FormatExpr->IgnoreParenImpCasts())) {
+-    StringLiteral *FormatString = OSL->getString();
++    StringLiteral_clang *FormatString = OSL->getString();
+     if (S.FormatStringHasSArg(FormatString)) {
+       S.Diag(FormatExpr->getExprLoc(), diag::warn_objc_cdirective_format_string)
+         << "%s" << 0 << 0;
+@@ -5096,7 +5096,7 @@ bool SemaObjC::CheckConversionToObjCLiteral(QualType DstType, Expr *&Exp,
+     if (OV->getSourceExpr())
+       SrcExpr = OV->getSourceExpr()->IgnoreParenImpCasts();
+ 
+-  if (auto *SL = dyn_cast<StringLiteral>(SrcExpr)) {
++  if (auto *SL = dyn_cast<StringLiteral_clang>(SrcExpr)) {
+     if (!PT->isObjCIdType() && !(ID && ID->getIdentifier()->isStr("NSString")))
+       return false;
+     if (!SL->isOrdinary())
+diff --git a/src/clang/lib/Sema/SemaInit.cpp b/src/clang/lib/Sema/SemaInit.cpp
+index eea4bdf..4776dfc 100644
+--- a/src/clang/lib/Sema/SemaInit.cpp
++++ b/src/clang/lib/Sema/SemaInit.cpp
+@@ -85,7 +85,7 @@ static StringInitFailureKind IsStringInit(Expr *Init, const ArrayType *AT,
+     return SIF_None;
+ 
+   // Otherwise we can only handle string literals.
+-  StringLiteral *SL = dyn_cast<StringLiteral>(Init);
++  StringLiteral_clang *SL = dyn_cast<StringLiteral_clang>(Init);
+   if (!SL)
+     return SIF_Other;
+ 
+@@ -176,7 +176,7 @@ static void updateStringLiteralType(Expr *E, QualType Ty) {
+   while (true) {
+     E->setType(Ty);
+     E->setValueKind(VK_PRValue);
+-    if (isa<StringLiteral>(E) || isa<ObjCEncodeExpr>(E))
++    if (isa<StringLiteral_clang>(E) || isa<ObjCEncodeExpr>(E))
+       break;
+     E = IgnoreParensSingleStep(E);
+   }
+@@ -208,7 +208,7 @@ static bool initializingConstexprVariable(const InitializedEntity &Entity) {
+   return false;
+ }
+ 
+-static void CheckC23ConstexprInitStringLiteral(const StringLiteral *SE,
++static void CheckC23ConstexprInitStringLiteral(const StringLiteral_clang *SE,
+                                                Sema &SemaRef, QualType &TT);
+ 
+ static void CheckStringInit(Expr *Str, QualType &DeclT, const ArrayType *AT,
+@@ -219,7 +219,7 @@ static void CheckStringInit(Expr *Str, QualType &DeclT, const ArrayType *AT,
+   uint64_t StrLength = ConstantArrayTy->getZExtSize();
+ 
+   if (CheckC23ConstexprInit)
+-    if (const StringLiteral *SL = dyn_cast<StringLiteral>(Str->IgnoreParens()))
++    if (const StringLiteral_clang *SL = dyn_cast<StringLiteral_clang>(Str->IgnoreParens()))
+       CheckC23ConstexprInitStringLiteral(SL, S, DeclT);
+ 
+   if (const IncompleteArrayType *IAT = dyn_cast<IncompleteArrayType>(AT)) {
+@@ -239,7 +239,7 @@ static void CheckStringInit(Expr *Str, QualType &DeclT, const ArrayType *AT,
+   // the size may be smaller or larger than the string we are initializing.
+   // FIXME: Avoid truncation for 64-bit length strings.
+   if (S.getLangOpts().CPlusPlus) {
+-    if (StringLiteral *SL = dyn_cast<StringLiteral>(Str->IgnoreParens())) {
++    if (StringLiteral_clang *SL = dyn_cast<StringLiteral_clang>(Str->IgnoreParens())) {
+       // For Pascal strings it's OK to strip off the terminating null character,
+       // so the example below is valid:
+       //
+@@ -3021,7 +3021,7 @@ InitListChecker::CheckDesignatedInitializer(const InitializedEntity &Entity,
+       }
+ 
+       if (!hadError && !isa<InitListExpr>(DIE->getInit()) &&
+-          !isa<StringLiteral>(DIE->getInit())) {
++          !isa<StringLiteral_clang>(DIE->getInit())) {
+         // The initializer is not an initializer list.
+         if (!VerifyOnly) {
+           SemaRef.Diag(DIE->getInit()->getBeginLoc(),
+@@ -3211,7 +3211,7 @@ InitListChecker::CheckDesignatedInitializer(const InitializedEntity &Entity,
+       PromotedCharTy = Context.getPromotedIntegerType(CharTy);
+     unsigned PromotedCharTyWidth = Context.getTypeSize(PromotedCharTy);
+ 
+-    if (StringLiteral *SL = dyn_cast<StringLiteral>(SubExpr)) {
++    if (StringLiteral_clang *SL = dyn_cast<StringLiteral_clang>(SubExpr)) {
+       // Get the length of the string.
+       uint64_t StrLen = SL->getLength();
+       if (cast<ConstantArrayType>(AT)->getSize().ult(StrLen))
+@@ -8721,7 +8721,7 @@ bool InitializationSequence::Diagnose(Sema &S,
+       OverloadingResult Ovl
+         = FailedCandidateSet.BestViableFunction(S, Kind.getLocation(), Best);
+ 
+-      StringLiteral *Msg = Best->Function->getDeletedMessage();
++      StringLiteral_clang *Msg = Best->Function->getDeletedMessage();
+       S.Diag(Kind.getLocation(), diag::err_typecheck_deleted_function)
+           << OnlyArg->getType() << DestType.getNonReferenceType()
+           << (Msg != nullptr) << (Msg ? Msg->getString() : StringRef())
+@@ -8985,7 +8985,7 @@ bool InitializationSequence::Diagnose(Sema &S,
+                      S.getSpecialMember(cast<CXXMethodDecl>(Best->Function)))
+               << DestType << ArgsRange;
+         else {
+-          StringLiteral *Msg = Best->Function->getDeletedMessage();
++          StringLiteral_clang *Msg = Best->Function->getDeletedMessage();
+           S.Diag(Kind.getLocation(), diag::err_ovl_deleted_init)
+               << DestType << (Msg != nullptr)
+               << (Msg ? Msg->getString() : StringRef()) << ArgsRange;
+@@ -9572,7 +9572,7 @@ static void CheckC23ConstexprInitConversion(Sema &S, QualType FromType,
+   llvm_unreachable("unhandled case in switch");
+ }
+ 
+-static void CheckC23ConstexprInitStringLiteral(const StringLiteral *SE,
++static void CheckC23ConstexprInitStringLiteral(const StringLiteral_clang *SE,
+                                                Sema &SemaRef, QualType &TT) {
+   assert(SemaRef.getLangOpts().C23);
+   // character that string literal contains fits into TT - target type.
+@@ -9879,7 +9879,7 @@ QualType Sema::DeduceTemplateSpecializationFromInitializer(
+           if (ElementTypes[I]->isArrayType()) {
+             if (isa<InitListExpr, DesignatedInitExpr>(ListInit->getInit(I)))
+               ElementTypes[I] = Context.getRValueReferenceType(ElementTypes[I]);
+-            else if (isa<StringLiteral>(
++            else if (isa<StringLiteral_clang>(
+                          ListInit->getInit(I)->IgnoreParenImpCasts()))
+               ElementTypes[I] =
+                   Context.getLValueReferenceType(ElementTypes[I].withConst());
+diff --git a/src/clang/lib/Sema/SemaLookup.cpp b/src/clang/lib/Sema/SemaLookup.cpp
+index 022427e..183e18d 100644
+--- a/src/clang/lib/Sema/SemaLookup.cpp
++++ b/src/clang/lib/Sema/SemaLookup.cpp
+@@ -3596,7 +3596,7 @@ Sema::LiteralOperatorLookupResult
+ Sema::LookupLiteralOperator(Scope *S, LookupResult &R,
+                             ArrayRef<QualType> ArgTys, bool AllowRaw,
+                             bool AllowTemplate, bool AllowStringTemplatePack,
+-                            bool DiagnoseMissing, StringLiteral *StringLit) {
++                            bool DiagnoseMissing, StringLiteral_clang *StringLit) {
+   LookupName(R, S);
+   assert(R.getResultKind() != LookupResult::Ambiguous &&
+          "literal operator lookup can't be ambiguous");
+diff --git a/src/clang/lib/Sema/SemaObjC.cpp b/src/clang/lib/Sema/SemaObjC.cpp
+index 7523368..31d9eff 100644
+--- a/src/clang/lib/Sema/SemaObjC.cpp
++++ b/src/clang/lib/Sema/SemaObjC.cpp
+@@ -1216,7 +1216,7 @@ void SemaObjC::checkRetainCycles(VarDecl *Var, Expr *Init) {
+ /// simplify the backend).
+ bool SemaObjC::CheckObjCString(Expr *Arg) {
+   Arg = Arg->IgnoreParenCasts();
+-  StringLiteral *Literal = dyn_cast<StringLiteral>(Arg);
++  StringLiteral_clang *Literal = dyn_cast<StringLiteral_clang>(Arg);
+ 
+   if (!Literal || !Literal->isOrdinary()) {
+     Diag(Arg->getBeginLoc(), diag::err_cfstring_literal_not_string_constant)
+@@ -1391,7 +1391,7 @@ SemaObjC::ObjCSubscriptKind SemaObjC::CheckSubscriptingKind(Expr *FromE) {
+   if (!getLangOpts().CPlusPlus || !RecordTy || RecordTy->isIncompleteType()) {
+     // No indexing can be done. Issue diagnostics and quit.
+     const Expr *IndexExpr = FromE->IgnoreParenImpCasts();
+-    if (isa<StringLiteral>(IndexExpr))
++    if (isa<StringLiteral_clang>(IndexExpr))
+       Diag(FromE->getExprLoc(), diag::err_objc_subscript_pointer)
+           << T << FixItHint::CreateInsertion(FromE->getExprLoc(), "@");
+     else
+@@ -2288,12 +2288,12 @@ void SemaObjC::DiagnoseCStringFormatDirectiveInCFAPI(const NamedDecl *FDecl,
+   const Expr *FormatExpr = Args[Idx];
+   if (const CStyleCastExpr *CSCE = dyn_cast<CStyleCastExpr>(FormatExpr))
+     FormatExpr = CSCE->getSubExpr();
+-  const StringLiteral *FormatString;
++  const StringLiteral_clang *FormatString;
+   if (const ObjCStringLiteral *OSL =
+           dyn_cast<ObjCStringLiteral>(FormatExpr->IgnoreParenImpCasts()))
+     FormatString = OSL->getString();
+   else
+-    FormatString = dyn_cast<StringLiteral>(FormatExpr->IgnoreParenImpCasts());
++    FormatString = dyn_cast<StringLiteral_clang>(FormatExpr->IgnoreParenImpCasts());
+   if (!FormatString)
+     return;
+   if (SemaRef.FormatStringHasSArg(FormatString)) {
+diff --git a/src/clang/lib/Sema/SemaOpenMP.cpp b/src/clang/lib/Sema/SemaOpenMP.cpp
+index 6cbc075..5ecfa2a 100644
+--- a/src/clang/lib/Sema/SemaOpenMP.cpp
++++ b/src/clang/lib/Sema/SemaOpenMP.cpp
+@@ -11021,10 +11021,10 @@ StmtResult SemaOpenMP::ActOnOpenMPErrorDirective(ArrayRef<OMPClause *> Clauses,
+   if (!AtC || AtC->getAtKind() == OMPC_AT_compilation) {
+     if (SeverityC && SeverityC->getSeverityKind() == OMPC_SEVERITY_warning)
+       Diag(SeverityC->getSeverityKindKwLoc(), diag::warn_diagnose_if_succeeded)
+-          << (ME ? cast<StringLiteral>(ME)->getString() : "WARNING");
++          << (ME ? cast<StringLiteral_clang>(ME)->getString() : "WARNING");
+     else
+       Diag(StartLoc, diag::err_diagnose_if_succeeded)
+-          << (ME ? cast<StringLiteral>(ME)->getString() : "ERROR");
++          << (ME ? cast<StringLiteral_clang>(ME)->getString() : "ERROR");
+     if (!SeverityC || SeverityC->getSeverityKind() != OMPC_SEVERITY_warning)
+       return StmtError();
+   }
+@@ -15906,7 +15906,7 @@ OMPClause *SemaOpenMP::ActOnOpenMPMessageClause(Expr *ME,
+                                                 SourceLocation LParenLoc,
+                                                 SourceLocation EndLoc) {
+   assert(ME && "NULL expr in Message clause");
+-  if (!isa<StringLiteral>(ME)) {
++  if (!isa<StringLiteral_clang>(ME)) {
+     Diag(ME->getBeginLoc(), diag::warn_clause_expected_string)
+         << getOpenMPClauseName(OMPC_message);
+     return nullptr;
+@@ -16751,7 +16751,7 @@ OMPClause *SemaOpenMP::ActOnOpenMPInitClause(
+       continue;
+     if (E->isIntegerConstantExpr(getASTContext()))
+       continue;
+-    if (isa<StringLiteral>(E))
++    if (isa<StringLiteral_clang>(E))
+       continue;
+     Diag(E->getExprLoc(), diag::err_omp_interop_prefer_type);
+     return nullptr;
+diff --git a/src/clang/lib/Sema/SemaOverload.cpp b/src/clang/lib/Sema/SemaOverload.cpp
+index 0619d5f..07481d1 100644
+--- a/src/clang/lib/Sema/SemaOverload.cpp
++++ b/src/clang/lib/Sema/SemaOverload.cpp
+@@ -14341,7 +14341,7 @@ Sema::CreateOverloadedUnaryOp(SourceLocation OpLoc, UnaryOperatorKind Opc,
+     // is passed further and it eventually ends up compared to number of
+     // function candidate parameters which never includes the object parameter,
+     // so slice ArgsArray to make sure apples are compared to apples.
+-    StringLiteral *Msg = Best->Function->getDeletedMessage();
++    StringLiteral_clang *Msg = Best->Function->getDeletedMessage();
+     CandidateSet.NoteCandidates(
+         PartialDiagnosticAt(OpLoc, PDiag(diag::err_ovl_deleted_oper)
+                                        << UnaryOperator::getOpcodeStr(Opc)
+@@ -14867,7 +14867,7 @@ ExprResult Sema::CreateOverloadedBinOp(SourceLocation OpLoc,
+         return ExprError();
+       }
+ 
+-      StringLiteral *Msg = Best->Function->getDeletedMessage();
++      StringLiteral_clang *Msg = Best->Function->getDeletedMessage();
+       CandidateSet.NoteCandidates(
+           PartialDiagnosticAt(
+               OpLoc,
+@@ -15192,7 +15192,7 @@ ExprResult Sema::CreateOverloadedArraySubscriptExpr(SourceLocation LLoc,
+       return ExprError();
+ 
+     case OR_Deleted: {
+-      StringLiteral *Msg = Best->Function->getDeletedMessage();
++      StringLiteral_clang *Msg = Best->Function->getDeletedMessage();
+       CandidateSet.NoteCandidates(
+           PartialDiagnosticAt(LLoc,
+                               PDiag(diag::err_ovl_deleted_oper)
+@@ -15677,7 +15677,7 @@ Sema::BuildCallToObjectOfClassType(Scope *S, Expr *Obj,
+     // FIXME: Is this diagnostic here really necessary? It seems that
+     //   1. we don't have any tests for this diagnostic, and
+     //   2. we already issue err_deleted_function_use for this later on anyway.
+-    StringLiteral *Msg = Best->Function->getDeletedMessage();
++    StringLiteral_clang *Msg = Best->Function->getDeletedMessage();
+     CandidateSet.NoteCandidates(
+         PartialDiagnosticAt(Object.get()->getBeginLoc(),
+                             PDiag(diag::err_ovl_deleted_object_call)
+@@ -15882,7 +15882,7 @@ Sema::BuildOverloadedArrowExpr(Scope *S, Expr *Base, SourceLocation OpLoc,
+     return ExprError();
+ 
+   case OR_Deleted: {
+-    StringLiteral *Msg = Best->Function->getDeletedMessage();
++    StringLiteral_clang *Msg = Best->Function->getDeletedMessage();
+     CandidateSet.NoteCandidates(
+         PartialDiagnosticAt(OpLoc, PDiag(diag::err_ovl_deleted_oper)
+                                        << "->" << (Msg != nullptr)
+@@ -16299,7 +16299,7 @@ void Sema::DiagnoseUseOfDeletedFunction(SourceLocation Loc, SourceRange Range,
+                                         OverloadCandidateSet &CandidateSet,
+                                         FunctionDecl *Fn, MultiExprArg Args,
+                                         bool IsMember) {
+-  StringLiteral *Msg = Fn->getDeletedMessage();
++  StringLiteral_clang *Msg = Fn->getDeletedMessage();
+   CandidateSet.NoteCandidates(
+       PartialDiagnosticAt(Loc, PDiag(diag::err_ovl_deleted_call)
+                                    << IsMember << Name << (Msg != nullptr)
+diff --git a/src/clang/lib/Sema/SemaStmtAsm.cpp b/src/clang/lib/Sema/SemaStmtAsm.cpp
+index 32d42f3..72926eb 100644
+--- a/src/clang/lib/Sema/SemaStmtAsm.cpp
++++ b/src/clang/lib/Sema/SemaStmtAsm.cpp
+@@ -210,8 +210,8 @@ static StringRef extractRegisterName(const Expr *Expression,
+ // clobbers list. If there's a conflict, returns the location of the
+ // conflicted clobber, else returns nullptr
+ static SourceLocation
+-getClobberConflictLocation(MultiExprArg Exprs, StringLiteral **Constraints,
+-                           StringLiteral **Clobbers, int NumClobbers,
++getClobberConflictLocation(MultiExprArg Exprs, StringLiteral_clang **Constraints,
++                           StringLiteral_clang **Clobbers, int NumClobbers,
+                            unsigned NumLabels,
+                            const TargetInfo &Target, ASTContext &Cont) {
+   llvm::StringSet<> InOutVars;
+@@ -248,10 +248,10 @@ StmtResult Sema::ActOnGCCAsmStmt(SourceLocation AsmLoc, bool IsSimple,
+                                  unsigned NumLabels,
+                                  SourceLocation RParenLoc) {
+   unsigned NumClobbers = clobbers.size();
+-  StringLiteral **Constraints =
+-    reinterpret_cast<StringLiteral**>(constraints.data());
+-  StringLiteral *AsmString = cast<StringLiteral>(asmString);
+-  StringLiteral **Clobbers = reinterpret_cast<StringLiteral**>(clobbers.data());
++  StringLiteral_clang **Constraints =
++    reinterpret_cast<StringLiteral_clang**>(constraints.data());
++  StringLiteral_clang *AsmString = cast<StringLiteral_clang>(asmString);
++  StringLiteral_clang **Clobbers = reinterpret_cast<StringLiteral_clang**>(clobbers.data());
+ 
+   SmallVector<TargetInfo::ConstraintInfo, 4> OutputConstraintInfos;
+ 
+@@ -263,7 +263,7 @@ StmtResult Sema::ActOnGCCAsmStmt(SourceLocation AsmLoc, bool IsSimple,
+   Context.getFunctionFeatureMap(FeatureMap, FD);
+ 
+   for (unsigned i = 0; i != NumOutputs; i++) {
+-    StringLiteral *Literal = Constraints[i];
++    StringLiteral_clang *Literal = Constraints[i];
+     assert(Literal->isOrdinary());
+ 
+     StringRef OutputName;
+@@ -355,7 +355,7 @@ StmtResult Sema::ActOnGCCAsmStmt(SourceLocation AsmLoc, bool IsSimple,
+   SmallVector<TargetInfo::ConstraintInfo, 4> InputConstraintInfos;
+ 
+   for (unsigned i = NumOutputs, e = NumOutputs + NumInputs; i != e; i++) {
+-    StringLiteral *Literal = Constraints[i];
++    StringLiteral_clang *Literal = Constraints[i];
+     assert(Literal->isOrdinary());
+ 
+     StringRef InputName;
+@@ -466,7 +466,7 @@ StmtResult Sema::ActOnGCCAsmStmt(SourceLocation AsmLoc, bool IsSimple,
+ 
+   // Check that the clobbers are valid.
+   for (unsigned i = 0; i != NumClobbers; i++) {
+-    StringLiteral *Literal = Clobbers[i];
++    StringLiteral_clang *Literal = Clobbers[i];
+     assert(Literal->isOrdinary());
+ 
+     StringRef Clobber = Literal->getString();
+@@ -536,7 +536,7 @@ StmtResult Sema::ActOnGCCAsmStmt(SourceLocation AsmLoc, bool IsSimple,
+     }
+ 
+     // Now that we have the right indexes go ahead and check.
+-    StringLiteral *Literal = Constraints[ConstraintIdx];
++    StringLiteral_clang *Literal = Constraints[ConstraintIdx];
+     const Type *Ty = Exprs[ConstraintIdx]->getType().getTypePtr();
+     if (Ty->isDependentType() || Ty->isIncompleteType())
+       continue;
+diff --git a/src/clang/lib/Sema/SemaTemplateDeduction.cpp b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+index d0017f8..230f45d 100644
+--- a/src/clang/lib/Sema/SemaTemplateDeduction.cpp
++++ b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+@@ -5072,7 +5072,7 @@ Sema::DeduceAutoType(TypeLoc Type, Expr *Init, QualType &Result,
+   }
+ 
+   // Make sure that we treat 'char[]' equaly as 'char*' in C23 mode.
+-  auto *String = dyn_cast<StringLiteral>(Init);
++  auto *String = dyn_cast<StringLiteral_clang>(Init);
+   if (getLangOpts().C23 && String && Type.getType()->isArrayType()) {
+     Diag(Type.getBeginLoc(), diag::ext_c23_auto_non_plain_identifier);
+     TypeLoc TL = TypeLoc(Init->getType(), Type.getOpaqueData());
+diff --git a/src/clang/lib/Sema/SemaType.cpp b/src/clang/lib/Sema/SemaType.cpp
+index c268e1d..3dfb3b1 100644
+--- a/src/clang/lib/Sema/SemaType.cpp
++++ b/src/clang/lib/Sema/SemaType.cpp
+@@ -6465,7 +6465,7 @@ static void HandleBTFTypeTagAttribute(QualType &Type, const ParsedAttr &Attr,
+   }
+ 
+   // Ensure the argument is a string.
+-  auto *StrLiteral = dyn_cast<StringLiteral>(Attr.getArgAsExpr(0));
++  auto *StrLiteral = dyn_cast<StringLiteral_clang>(Attr.getArgAsExpr(0));
+   if (!StrLiteral) {
+     S.Diag(Attr.getLoc(), diag::err_attribute_argument_type)
+         << Attr << AANT_ArgumentString;
+@@ -7456,7 +7456,7 @@ static Attr *getCCTypeAttr(ASTContext &Ctx, ParsedAttr &Attr) {
+     // but the form may not be.
+     StringRef Str;
+     if (Attr.isArgExpr(0))
+-      Str = cast<StringLiteral>(Attr.getArgAsExpr(0))->getString();
++      Str = cast<StringLiteral_clang>(Attr.getArgAsExpr(0))->getString();
+     else
+       Str = Attr.getArgAsIdent(0)->Ident->getName();
+     PcsAttr::PCSType Type;
+diff --git a/src/clang/lib/Sema/TreeTransform.h b/src/clang/lib/Sema/TreeTransform.h
+index 9bfebc7..ec11562 100644
+--- a/src/clang/lib/Sema/TreeTransform.h
++++ b/src/clang/lib/Sema/TreeTransform.h
+@@ -11825,7 +11825,7 @@ TreeTransform<Derived>::TransformImaginaryLiteral(ImaginaryLiteral *E) {
+ 
+ template<typename Derived>
+ ExprResult
+-TreeTransform<Derived>::TransformStringLiteral(StringLiteral *E) {
++TreeTransform<Derived>::TransformStringLiteral(StringLiteral_clang *E) {
+   return E;
+ }
+ 
+diff --git a/src/clang/lib/Serialization/ASTReaderDecl.cpp b/src/clang/lib/Serialization/ASTReaderDecl.cpp
+index b2b54b9..6f7fa90 100644
+--- a/src/clang/lib/Serialization/ASTReaderDecl.cpp
++++ b/src/clang/lib/Serialization/ASTReaderDecl.cpp
+@@ -1098,8 +1098,8 @@ void ASTDeclReader::VisitFunctionDecl(FunctionDecl *FD) {
+     // a DeletedMessage for the DefaultedOrDeletedInfo.
+     if (auto Info = Record.readInt()) {
+       bool HasMessage = Info & 2;
+-      StringLiteral *DeletedMessage =
+-          HasMessage ? cast<StringLiteral>(Record.readExpr()) : nullptr;
++      StringLiteral_clang *DeletedMessage =
++          HasMessage ? cast<StringLiteral_clang>(Record.readExpr()) : nullptr;
+ 
+       unsigned NumLookups = Record.readInt();
+       SmallVector<DeclAccessPair, 8> Lookups;
+@@ -1751,7 +1751,7 @@ void ASTDeclReader::VisitBindingDecl(BindingDecl *BD) {
+ 
+ void ASTDeclReader::VisitFileScopeAsmDecl(FileScopeAsmDecl *AD) {
+   VisitDecl(AD);
+-  AD->setAsmString(cast<StringLiteral>(Record.readExpr()));
++  AD->setAsmString(cast<StringLiteral_clang>(Record.readExpr()));
+   AD->setRParenLoc(readSourceLocation());
+ }
+ 
+@@ -2734,7 +2734,7 @@ void ASTDeclReader::VisitStaticAssertDecl(StaticAssertDecl *D) {
+   VisitDecl(D);
+   D->AssertExprAndFailed.setPointer(Record.readExpr());
+   D->AssertExprAndFailed.setInt(Record.readInt());
+-  D->Message = cast_or_null<StringLiteral>(Record.readExpr());
++  D->Message = cast_or_null<StringLiteral_clang>(Record.readExpr());
+   D->RParenLoc = readSourceLocation();
+ }
+ 
+diff --git a/src/clang/lib/Serialization/ASTReaderStmt.cpp b/src/clang/lib/Serialization/ASTReaderStmt.cpp
+index 0c8c9ff..20251aa 100644
+--- a/src/clang/lib/Serialization/ASTReaderStmt.cpp
++++ b/src/clang/lib/Serialization/ASTReaderStmt.cpp
+@@ -380,7 +380,7 @@ void ASTStmtReader::VisitGCCAsmStmt(GCCAsmStmt *S) {
+   VisitAsmStmt(S);
+   S->NumLabels = Record.readInt();
+   S->setRParenLoc(readSourceLocation());
+-  S->setAsmString(cast_or_null<StringLiteral>(Record.readSubStmt()));
++  S->setAsmString(cast_or_null<StringLiteral_clang>(Record.readSubStmt()));
+ 
+   unsigned NumOutputs = S->getNumOutputs();
+   unsigned NumInputs = S->getNumInputs();
+@@ -389,18 +389,18 @@ void ASTStmtReader::VisitGCCAsmStmt(GCCAsmStmt *S) {
+ 
+   // Outputs and inputs
+   SmallVector<IdentifierInfo *, 16> Names;
+-  SmallVector<StringLiteral*, 16> Constraints;
++  SmallVector<StringLiteral_clang*, 16> Constraints;
+   SmallVector<Stmt*, 16> Exprs;
+   for (unsigned I = 0, N = NumOutputs + NumInputs; I != N; ++I) {
+     Names.push_back(Record.readIdentifier());
+-    Constraints.push_back(cast_or_null<StringLiteral>(Record.readSubStmt()));
++    Constraints.push_back(cast_or_null<StringLiteral_clang>(Record.readSubStmt()));
+     Exprs.push_back(Record.readSubStmt());
+   }
+ 
+   // Constraints
+-  SmallVector<StringLiteral*, 16> Clobbers;
++  SmallVector<StringLiteral_clang*, 16> Clobbers;
+   for (unsigned I = 0; I != NumClobbers; ++I)
+-    Clobbers.push_back(cast_or_null<StringLiteral>(Record.readSubStmt()));
++    Clobbers.push_back(cast_or_null<StringLiteral_clang>(Record.readSubStmt()));
+ 
+   // Labels
+   for (unsigned I = 0, N = NumLabels; I != N; ++I) {
+@@ -593,7 +593,7 @@ void ASTStmtReader::VisitPredefinedExpr(PredefinedExpr *E) {
+   E->PredefinedExprBits.IsTransparent = Record.readInt();
+   E->setLocation(readSourceLocation());
+   if (HasFunctionName)
+-    E->setFunctionName(cast<StringLiteral>(Record.readSubExpr()));
++    E->setFunctionName(cast<StringLiteral_clang>(Record.readSubExpr()));
+ }
+ 
+ void ASTStmtReader::VisitDeclRefExpr(DeclRefExpr *E) {
+@@ -659,7 +659,7 @@ void ASTStmtReader::VisitImaginaryLiteral(ImaginaryLiteral *E) {
+   E->setSubExpr(Record.readSubExpr());
+ }
+ 
+-void ASTStmtReader::VisitStringLiteral(StringLiteral *E) {
++void ASTStmtReader::VisitStringLiteral(StringLiteral_clang *E) {
+   VisitExpr(E);
+ 
+   // NumConcatenated, Length and CharByteWidth are set by the empty
+@@ -1324,7 +1324,7 @@ void ASTStmtReader::VisitEmbedExpr(EmbedExpr *E) {
+   VisitExpr(E);
+   E->EmbedKeywordLoc = readSourceLocation();
+   EmbedDataStorage *Data = new (Record.getContext()) EmbedDataStorage;
+-  Data->BinaryData = cast<StringLiteral>(Record.readSubStmt());
++  Data->BinaryData = cast<StringLiteral_clang>(Record.readSubStmt());
+   E->Data = Data;
+   E->Begin = Record.readInt();
+   E->NumOfElements = Record.readInt();
+@@ -1438,7 +1438,7 @@ void ASTStmtReader::VisitAtomicExpr(AtomicExpr *E) {
+ 
+ void ASTStmtReader::VisitObjCStringLiteral(ObjCStringLiteral *E) {
+   VisitExpr(E);
+-  E->setString(cast<StringLiteral>(Record.readSubStmt()));
++  E->setString(cast<StringLiteral_clang>(Record.readSubStmt()));
+   E->setAtLoc(readSourceLocation());
+ }
+ 
+@@ -3074,7 +3074,7 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
+       break;
+ 
+     case EXPR_STRING_LITERAL:
+-      S = StringLiteral::CreateEmpty(
++      S = StringLiteral_clang::CreateEmpty(
+           Context,
+           /* NumConcatenated=*/Record[ASTStmtReader::NumExprFields],
+           /* Length=*/Record[ASTStmtReader::NumExprFields + 1],
+diff --git a/src/clang/lib/Serialization/ASTWriterDecl.cpp b/src/clang/lib/Serialization/ASTWriterDecl.cpp
+index d49aa92..6afce4a 100644
+--- a/src/clang/lib/Serialization/ASTWriterDecl.cpp
++++ b/src/clang/lib/Serialization/ASTWriterDecl.cpp
+@@ -746,7 +746,7 @@ void ASTDeclWriter::VisitFunctionDecl(FunctionDecl *D) {
+     if (auto *FDI = D->getDefalutedOrDeletedInfo()) {
+       // Store both that there is an DefaultedOrDeletedInfo and whether it
+       // contains a DeletedMessage.
+-      StringLiteral *DeletedMessage = FDI->getDeletedMessage();
++      StringLiteral_clang *DeletedMessage = FDI->getDeletedMessage();
+       Record.push_back(1 | (DeletedMessage ? 2 : 0));
+       if (DeletedMessage)
+         Record.AddStmt(DeletedMessage);
+diff --git a/src/clang/lib/Serialization/ASTWriterStmt.cpp b/src/clang/lib/Serialization/ASTWriterStmt.cpp
+index c4c04ae..d6ba614 100644
+--- a/src/clang/lib/Serialization/ASTWriterStmt.cpp
++++ b/src/clang/lib/Serialization/ASTWriterStmt.cpp
+@@ -745,7 +745,7 @@ void ASTStmtWriter::VisitImaginaryLiteral(ImaginaryLiteral *E) {
+   Code = serialization::EXPR_IMAGINARY_LITERAL;
+ }
+ 
+-void ASTStmtWriter::VisitStringLiteral(StringLiteral *E) {
++void ASTStmtWriter::VisitStringLiteral(StringLiteral_clang *E) {
+   VisitExpr(E);
+ 
+   // Store the various bits of data of StringLiteral.
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/CStringChecker.cpp b/src/clang/lib/StaticAnalyzer/Checkers/CStringChecker.cpp
+index 8dd08f1..d250b8d 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/CStringChecker.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/CStringChecker.cpp
+@@ -264,7 +264,7 @@ public:
+                         SVal Buf,
+                         bool hypothetical = false) const;
+ 
+-  const StringLiteral *getCStringLiteral(CheckerContext &C,
++  const StringLiteral_clang *getCStringLiteral(CheckerContext &C,
+                                          ProgramStateRef &state,
+                                          const Expr *expr,
+                                          SVal val) const;
+@@ -1069,7 +1069,7 @@ SVal CStringChecker::getCStringLength(CheckerContext &C, ProgramStateRef &state,
+     // so we can assume that the byte length is the correct C string length.
+     SValBuilder &svalBuilder = C.getSValBuilder();
+     QualType sizeTy = svalBuilder.getContext().getSizeType();
+-    const StringLiteral *strLit = cast<StringRegion>(MR)->getStringLiteral();
++    const StringLiteral_clang *strLit = cast<StringRegion>(MR)->getStringLiteral();
+     return svalBuilder.makeIntVal(strLit->getLength(), sizeTy);
+   }
+   case MemRegion::NonParamVarRegionKind: {
+@@ -1078,7 +1078,7 @@ SVal CStringChecker::getCStringLength(CheckerContext &C, ProgramStateRef &state,
+     const VarDecl *Decl = cast<NonParamVarRegion>(MR)->getDecl();
+     if (Decl->getType().isConstQualified() && Decl->hasGlobalStorage()) {
+       if (const Expr *Init = Decl->getInit()) {
+-        if (auto *StrLit = dyn_cast<StringLiteral>(Init)) {
++        if (auto *StrLit = dyn_cast<StringLiteral_clang>(Init)) {
+           SValBuilder &SvalBuilder = C.getSValBuilder();
+           QualType SizeTy = SvalBuilder.getContext().getSizeType();
+           return SvalBuilder.makeIntVal(StrLit->getLength(), SizeTy);
+@@ -1122,7 +1122,7 @@ SVal CStringChecker::getCStringLength(CheckerContext &C, ProgramStateRef &state,
+   }
+ }
+ 
+-const StringLiteral *CStringChecker::getCStringLiteral(CheckerContext &C,
++const StringLiteral_clang *CStringChecker::getCStringLiteral(CheckerContext &C,
+   ProgramStateRef &state, const Expr *expr, SVal val) const {
+ 
+   // Get the memory region pointed to by the val.
+@@ -2349,9 +2349,9 @@ void CStringChecker::evalStrcmpCommon(CheckerContext &C, const CallEvent &Call,
+   // For now, we only do this if they're both known string literals.
+ 
+   // Attempt to extract string literals from both expressions.
+-  const StringLiteral *LeftStrLiteral =
++  const StringLiteral_clang *LeftStrLiteral =
+       getCStringLiteral(C, state, Left.Expression, LeftVal);
+-  const StringLiteral *RightStrLiteral =
++  const StringLiteral_clang *RightStrLiteral =
+       getCStringLiteral(C, state, Right.Expression, RightVal);
+   bool canComputeResult = false;
+   SVal resultVal = svalBuilder.conjureSymbolVal(nullptr, Call.getOriginExpr(),
+@@ -2735,7 +2735,7 @@ void CStringChecker::checkPreStmt(const DeclStmt *DS, CheckerContext &C) const {
+     const Expr *Init = D->getInit();
+     if (!Init)
+       continue;
+-    if (!isa<StringLiteral>(Init))
++    if (!isa<StringLiteral_clang>(Init))
+       continue;
+ 
+     Loc VarLoc = state->getLValue(D, C.getLocationContext());
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/CheckSecuritySyntaxOnly.cpp b/src/clang/lib/StaticAnalyzer/Checkers/CheckSecuritySyntaxOnly.cpp
+index 17af1ae..6b97a7a 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/CheckSecuritySyntaxOnly.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/CheckSecuritySyntaxOnly.cpp
+@@ -608,8 +608,8 @@ void WalkAST::checkCall_mkstemp(const CallExpr *CE, const FunctionDecl *FD) {
+   if ((signed) numArgs <= ArgSuffix.first)
+     return;
+ 
+-  const StringLiteral *strArg =
+-    dyn_cast<StringLiteral>(CE->getArg((unsigned)ArgSuffix.first)
++  const StringLiteral_clang *strArg =
++    dyn_cast<StringLiteral_clang>(CE->getArg((unsigned)ArgSuffix.first)
+                               ->IgnoreParenImpCasts());
+ 
+   // Currently we only handle string literals.  It is possible to do better,
+@@ -685,7 +685,7 @@ void WalkAST::checkCall_strcpy(const CallExpr *CE, const FunctionDecl *FD) {
+ 
+   if (const auto *Array = dyn_cast<ConstantArrayType>(Target->getType())) {
+     uint64_t ArraySize = BR.getContext().getTypeSize(Array) / 8;
+-    if (const auto *String = dyn_cast<StringLiteral>(Source)) {
++    if (const auto *String = dyn_cast<StringLiteral_clang>(Source)) {
+       if (ArraySize >= String->getLength() + 1)
+         return;
+     }
+@@ -782,7 +782,7 @@ void WalkAST::checkDeprecatedOrUnsafeBufferHandling(const CallExpr *CE,
+     // better, either by looking at references to const variables, or by doing
+     // real flow analysis.
+     auto FormatString =
+-        dyn_cast<StringLiteral>(CE->getArg(ArgIndex)->IgnoreParenImpCasts());
++        dyn_cast<StringLiteral_clang>(CE->getArg(ArgIndex)->IgnoreParenImpCasts());
+     if (FormatString && !FormatString->getString().contains("%s") &&
+         !FormatString->getString().contains("%["))
+       BoundsProvided = true;
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/ChrootChecker.cpp b/src/clang/lib/StaticAnalyzer/Checkers/ChrootChecker.cpp
+index 3a0a01c..1446034 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/ChrootChecker.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/ChrootChecker.cpp
+@@ -103,7 +103,7 @@ void ChrootChecker::evalChdir(const CallEvent &Call, CheckerContext &C) const {
+   if (const MemRegion *R = ArgVal.getAsRegion()) {
+     R = R->StripCasts();
+     if (const StringRegion* StrRegion= dyn_cast<StringRegion>(R)) {
+-      const StringLiteral* Str = StrRegion->getStringLiteral();
++      const StringLiteral_clang* Str = StrRegion->getStringLiteral();
+       if (Str->getString() == "/")
+         state = Mgr.addGDM(state, ChrootChecker::getTag(),
+                            (void*) JAIL_ENTERED);
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/ExprInspectionChecker.cpp b/src/clang/lib/StaticAnalyzer/Checkers/ExprInspectionChecker.cpp
+index 3096999..2801c39 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/ExprInspectionChecker.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/ExprInspectionChecker.cpp
+@@ -76,7 +76,7 @@ public:
+ } // namespace
+ 
+ REGISTER_SET_WITH_PROGRAMSTATE(MarkedSymbols, SymbolRef)
+-REGISTER_MAP_WITH_PROGRAMSTATE(DenotedSymbols, SymbolRef, const StringLiteral *)
++REGISTER_MAP_WITH_PROGRAMSTATE(DenotedSymbols, SymbolRef, const StringLiteral_clang *)
+ 
+ bool ExprInspectionChecker::evalCall(const CallEvent &Call,
+                                      CheckerContext &C) const {
+@@ -450,7 +450,7 @@ void ExprInspectionChecker::analyzerDenote(const CallExpr *CE,
+     return;
+   }
+ 
+-  const auto *E = dyn_cast<StringLiteral>(CE->getArg(1)->IgnoreParenCasts());
++  const auto *E = dyn_cast<StringLiteral_clang>(CE->getArg(1)->IgnoreParenCasts());
+   if (!E) {
+     reportBug("Not a string literal", C);
+     return;
+@@ -470,8 +470,8 @@ public:
+   SymbolExpressor(ProgramStateRef State) : State(State) {}
+ 
+   std::optional<std::string> lookup(const SymExpr *S) {
+-    if (const StringLiteral *const *SLPtr = State->get<DenotedSymbols>(S)) {
+-      const StringLiteral *SL = *SLPtr;
++    if (const StringLiteral_clang *const *SLPtr = State->get<DenotedSymbols>(S)) {
++      const StringLiteral_clang *SL = *SLPtr;
+       return std::string(SL->getBytes());
+     }
+     return std::nullopt;
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/IdenticalExprChecker.cpp b/src/clang/lib/StaticAnalyzer/Checkers/IdenticalExprChecker.cpp
+index 7ac34ef..d67f99f 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/IdenticalExprChecker.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/IdenticalExprChecker.cpp
+@@ -479,8 +479,8 @@ static bool isIdenticalStmt(const ASTContext &Ctx, const Stmt *Stmt1,
+     return FloatLit1->getValue().bitwiseIsEqual(FloatLit2->getValue());
+   }
+   case Stmt::StringLiteralClass: {
+-    const StringLiteral *StringLit1 = cast<StringLiteral>(Stmt1);
+-    const StringLiteral *StringLit2 = cast<StringLiteral>(Stmt2);
++    const StringLiteral_clang *StringLit1 = cast<StringLiteral_clang>(Stmt1);
++    const StringLiteral_clang *StringLit2 = cast<StringLiteral_clang>(Stmt2);
+     return StringLit1->getBytes() == StringLit2->getBytes();
+   }
+   case Stmt::MemberExprClass: {
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/OSObjectCStyleCast.cpp b/src/clang/lib/StaticAnalyzer/Checkers/OSObjectCStyleCast.cpp
+index 0a8379d..b6e6ee5 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/OSObjectCStyleCast.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/OSObjectCStyleCast.cpp
+@@ -36,7 +36,7 @@ public:
+ 
+ namespace clang {
+ namespace ast_matchers {
+-AST_MATCHER_P(StringLiteral, mentionsBoundType, std::string, BindingID) {
++AST_MATCHER_P(StringLiteral_clang, mentionsBoundType, std::string, BindingID) {
+   return Builder->removeBindings([this, &Node](const BoundNodesMap &Nodes) {
+     const auto &BN = Nodes.getNode(this->BindingID);
+     if (const auto *ND = BN.get<NamedDecl>()) {
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/WebKit/PtrTypesSemantics.cpp b/src/clang/lib/StaticAnalyzer/Checkers/WebKit/PtrTypesSemantics.cpp
+index 49bbff1..1b97f92 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/WebKit/PtrTypesSemantics.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/WebKit/PtrTypesSemantics.cpp
+@@ -540,7 +540,7 @@ public:
+   bool VisitFloatingLiteral(const FloatingLiteral *E) { return true; }
+   bool VisitFixedPointLiteral(const FixedPointLiteral *E) { return true; }
+   bool VisitCharacterLiteral(const CharacterLiteral *E) { return true; }
+-  bool VisitStringLiteral(const StringLiteral *E) { return true; }
++  bool VisitStringLiteral(const StringLiteral_clang *E) { return true; }
+   bool VisitCXXBoolLiteralExpr(const CXXBoolLiteralExpr *E) { return true; }
+ 
+   bool VisitConstantExpr(const ConstantExpr *CE) {
+diff --git a/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp b/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp
+index 693791c..d227fca 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/MemRegion.cpp
+@@ -236,7 +236,7 @@ void StaticGlobalSpaceRegion::Profile(llvm::FoldingSetNodeID &ID) const {
+ }
+ 
+ void StringRegion::ProfileRegion(llvm::FoldingSetNodeID &ID,
+-                                 const StringLiteral *Str,
++                                 const StringLiteral_clang *Str,
+                                  const MemRegion *superRegion) {
+   ID.AddInteger(static_cast<unsigned>(StringRegionKind));
+   ID.AddPointer(Str);
+@@ -959,7 +959,7 @@ const CodeSpaceRegion *MemRegionManager::getCodeRegion() {
+ // Constructing regions.
+ //===----------------------------------------------------------------------===//
+ 
+-const StringRegion *MemRegionManager::getStringRegion(const StringLiteral *Str){
++const StringRegion *MemRegionManager::getStringRegion(const StringLiteral_clang *Str){
+   return getSubRegion<StringRegion>(
+       Str, cast<GlobalInternalSpaceRegion>(getGlobalsRegion()));
+ }
+diff --git a/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp b/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp
+index ba29c12..a9708b9 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/RegionStore.cpp
+@@ -434,7 +434,7 @@ public:
+   getSValFromInitListExpr(const InitListExpr *ILE,
+                           const SmallVector<uint64_t, 2> &ConcreteOffsets,
+                           QualType ElemT);
+-  SVal getSValFromStringLiteral(const StringLiteral *SL, uint64_t Offset,
++  SVal getSValFromStringLiteral(const StringLiteral_clang *SL, uint64_t Offset,
+                                 QualType ElemT);
+ 
+ public: // Part of public interface to class.
+@@ -1779,7 +1779,7 @@ std::optional<SVal> RegionStoreManager::getConstantValFromConstArrayInitializer(
+   // Handle StringLiteral.
+   // Example:
+   //   const char arr[] = "abc";
+-  if (const auto *SL = dyn_cast<StringLiteral>(Init))
++  if (const auto *SL = dyn_cast<StringLiteral_clang>(Init))
+     return getSValFromStringLiteral(SL, ConcreteOffsets.front(),
+                                     R->getElementType());
+ 
+@@ -1817,7 +1817,7 @@ std::optional<SVal> RegionStoreManager::getSValFromInitListExpr(
+     // Example:
+     //   const char arr[] = { "abc" };
+     if (ILE->isStringLiteralInit())
+-      if (const auto *SL = dyn_cast<StringLiteral>(ILE->getInit(0)))
++      if (const auto *SL = dyn_cast<StringLiteral_clang>(ILE->getInit(0)))
+         return getSValFromStringLiteral(SL, Offset, ElemT);
+ 
+     // C++20 [expr.add] 9.4.17.5 (excerpt):
+@@ -1869,7 +1869,7 @@ std::optional<SVal> RegionStoreManager::getSValFromInitListExpr(
+ /// because in case of array we can get the Decl from VarRegion, but in case
+ /// of pointer the region is a StringRegion, which doesn't contain a Decl.
+ /// Possible solution could be passing an array extent along with the offset.
+-SVal RegionStoreManager::getSValFromStringLiteral(const StringLiteral *SL,
++SVal RegionStoreManager::getSValFromStringLiteral(const StringLiteral_clang *SL,
+                                                   uint64_t Offset,
+                                                   QualType ElemT) {
+   assert(SL && "StringLiteral should not be null");
+@@ -1925,7 +1925,7 @@ SVal RegionStoreManager::getBindingForElement(RegionBindingsConstRef B,
+       const llvm::APSInt &Idx = CI->getValue();
+       if (Idx < 0)
+         return UndefinedVal();
+-      const StringLiteral *SL = StrR->getStringLiteral();
++      const StringLiteral_clang *SL = StrR->getStringLiteral();
+       return getSValFromStringLiteral(SL, Idx.getZExtValue(), T);
+     }
+   } else if (isa<ElementRegion, VarRegion>(superR)) {
+diff --git a/src/clang/lib/StaticAnalyzer/Core/SValBuilder.cpp b/src/clang/lib/StaticAnalyzer/Core/SValBuilder.cpp
+index eb9cde5..f76797f 100644
+--- a/src/clang/lib/StaticAnalyzer/Core/SValBuilder.cpp
++++ b/src/clang/lib/StaticAnalyzer/Core/SValBuilder.cpp
+@@ -346,7 +346,7 @@ std::optional<SVal> SValBuilder::getConstantVal(const Expr *E) {
+   }
+ 
+   case Stmt::StringLiteralClass: {
+-    const auto *SL = cast<StringLiteral>(E);
++    const auto *SL = cast<StringLiteral_clang>(E);
+     return makeLoc(getRegionManager().getStringRegion(SL));
+   }
+ 
+diff --git a/src/clang/lib/Tooling/ASTDiff/ASTDiff.cpp b/src/clang/lib/Tooling/ASTDiff/ASTDiff.cpp
+index 5f7153c..ebae753 100644
+--- a/src/clang/lib/Tooling/ASTDiff/ASTDiff.cpp
++++ b/src/clang/lib/Tooling/ASTDiff/ASTDiff.cpp
+@@ -462,7 +462,7 @@ std::string SyntaxTree::Impl::getStmtValue(const Stmt *S) const {
+   }
+   if (auto *D = dyn_cast<DeclRefExpr>(S))
+     return getRelativeName(D->getDecl(), getEnclosingDeclContext(AST, S));
+-  if (auto *String = dyn_cast<StringLiteral>(S))
++  if (auto *String = dyn_cast<StringLiteral_clang>(S))
+     return std::string(String->getString());
+   if (auto *B = dyn_cast<CXXBoolLiteralExpr>(S))
+     return B->getValue() ? "true" : "false";
+diff --git a/src/clang/lib/Tooling/Refactoring/ASTSelection.cpp b/src/clang/lib/Tooling/Refactoring/ASTSelection.cpp
+index 058574d..620492d 100644
+--- a/src/clang/lib/Tooling/Refactoring/ASTSelection.cpp
++++ b/src/clang/lib/Tooling/Refactoring/ASTSelection.cpp
+@@ -267,7 +267,7 @@ getSelectionCanonizalizationAction(const Stmt *S, const Stmt *Parent) {
+   // - The string literal in ObjC string literal is selected, e.g.:
+   //     @"test"   becomes   @"test"
+   //      ~~~~~~             ~~~~~~~
+-  if (isa<StringLiteral>(S) && isa<ObjCStringLiteral>(Parent))
++  if (isa<StringLiteral_clang>(S) && isa<ObjCStringLiteral>(Parent))
+     return SelectParent;
+   // The entire call should be selected when just the member expression
+   // that refers to the method or the decl ref that refers to the function
+diff --git a/src/clang/lib/Tooling/Syntax/BuildTree.cpp b/src/clang/lib/Tooling/Syntax/BuildTree.cpp
+index 3e50d67..1cf8d72 100644
+--- a/src/clang/lib/Tooling/Syntax/BuildTree.cpp
++++ b/src/clang/lib/Tooling/Syntax/BuildTree.cpp
+@@ -1147,7 +1147,7 @@ public:
+     return true;
+   }
+ 
+-  bool WalkUpFromStringLiteral(StringLiteral *S) {
++  bool WalkUpFromStringLiteral(StringLiteral_clang *S) {
+     Builder.markChildToken(S->getBeginLoc(), syntax::NodeRole::LiteralToken);
+     Builder.foldNode(Builder.getExprRange(S),
+                      new (allocator()) syntax::StringLiteralExpression, S);
+diff --git a/src/clang/tools/libclang/CIndex.cpp b/src/clang/tools/libclang/CIndex.cpp
+index 5dbfbdd..3d61978 100644
+--- a/src/clang/tools/libclang/CIndex.cpp
++++ b/src/clang/tools/libclang/CIndex.cpp
+@@ -4355,12 +4355,12 @@ unsigned clang_Cursor_isFunctionInlined(CXCursor C) {
+   return FD->isInlined();
+ }
+ 
+-static StringLiteral *getCFSTR_value(CallExpr *callExpr) {
++static StringLiteral_clang *getCFSTR_value(CallExpr *callExpr) {
+   if (callExpr->getNumArgs() != 1) {
+     return nullptr;
+   }
+ 
+-  StringLiteral *S = nullptr;
++  StringLiteral_clang *S = nullptr;
+   auto *arg = callExpr->getArg(0);
+   if (arg->getStmtClass() == Stmt::ImplicitCastExprClass) {
+     ImplicitCastExpr *I = static_cast<ImplicitCastExpr *>(arg);
+@@ -4370,9 +4370,9 @@ static StringLiteral *getCFSTR_value(CallExpr *callExpr) {
+       return nullptr;
+     }
+ 
+-    S = static_cast<StringLiteral *>(I->getSubExprAsWritten());
++    S = static_cast<StringLiteral_clang *>(I->getSubExprAsWritten());
+   } else if (arg->getStmtClass() == Stmt::StringLiteralClass) {
+-    S = static_cast<StringLiteral *>(callExpr->getArg(0));
++    S = static_cast<StringLiteral_clang *>(callExpr->getArg(0));
+   } else {
+     return nullptr;
+   }
+@@ -4500,7 +4500,7 @@ static const ExprEvalResult *evaluateExpr(Expr *expr, CXCursor C) {
+     auto *subExpr = I->getSubExprAsWritten();
+     if (subExpr->getStmtClass() == Stmt::StringLiteralClass ||
+         subExpr->getStmtClass() == Stmt::ObjCStringLiteralClass) {
+-      const StringLiteral *StrE = nullptr;
++      const StringLiteral_clang *StrE = nullptr;
+       const ObjCStringLiteral *ObjCExpr;
+       ObjCExpr = dyn_cast<ObjCStringLiteral>(subExpr);
+ 
+@@ -4508,7 +4508,7 @@ static const ExprEvalResult *evaluateExpr(Expr *expr, CXCursor C) {
+         StrE = ObjCExpr->getString();
+         result->EvalType = CXEval_ObjCStrLiteral;
+       } else {
+-        StrE = cast<StringLiteral>(I->getSubExprAsWritten());
++        StrE = cast<StringLiteral_clang>(I->getSubExprAsWritten());
+         result->EvalType = CXEval_StrLiteral;
+       }
+ 
+@@ -4521,7 +4521,7 @@ static const ExprEvalResult *evaluateExpr(Expr *expr, CXCursor C) {
+     }
+   } else if (expr->getStmtClass() == Stmt::ObjCStringLiteralClass ||
+              expr->getStmtClass() == Stmt::StringLiteralClass) {
+-    const StringLiteral *StrE = nullptr;
++    const StringLiteral_clang *StrE = nullptr;
+     const ObjCStringLiteral *ObjCExpr;
+     ObjCExpr = dyn_cast<ObjCStringLiteral>(expr);
+ 
+@@ -4529,7 +4529,7 @@ static const ExprEvalResult *evaluateExpr(Expr *expr, CXCursor C) {
+       StrE = ObjCExpr->getString();
+       result->EvalType = CXEval_ObjCStrLiteral;
+     } else {
+-      StrE = cast<StringLiteral>(expr);
++      StrE = cast<StringLiteral_clang>(expr);
+       result->EvalType = CXEval_StrLiteral;
+     }
+ 
+@@ -4548,7 +4548,7 @@ static const ExprEvalResult *evaluateExpr(Expr *expr, CXCursor C) {
+         CC->getSubExpr()->getStmtClass() == Stmt::CallExprClass) {
+ 
+       callExpr = static_cast<CallExpr *>(CC->getSubExpr());
+-      StringLiteral *S = getCFSTR_value(callExpr);
++      StringLiteral_clang *S = getCFSTR_value(callExpr);
+       if (S) {
+         std::string strLiteral(S->getString().str());
+         result->EvalType = CXEval_CFStr;
+@@ -4574,7 +4574,7 @@ static const ExprEvalResult *evaluateExpr(Expr *expr, CXCursor C) {
+         return nullptr;
+     } else if (rettype.getAsString() == "CFStringRef") {
+ 
+-      StringLiteral *S = getCFSTR_value(callExpr);
++      StringLiteral_clang *S = getCFSTR_value(callExpr);
+       if (S) {
+         std::string strLiteral(S->getString().str());
+         result->EvalType = CXEval_CFStr;
+@@ -5224,11 +5224,11 @@ CXString clang_getCursorSpelling(CXCursor C) {
+ 
+     if (C.kind == CXCursor_ObjCStringLiteral ||
+         C.kind == CXCursor_StringLiteral) {
+-      const StringLiteral *SLit;
++      const StringLiteral_clang *SLit;
+       if (const ObjCStringLiteral *OSL = dyn_cast<ObjCStringLiteral>(E)) {
+         SLit = OSL->getString();
+       } else {
+-        SLit = cast<StringLiteral>(E);
++        SLit = cast<StringLiteral_clang>(E);
+       }
+       SmallString<256> Buf;
+       llvm::raw_svector_ostream OS(Buf);
+diff --git a/src/clang/unittests/AST/AttrTest.cpp b/src/clang/unittests/AST/AttrTest.cpp
+index 46c3f57..d32d9a6 100644
+--- a/src/clang/unittests/AST/AttrTest.cpp
++++ b/src/clang/unittests/AST/AttrTest.cpp
+@@ -103,7 +103,7 @@ TEST(Attr, AnnotateType) {
+                       &Annotate);
+ 
+     EXPECT_EQ(Annotate->args_size(), 2u);
+-    const auto *StringLit = selectFirst<StringLiteral>(
++    const auto *StringLit = selectFirst<StringLiteral_clang>(
+         "str", match(constantExpr(hasDescendant(stringLiteral().bind("str"))),
+                      *Annotate->args_begin()[0], AST->getASTContext()));
+     ASSERT_NE(StringLit, nullptr);

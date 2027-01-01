@@ -1,0 +1,21 @@
+From 554ed849d0cfea1c259e23110977d92598df8730 Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:42 -0500
+Subject: [PATCH] FunctionType is called FunctionType_clang: by hand, in macro
+ bodies
+
+---
+ src/clang/include/clang/Basic/NodeNames.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/clang/include/clang/Basic/NodeNames.h b/src/clang/include/clang/Basic/NodeNames.h
+index 5b38b51..bce3883 100644
+--- a/src/clang/include/clang/Basic/NodeNames.h
++++ b/src/clang/include/clang/Basic/NodeNames.h
+@@ -21,6 +21,7 @@
+ #define CLANG_NODE_IS_BinaryOperator ~, BinaryOperator_clang
+ #define CLANG_NODE_IS_UnaryOperator ~, UnaryOperator_clang
+ #define CLANG_NODE_IS_ArrayType ~, ArrayType_clang
++#define CLANG_NODE_IS_FunctionType ~, FunctionType_clang
+ #define CLANG_NODE_NAME_2(Ignored, Name, ...) Name
+ #define CLANG_NODE_NAME_1(...) CLANG_NODE_NAME_2(__VA_ARGS__)
+ #define CLANG_NODE_NAME(Name) CLANG_NODE_NAME_1(CLANG_NODE_IS_##Name, Name, ~)

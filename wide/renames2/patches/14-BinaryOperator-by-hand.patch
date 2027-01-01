@@ -1,0 +1,74 @@
+From 485abfca07efa45bb2ddde3dd83fd4b0df7ccb7a Mon Sep 17 00:00:00 2001
+Date: Thu, 31 Dec 2026 23:02:37 -0500
+Subject: [PATCH] BinaryOperator is called BinaryOperator_clang: by hand, in
+ macro bodies
+
+---
+ src/clang/include/clang/AST/StmtVisitor.h | 4 ++--
+ src/clang/include/clang/Basic/NodeNames.h | 1 +
+ src/clang/lib/CodeGen/CGExprComplex.cpp   | 2 +-
+ src/clang/lib/CodeGen/CGExprScalar.cpp    | 4 ++--
+ 4 files changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/src/clang/include/clang/AST/StmtVisitor.h b/src/clang/include/clang/AST/StmtVisitor.h
+index d8b5c05..281b2c4 100644
+--- a/src/clang/include/clang/AST/StmtVisitor.h
++++ b/src/clang/include/clang/AST/StmtVisitor.h
+@@ -121,8 +121,8 @@ public:
+   // If the implementation doesn't implement binary operator methods, fall back
+   // on VisitBinaryOperator.
+ #define BINOP_FALLBACK(NAME) \
+-  RetTy VisitBin ## NAME(PTR(BinaryOperator) S, ParamTys... P) { \
+-    DISPATCH(BinaryOperator, BinaryOperator); \
++  RetTy VisitBin ## NAME(PTR(BinaryOperator_clang) S, ParamTys... P) { \
++    DISPATCH(BinaryOperator, BinaryOperator_clang); \
+   }
+   BINOP_FALLBACK(PtrMemD)                    BINOP_FALLBACK(PtrMemI)
+   BINOP_FALLBACK(Mul)   BINOP_FALLBACK(Div)  BINOP_FALLBACK(Rem)
+diff --git a/src/clang/include/clang/Basic/NodeNames.h b/src/clang/include/clang/Basic/NodeNames.h
+index 4b26b0c..02d221b 100644
+--- a/src/clang/include/clang/Basic/NodeNames.h
++++ b/src/clang/include/clang/Basic/NodeNames.h
+@@ -18,6 +18,7 @@
+ 
+ #define CLANG_NODE_IS_StringLiteral ~, StringLiteral_clang
+ #define CLANG_NODE_IS_ConstantExpr ~, ConstantExpr_clang
++#define CLANG_NODE_IS_BinaryOperator ~, BinaryOperator_clang
+ #define CLANG_NODE_NAME_2(Ignored, Name, ...) Name
+ #define CLANG_NODE_NAME_1(...) CLANG_NODE_NAME_2(__VA_ARGS__)
+ #define CLANG_NODE_NAME(Name) CLANG_NODE_NAME_1(CLANG_NODE_IS_##Name, Name, ~)
+diff --git a/src/clang/lib/CodeGen/CGExprComplex.cpp b/src/clang/lib/CodeGen/CGExprComplex.cpp
+index 84f8876..d8a8eab 100644
+--- a/src/clang/lib/CodeGen/CGExprComplex.cpp
++++ b/src/clang/lib/CodeGen/CGExprComplex.cpp
+@@ -353,7 +353,7 @@ public:
+   }
+ 
+ #define HANDLEBINOP(OP)                                                        \
+-  ComplexPairTy VisitBin##OP(const BinaryOperator *E) {                        \
++  ComplexPairTy VisitBin##OP(const BinaryOperator_clang *E) {                        \
+     QualType promotionTy = getPromotionType(                                   \
+         E->getStoredFPFeaturesOrDefault(), E->getType(),                       \
+         (E->getOpcode() == BinaryOperatorKind::BO_Div) ? true : false);        \
+diff --git a/src/clang/lib/CodeGen/CGExprScalar.cpp b/src/clang/lib/CodeGen/CGExprScalar.cpp
+index e306490..665ecc8 100644
+--- a/src/clang/lib/CodeGen/CGExprScalar.cpp
++++ b/src/clang/lib/CodeGen/CGExprScalar.cpp
+@@ -853,7 +853,7 @@ public:
+ 
+   // Binary operators and binary compound assignment operators.
+ #define HANDLEBINOP(OP)                                                        \
+-  Value *VisitBin##OP(const BinaryOperator *E) {                               \
++  Value *VisitBin##OP(const BinaryOperator_clang *E) {                               \
+     QualType promotionTy = getPromotionType(E->getType());                     \
+     auto result = Emit##OP(EmitBinOps(E, promotionTy));                        \
+     if (result && !promotionTy.isNull())                                       \
+@@ -880,7 +880,7 @@ public:
+                      llvm::CmpInst::Predicate SICmpOpc,
+                      llvm::CmpInst::Predicate FCmpOpc, bool IsSignaling);
+ #define VISITCOMP(CODE, UI, SI, FP, SIG) \
+-    Value *VisitBin##CODE(const BinaryOperator *E) { \
++    Value *VisitBin##CODE(const BinaryOperator_clang *E) { \
+       return EmitCompare(E, llvm::ICmpInst::UI, llvm::ICmpInst::SI, \
+                          llvm::FCmpInst::FP, SIG); }
+   VISITCOMP(LT, ICMP_ULT, ICMP_SLT, FCMP_OLT, true)
