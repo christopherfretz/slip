@@ -24,7 +24,11 @@ pub(super) struct Measured {
     pub misnamed: BTreeSet<Site>,
     /// Those that only a reader without a verdict leaves open ([`gate::Judged::unheard`]).
     pub unheard: BTreeSet<Site>,
-    /// The moving units that a rejection names without a site, and why.
+    /// What the notes of each error at a kept name say ([`blame::Round::notes`]).
+    pub notes: BTreeMap<(Digest, usize), blame::Notes>,
+    /// The moving units that a rejection names without a site, and why. Those of `notes` are
+    /// here too: only the stay after a search reads this, and then no spelling has cured what
+    /// the last image still has (WP-1126).
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
     pub around: BTreeMap<Digest, &'static str>,
@@ -283,6 +287,7 @@ impl Measured {
             frame,
             failures: BTreeSet::new(),
             misnamed: BTreeSet::new(),
+            notes: BTreeMap::new(),
             unheard: BTreeSet::new(),
             units: BTreeMap::new(),
             around: BTreeMap::new(),
@@ -519,6 +524,12 @@ impl Engine<'_, '_> {
             let readers = signals.into_iter().flat_map(|signals| &signals.readers);
             rows.named.entry(*key).or_default().extend(readers);
         }
+        for (&(reader, _), notes) in &judged.blame.notes {
+            if let Some(key) = notes.unit {
+                judged.blame.units.entry(key).or_insert("diagnostic");
+                rows.named.entry(key).or_default().insert(reader);
+            }
+        }
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -549,6 +560,7 @@ impl Engine<'_, '_> {
             frame: Frame::like(self.p, &image.frame),
             failures: judged.blame.failures.into_keys().collect(),
             misnamed,
+            notes: judged.blame.notes,
             unheard: judged.unheard,
             units: judged.blame.units,
             around: judged.blame.around,

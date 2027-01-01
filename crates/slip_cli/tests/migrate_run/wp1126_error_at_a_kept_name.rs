@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::conflict_list::{at, items, what};
-use super::conflict_resolutions::file;
+use super::conflict_resolutions::{file, steps};
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
 use super::wp636_stays::same_value;
@@ -31,13 +31,20 @@ impl Program<'_> {
     /// One run with at most `rounds` judgments. The program returns 0 before, and after where
     /// something is published.
     fn run(&self, rounds: &str) -> Ran {
-        let root = test_root(&format!("wp1126-{}-{rounds}", self.tag));
+        self.run_with(rounds, "")
+    }
+
+    /// The same with the steps file `policy`.
+    fn run_with(&self, rounds: &str, policy: &str) -> Ran {
+        let step = if policy.is_empty() { "" } else { "-step" };
+        let root = test_root(&format!("wp1126-{}-{rounds}{step}", self.tag));
         let out = root.join("rounds");
         let own = ["--from", "legacy", "--to", "neu", "--rounds-dir", out.to_str().unwrap()];
         let options = [&OPTIONS[..], &own].concat();
         let files = [("dep/dep.h", self.dep), ("res.h", self.res)];
         let parse = (&options[..], "c++20");
-        let (code, said, summary) = run_to_end(&root, rounds, self.main, "", &files, parse, |_| {});
+        let (code, said, summary) =
+            run_to_end(&root, rounds, self.main, policy, &files, parse, |_| {});
         same_value("c++20", &root, &summary, 0);
         Ran { root, code, said, summary }
     }
@@ -311,4 +318,98 @@ fn wp1126_a_class_that_is_defined_twice_is_still_a_collision() {
         assert_eq!((at(item).0, at(item).1), ("res.h", 2 + u64::from(owned)), "{list:?}");
         assert!(rest.iter().all(|i| what(i)[0] != "collision/declaration"), "{list:?}");
     }
+}
+
+/// `h(0)` is ambiguous after the move, and under each late spelling too: `neu` has `h(long)`.
+const UNCURED: Program<'static> = Program {
+    tag: "uncured",
+    dep: "#pragma once\nnamespace neu { inline int h(long) { return 1; } }\n",
+    res: "#pragma once
+namespace legacy { inline int h(unsigned long long) { return 2; } struct Keep { int k = 0; }; inline int other() { return 3; } }
+",
+    main: "#include \"dep/dep.h\"
+#include \"res.h\"
+using namespace neu;
+int f() { legacy::Keep k; return h(0) + legacy::other() + k.k; }
+int main() { return f() - 4; }
+",
+};
+
+const STAY: &str = "stay legacy::h(unsigned long long)";
+
+/// The one item of a list, which is at the call of `h`, and the lines of its steps. Each late
+/// spelling is in it if the run had the judgments for them.
+#[track_caller]
+fn at_the_call(ran: &Ran, rounds: &str) -> Vec<String> {
+    let list = ran.items();
+    let [item] = items(&list) else { panic!("{list:?}") };
+    assert_eq!(what(item)[..2], ["spelling", "sema_ovl_ambiguous_call"], "{list:?}");
+    assert_eq!(at(item), ("m.cpp", 4, 34), "{list:?}");
+    let tried = rows(item, "tried").iter().filter_map(|t| get_str(t, "spelling"));
+    let all = ["h", "neu::h", "::neu::h"];
+    let want = if rounds == "1" { &all[..1] } else { &all[..] };
+    assert_eq!(tried.collect::<Vec<_>>(), want, "{list:?}");
+    assert_eq!(judgments(&ran.summary), want.len() as u64, "{}", ran.said);
+    let steps = steps(item);
+    assert!(steps.iter().all(|[step, ..]| *step == Some("stay")), "{steps:?}");
+    steps.iter().map(|[_, line, _]| line.unwrap().to_owned()).collect()
+}
+
+/// (9) No late spelling cures the error, or there is no judgment left for one. Then the error
+/// is again of what its notes say: the item names the function that moves, with the step that
+/// lets it stay. With the step the program is published.
+#[test]
+fn wp1126_an_error_that_no_spelling_cures_names_the_mover_and_its_stay() {
+    for rounds in ["1", "5", "40"] {
+        assert_eq!(at_the_call(&UNCURED.refused(rounds), rounds), [STAY], "{rounds}");
+    }
+    for rounds in ["5", "40"] {
+        let ran = UNCURED.run_with(rounds, &format!("{STAY}\n"));
+        assert_eq!((ran.code, judgments(&ran.summary)), (0, 1), "{}{}", ran.said, ran.list());
+        let line = "\n+int f() { neu::Keep k; return h(0) + neu::other() + k.k; }\n";
+        assert!(ran.patch().contains(line), "{}", ran.patch());
+    }
+}
+
+/// (9) The same where the call found the function through a directive for the old root. The
+/// call then has the path of the function that stays.
+#[test]
+fn wp1126_an_uncured_call_through_the_old_root_names_the_mover_and_its_stay() {
+    let main = UNCURED
+        .main
+        .replace("namespace neu;", "namespace legacy;")
+        .replace("legacy::other()", "other()")
+        .replace("f() - 4", "f() - 5");
+    let program = Program { tag: "uncured-old-root", main: &main, ..UNCURED };
+    for rounds in ["5", "40"] {
+        assert_eq!(at_the_call(&program.refused(rounds), rounds), [STAY], "{rounds}");
+        let ran = program.run_with(rounds, &format!("{STAY}\n"));
+        assert_eq!((ran.code, judgments(&ran.summary)), (0, 2), "{}{}", ran.said, ran.list());
+        let line = "\n+int f() { neu::Keep k; return legacy::h(0) + other() + k.k; }\n";
+        assert!(ran.patch().contains(line), "{}", ran.patch());
+    }
+}
+
+/// (9) The notes are at two functions that move. Each has its step, and the program is
+/// published with both.
+#[test]
+fn wp1126_an_uncured_error_with_two_movers_names_each() {
+    let res =
+        UNCURED.res.replace(" struct Keep", " inline int h(unsigned) { return 4; } struct Keep");
+    let program = Program { tag: "uncured-two", res: &res, ..UNCURED };
+    let lines = at_the_call(&program.refused("5"), "5");
+    assert_eq!(lines, [STAY, "stay legacy::h(unsigned int)"]);
+    let ran = program.run_with("5", &format!("{}\n", lines.join("\n")));
+    assert_eq!((ran.code, judgments(&ran.summary)), (0, 1), "{}{}", ran.said, ran.list());
+}
+
+/// (10) With `--back-out` the function stays by itself, and the rest of its file moves.
+#[test]
+fn wp1126_an_uncured_error_lets_only_its_mover_stay_with_back_out() {
+    let _back_out = back_out::back_out();
+    let ran = Program { tag: "uncured-back-out", ..UNCURED }.run("5");
+    assert_eq!(ran.code, 0, "{}{}", ran.said, ran.list());
+    let patch = ran.patch();
+    assert!(patch.contains("neu::other()"), "{patch}");
+    assert!(patch.contains("legacy { inline int h(unsigned long long)"), "{patch}");
 }
