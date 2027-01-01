@@ -24,7 +24,7 @@ use slip_digest::map::with_input;
 use slip_exec::store::{Object, Store};
 use slip_exec::worker::PostImage;
 use slip_kiln::{Lookups, ParseOptions, Unit, parse_with_diagnostics};
-use slip_model::formats::content_id;
+use slip_model::formats::{ReadError, content_id};
 use slip_model::{Command, Digest, Observer, Overlay, Phase, Shard, Status};
 
 use crate::args::ImageArgs;
@@ -71,6 +71,9 @@ pub struct Image {
 struct OverlayImage {
     id: Digest,
     overlay: Arc<Overlay>,
+    /// The reader whose roles `overlay` has, `None` for those of every
+    /// reader. Not part of the image's identity.
+    roles_of: Option<Digest>,
     /// A test's hook: the parses the loading loop may make (§5.1
     /// "Loading"), `None` for as many as it needs. Not part of the image's
     /// identity.
@@ -210,7 +213,10 @@ impl Image {
     /// `id` being the content id of its `OVLY`. The post command is the
     /// observer's, and the subject path of a real path is the path.
     pub fn overlay(id: Digest, overlay: Arc<Overlay>) -> Image {
-        Image { maps: Vec::new(), overlay: Some(OverlayImage { id, overlay, parses: None }) }
+        Image {
+            maps: Vec::new(),
+            overlay: Some(OverlayImage { id, overlay, roles_of: None, parses: None }),
+        }
     }
 
     /// The content id of the image's `OVLY`, for an image of the overlay
@@ -228,6 +234,12 @@ impl Image {
     /// The same, for one who holds the overlay together with the image.
     pub(crate) fn shared_overlay(&self) -> Option<(Digest, Arc<Overlay>)> {
         self.overlay.as_ref().map(|o| (o.id, Arc::clone(&o.overlay)))
+    }
+
+    /// Whether the image has the roles of `observer`: not if it was read for another
+    /// reader ([`read_overlay_for`]).
+    pub(crate) fn has_roles_of(&self, observer: Digest) -> bool {
+        self.overlay.as_ref().and_then(|o| o.roles_of).is_none_or(|of| of == observer)
     }
 
     /// A test's hook (`docs/wp/WP-074.md` "Tests"): the loading loop of an
@@ -677,6 +689,40 @@ impl Image {
         };
         parse_with_diagnostics(parsed, phase, round, options, |unit| f(unit, &subject), diagnostics)
     }
+}
+
+/// The image of the overlay `id` for the jobs of `observer`: of the overlay's roles it has
+/// those of this reader only (`spec/landed/exec/WP-1090.md`).
+///
+/// # Errors
+///
+/// As [`read_overlay`].
+pub(crate) fn read_overlay_for(
+    store: &Store,
+    id: &Digest,
+    observer: Digest,
+) -> Result<Image, String> {
+    let file = store.open_object(Object::Overlay, id);
+    let read = file.ok().flatten().map(|file| {
+        // The table comes in large pieces; the buffer is for what is between the sections.
+        Overlay::read_one_reader(std::io::BufReader::new(file), observer)
+    });
+    let why = match read {
+        Some(Ok(read)) if read.id == *id => {
+            let mut image = Image::overlay(*id, Arc::new(read.overlay));
+            if let Some(overlay) = image.overlay.as_mut().filter(|_| !read.whole) {
+                overlay.roles_of = Some(observer);
+            }
+            return Ok(image);
+        }
+        Some(Ok(read)) => format!("it has the content id {}", read.id),
+        Some(Err(ReadError::Format(e))) => e.to_string(),
+        Some(Err(ReadError::Io(e))) => e.to_string(),
+        None => "it cannot be opened".to_owned(),
+    };
+    // The whole read has the words for what is wrong.
+    read_overlay(store, id)?;
+    Err(format!("cannot read the overlay {id} for one reader: {why}"))
 }
 
 /// [`Image::from_post`] of `PostImage::Overlay(id)`.
