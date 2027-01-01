@@ -86,6 +86,7 @@ impl Mapped {
             rename_request: false,
             outcome_digest: true,
             spelling_query: crate::args::SpellingQuery::Off,
+            evidence: None,
             symbols: None,
             limit: 64,
             locate: 16,
