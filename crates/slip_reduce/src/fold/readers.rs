@@ -71,8 +71,8 @@ mod tests {
     #[test]
     fn wp1120_readers_are_unknown_where_a_fact_is_missing() {
         let unit = |n| Digest([n; 32]);
-        let mut readers = Readers::default();
-        readers.declaring = BTreeMap::from([(unit(1), vec![0]), (unit(2), vec![1, 2, 4])]);
+        let declaring = BTreeMap::from([(unit(1), vec![0]), (unit(2), vec![1, 2, 4])]);
+        let mut readers = Readers { declaring, ..Readers::default() };
         readers.read(&[vec![0, 2], vec![1, 2], vec![1]]);
 
         assert_eq!(readers.of_blobs([0]), Some(BTreeSet::from([0])));

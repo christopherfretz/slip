@@ -84,7 +84,7 @@ fn published(
                 let of = |rows| get_u64(get_field(table, rows).unwrap(), digest).unwrap();
                 ["accepted", "undecided", "refused"].map(of).iter().sum::<u64>()
             };
-            let units = files.iter().filter(|(path, _)| path.ends_with(".cpp")).count() + 1;
+            let units = files.iter().filter(|(path, _)| *path == OTHER.0).count() + 1;
             assert_eq!(count("equal"), units as u64, "{tag}: {table:?}");
         }
         run
