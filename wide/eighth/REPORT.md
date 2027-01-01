@@ -1,12 +1,12 @@
 # Eighth pass: a version made while the run goes on
 
 Tool main 76c23ccd5dbb reviewed + front end 3ff0b5617254 (under review there, its PR head; as it is). 1,242 units, 18 hand edits,
-up to three judgments. The run began at 19:30 UTC and is stopped at 22:00 UTC at the latest. This is 20:21 UTC. Nothing here is a result yet.
+up to three judgments. The run began at 19:30 UTC and is stopped at 22:00 UTC at the latest. This is 20:41 UTC. Nothing here is a result yet.
 
 The array program of the seventh pass is read the same both ways now: yes (`small-array-type/README.md`).
 
-- judgment 1: 4 of 1,242 readers done; ok 4
-- peaks so far: top process 10.8 GiB, all processes 50.2 GiB; most workers in the last sample 35
+- judgment 1: 562 of 1,242 readers done; ok 562
+- peaks so far: top process 10.8 GiB, all processes 55.9 GiB; most workers in the last sample 39
 
 | UTC | Step | |
 |---|---|---|
