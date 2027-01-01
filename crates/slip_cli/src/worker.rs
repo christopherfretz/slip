@@ -1889,6 +1889,7 @@ pub(crate) fn make_params(
         rename_request: false,
         outcome_digest: false,
         spelling_query: SpellingQuery::Off,
+        evidence: None,
         limit,
         locate,
         closed_world,
@@ -1940,6 +1941,7 @@ impl Task for VerifyTask {
         params.rename_request = self.rename_request;
         params.outcome_digest = self.outcome_digest;
         params.spelling_query = self.spelling_query;
+        params.evidence.clone_from(&self.diagnostics_dir);
         let mut capture = if self.ladders {
             Some(Capture::Ladder(UnitEvidence::default()))
         } else {

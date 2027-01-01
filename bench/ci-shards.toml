@@ -16,6 +16,9 @@
 # the others, which share their binary's rest here
 # (bench/results/ci-lanes-2026-12-30.md). The binaries of the `test` step,
 # which has no slices, keep their weights from run 50820106423.
+# The weights of `slip_cli::test::acceptance_real` are 1.2 times its CPU seconds on
+# another host, one process for each test. The factor is between those of six tests of
+# `migrate_run` timed beside them (0.8 to 1.6, 1.1 together).
 default = 30.0
 # A slice keeps about 3.8 of the runner's 4 vCPUs busy, and no single test
 # is longer than its slice, so concurrency = 1 balances the CPU load.
@@ -30,6 +33,7 @@ kiln = 435.0
 # Binaries whose tests are spread over the slices one by one (each part
 # runs with --exact and its names).
 [split]
+"slip_cli::test::acceptance_real" = true
 "slip_cli::test::migrate_run" = true
 "slip_cli::test::relocate_render_verify" = true
 "slip_cli::test::rename" = true
@@ -40,6 +44,32 @@ kiln = 435.0
 # Tests of split binaries heavy enough to place by name (at least 10 s of
 # CPU); the others share what is left of their binary's seconds.
 [tests]
+"slip_cli::test::acceptance_real::case::p34" = 10.8
+"slip_cli::test::acceptance_real::case::p34d" = 15.0
+"slip_cli::test::acceptance_real::case::p34f" = 10.7
+"slip_cli::test::acceptance_real::case::p34g" = 17.2
+"slip_cli::test::acceptance_real::case::p39" = 52.4
+"slip_cli::test::acceptance_real::case::p39b" = 10.6
+"slip_cli::test::acceptance_real::case::p39c" = 39.5
+"slip_cli::test::acceptance_real::case::p41" = 52.1
+"slip_cli::test::acceptance_real::case::p41b" = 47.4
+"slip_cli::test::acceptance_real::case::p41c" = 50.6
+"slip_cli::test::acceptance_real::case::p43e" = 52.7
+"slip_cli::test::acceptance_real::case::p43f" = 97.2
+"slip_cli::test::acceptance_real::case::p43g" = 103.0
+"slip_cli::test::acceptance_real::case::p45g" = 52.2
+"slip_cli::test::acceptance_real::case::p47" = 15.4
+"slip_cli::test::acceptance_real::case::p47b" = 16.0
+"slip_cli::test::acceptance_real::case::p47c" = 13.1
+"slip_cli::test::acceptance_real::case::p47d" = 12.6
+"slip_cli::test::acceptance_real::case::p47e" = 12.8
+"slip_cli::test::acceptance_real::case::p47f" = 14.4
+"slip_cli::test::acceptance_real::case::p51" = 48.2
+"slip_cli::test::acceptance_real::case::p51b" = 46.3
+"slip_cli::test::acceptance_real::case::p70b" = 45.2
+"slip_cli::test::acceptance_real::case::p70c" = 55.4
+"slip_cli::test::acceptance_real::case::p71b" = 41.4
+"slip_cli::test::acceptance_real::case::p72d" = 43.0
 "slip_cli::test::migrate_run::alias_holds::a_friend_in_a_macro_body_moves_with_the_specialization_that_the_body_names" = 10.2
 "slip_cli::test::migrate_run::alias_holds::a_friend_of_a_specialization_whose_name_is_not_respelled_stays_with_it" = 21.0
 "slip_cli::test::migrate_run::alias_holds::a_friend_that_an_opening_declares_too_stays_on_one_side_with_the_specialization" = 29.5
@@ -323,6 +353,7 @@ kiln = 435.0
 "slip_cdb::test::split" = 0.1
 "slip_cli::bin::slip" = 0.1
 "slip_cli::lib::slip_cli" = 5.4
+"slip_cli::test::acceptance_real" = 1089.6
 "slip_cli::test::args" = 0.1
 "slip_cli::test::census" = 45.4
 "slip_cli::test::census_objects" = 1.0
