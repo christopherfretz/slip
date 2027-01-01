@@ -2217,6 +2217,34 @@ mod tests {
         assert_eq!(holds(&ask("o", "m", &["n::X", "m::X"])), [false, false]);
     }
 
+    /// WP-1132. Two places are never one, also where the keys and the text are equal, and a key
+    /// that this reader is not asked for is none of its own.
+    #[test]
+    fn wp1132_the_keys_beside_one_are_those_of_its_own_place() {
+        let ob = |file: &str, lo, hi, key| Obligation {
+            file: file.as_bytes().to_vec(),
+            lo,
+            hi,
+            key: Digest([key; 32]),
+        };
+        let asked = [
+            ob("a", 1, 2, 1),
+            ob("a", 1, 2, 2),
+            ob("a", 1, 2, 3),
+            ob("a", 1, 2, 4),
+            ob("a", 1, 3, 5),
+            ob("a", 2, 3, 6),
+            ob("b", 2, 3, 7),
+        ];
+        let role = Some(Requirement::Role(Role::Type));
+        let needs = [role, None, role, Some(Requirement::DefinitionCandidates), role, role, role];
+        let keys = |at| -> Vec<u8> {
+            beside(&asked, &needs, at).into_iter().map(|key| key.0[0]).collect()
+        };
+        assert_eq!([0, 2].map(keys), [vec![3], vec![1]]);
+        assert!([4, 5, 6].into_iter().all(|at| keys(at).is_empty()));
+    }
+
     /// WP-1132. Every reading of a dependent name has the set of candidates.
     #[test]
     fn wp1132_a_set_of_candidates_is_that_of_every_reading() {

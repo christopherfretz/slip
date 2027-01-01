@@ -152,9 +152,11 @@ fn with_spellings(
     held: &[u64],
     failed: &[(u64, Option<Digest>)],
 ) -> Shard {
+    // Neighbours are one span.
+    let runs = held.chunk_by(|a, b| a + 1 == *b);
     shard.spellings = Some(Spellings {
         seen,
-        held: held.iter().map(|&first| Span { first, count: 1 }).collect(),
+        held: runs.map(|run| Span { first: run[0], count: run.len() as u64 }).collect(),
         failed: failed
             .iter()
             .map(|&(index, found)| Failed { index, found, name: "name".to_owned() })
