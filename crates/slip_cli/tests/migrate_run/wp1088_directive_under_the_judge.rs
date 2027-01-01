@@ -648,9 +648,13 @@ fn limit_wp1088_a_use_that_has_no_other_text_is_refused_at_every_limit() {
         for rounds in ["1", "8"] {
             let files = [ONLY_WIDGET, ("res.h", res.as_str())];
             let tag = format!("no-text-{}", kind.0);
-            let line = if kind.0 == "concept" { 6 } else { 7 };
-            let want: [Item; 1] = [(["proof", "Changed", "gap"], "m.cpp", line)];
-            refused(&tag, &files, &main, (rounds, 1), &want);
+            let concept: [Item; 3] = [
+                (["proof", "DerivedChanged", "gap"], "m.cpp", 6),
+                (["proof", "Changed", "gap"], "m.cpp", 6),
+                (["proof", "Changed", "gap"], "m.cpp", 7),
+            ];
+            let want = if kind.0 == "concept" { &concept[..] } else { &concept[2..] };
+            refused(&tag, &files, &main, (rounds, 1), want);
         }
     }
 }
