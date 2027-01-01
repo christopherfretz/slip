@@ -3,7 +3,8 @@
 //! used to keep each such directive, since a lookup could find a resident through the new
 //! one. Where no part of the old root stays declared for a reader, that image does not
 //! parse. There the first image now has the new directive, and the digest judges what a
-//! resident changes. Where a part stays, the directive is kept as written, as before.
+//! resident changes. Where a reader shows the plan a part that stays, the directive is kept
+//! as written, as before.
 use super::conflict_list::{at, items, what};
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
@@ -680,4 +681,50 @@ fn limit_wp1088_an_opening_with_nothing_in_it_does_not_keep_the_directive() {
         assert_eq!(written(&run, "m.cpp"), [line], "{}", run.patch);
         same_value("c++23", &run.root, &run.summary, 0);
     }
+}
+
+/// Known limit. A read-only header declares in `legacy` only `body`, for which the plan has
+/// no member row. So nothing shows it that a kept directive would parse: the directive is
+/// retargeted, the resident comes into view for the call in the instantiation, and the
+/// reader is refused at a limit of 1. At a limit of 3 the last image has the directive as
+/// written and the class without its path, so it does not parse. Nothing is published.
+fn not_shown_to_the_plan(tag: &str, body: &str) {
+    let main = "#include \"dep/x.h\"
+#include \"lib.h\"
+#include \"res.h\"
+int pick(long) { return 1; }
+using namespace legacy;
+template<class T> int call(T t) { return pick(t); }
+int main() { Widget w{0}; return w.n + call(1) - 1; }
+";
+    let dep = format!("#pragma once\n{body}\n");
+    let files = [ONLY_WIDGET, ("dep/x.h", dep.as_str()), PICK_RES];
+    let tag = format!("not-shown-{tag}");
+    let want: [Item; 1] = [(["proof", "digest_different", "gap"], "m.cpp", 6)];
+    refused(&tag, &files, main, ("1", 1), &want);
+    let want: [Item; 1] = [(["spelling", "sema_unknown_typename", "gap"], "m.cpp", 7)];
+    refused(&tag, &files, main, ("3", 2), &want);
+}
+
+#[test]
+fn limit_wp1088_a_using_declaration_alone_does_not_keep_the_directive() {
+    let body = "namespace real { struct Old {}; }\nnamespace legacy { using real::Old; }";
+    not_shown_to_the_plan("using-declaration", body);
+}
+
+#[test]
+fn limit_wp1088_a_namespace_alias_alone_does_not_keep_the_directive() {
+    let body = "namespace outer {}\nnamespace legacy { namespace fs = ::outer; }";
+    not_shown_to_the_plan("namespace-alias", body);
+}
+
+#[test]
+fn limit_wp1088_a_using_directive_alone_does_not_keep_the_directive() {
+    let body = "namespace real {}\nnamespace legacy { using namespace real; }";
+    not_shown_to_the_plan("using-directive", body);
+}
+
+#[test]
+fn limit_wp1088_a_static_assert_alone_does_not_keep_the_directive() {
+    not_shown_to_the_plan("static-assert", "namespace legacy { static_assert(true); }");
 }
