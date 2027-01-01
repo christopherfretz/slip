@@ -396,12 +396,13 @@ const OLD_H: (&str, &str) = (
 );
 
 /// `main` is published at judgment 1 with its directive as written and the value 0.
-fn kept(tag: &str, main: &str, files: &[(&str, &str)], steps: &str, line: (&str, &str)) {
+fn kept(tag: &str, main: &str, files: &[(&str, &str)], steps: &str, line: (&str, &str)) -> Run {
     let run = published(tag, main, files, steps, 1);
     let (from, to) = line;
     assert_eq!(main.matches(from).count(), 1, "{tag}");
     let changed = main.lines().find(|l| l.contains(from)).unwrap().replace(from, to);
     assert_eq!(written(&run, "m.cpp"), [changed.as_str()], "{tag}: {}", run.patch);
+    run
 }
 
 const WIDGET: (&str, &str) = ("Widget w{", "::acme::Widget w{");
@@ -475,8 +476,10 @@ fn wp1088_a_directive_beside_a_read_only_part_is_kept() {
     kept("kept-read-only", &main, &[ONLY_WIDGET, OLD, PICK_RES], "", WIDGET);
 }
 
-/// The part that stays is declared after the directive, and an opening with nothing in it
-/// before. Without a resident this is the refusal `refuse_visibility`.
+/// The part that stays is declared after the directive, an opening with nothing in it
+/// before, and only what moves is found through the directive. With an empty destination
+/// the directive is refused (`refuse_visibility`), which the report names as an unknown
+/// visibility. Beside a resident it is kept, so the report has nothing of the kind.
 #[test]
 fn wp1088_a_directive_before_a_stayer_is_kept_beside_a_resident() {
     let main = "#include \"dep/opened.h\"
@@ -486,10 +489,15 @@ int pick(long) { return 1; }
 using namespace legacy;
 #include \"dep/old.h\"
 template<class T> int call(T t) { return pick(t); }
-int main() { Old o{0}; Widget w{0}; return w.n + o.o + call(1) - 1; }
+int main() { legacy::Old o{0}; Widget w{0}; return w.n + o.o + call(1) - 1; }
 ";
     let opened = ("dep/opened.h", "#pragma once\nnamespace legacy {}\n");
-    kept("kept-before", main, &[ONLY_WIDGET, OLD, opened, PICK_RES], "", WIDGET);
+    let empty = ("res.h", "#pragma once\n");
+    for (tag, res, refused) in [("kept-before", PICK_RES, false), ("refused-before", empty, true)] {
+        let run = kept(tag, main, &[ONLY_WIDGET, OLD, opened, res], "", WIDGET);
+        let named = format!("{:?}", run.summary).contains("directive_visibility_unknown");
+        assert_eq!(named, refused, "{tag}: {:?}", run.summary);
+    }
 }
 
 /// Nothing is found through the directive, and the part that stays is declared after it.
