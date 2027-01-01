@@ -3157,3 +3157,6 @@ mod wp1089_argument_held_across_readers;
 
 #[path = "migrate_run/wp1091_a_list_per_judgment.rs"]
 mod wp1091_a_list_per_judgment;
+
+#[path = "migrate_run/wp1105_names_in_a_macro_body.rs"]
+mod wp1105_names_in_a_macro_body;

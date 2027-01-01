@@ -41,7 +41,8 @@
 //!   `directive_use`, `record_gap`), and each stringized one beside a
 //!   delivered row (else `stringized_only`). A class D landing refuses
 //!   `macro_body` (cause `declarative`). In the judged search a whole name
-//!   whose one cause is `use_unrecorded` is written (WP-897, [`offered`]).
+//!   whose one cause is `use_unrecorded` is written (WP-897, [`offered`]), and
+//!   so is a base class, which declares nothing (WP-1105).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
 //!   `not_plain` when it is a whole expansion; a name in a read-only file is
@@ -701,8 +702,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         // Tier 2: what each landing is, Kiln's fates say when
                         // the site is written (`combine_landings`); a declarative
                         // name in a replacement list needs Kiln's placement
-                        // certificates per landing (KM-3).
-                        guard = (row.class == RowClass::D && !checked_using)
+                        // certificates per landing (KM-3). A base is looked up and
+                        // declares nothing: the judged search proposes it (WP-1105).
+                        let judged_base = builder.judged
+                            && ast.written_refs.get(row.terminal).role == RefRole::Base;
+                        guard = (row.class == RowClass::D && !checked_using && !judged_base)
                             .then_some(Guard { reason: Reason::MacroBody, cause: "declarative" });
                     }
                     if argument || body.is_some() {
@@ -934,6 +938,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && let Err(why) = planned
                                 && let Some(write) =
                                     spell::body_rooted(&ask, keys, (view_side, view), why)
+                                        .or_else(|| spell::body_qualifier(&ask, keys, why))
                             {
                                 planned = Ok(spell::Spelled::Replace(write));
                             }
@@ -1221,7 +1226,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                                 keys,
                                                 (target_side, view),
                                                 why,
-                                            ) =>
+                                            )
+                                            .or_else(|| spell::body_qualifier(&ask, keys, why)) =>
                                     {
                                         Ok(spell::Spelled::Replace(write))
                                     }
