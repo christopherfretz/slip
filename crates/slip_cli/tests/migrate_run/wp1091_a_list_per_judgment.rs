@@ -511,7 +511,7 @@ inline int b() {{ char c = 0; return legacy::pick(c); }}
     );
     let root = test_root("wp1099-passes");
     let options = ["--judge-rounds", "5", "--back-out", "--passes", "2"];
-    stopped(&root, &header, 60, &options, 5);
+    stopped(&root, &header, 30, &options, 5);
     let log = text(&root, "run.log");
     assert_eq!(of_judgments(&root), first(5), "{log}");
     assert_eq!(get_u64(&list(&root, "conflicts.judgment-5.json"), "of_judgment"), Some(5));
