@@ -113,6 +113,45 @@ fn note_root(roots: &mut BTreeMap<(PP, Vec<MP>), Option<PP>>, r: (PP, Vec<MP>), 
     }
 }
 
+/// §5.3, one entity in two forms (WP-1101): the two claims of a site that are
+/// one edit, and that edit's pieces. By the rule's words: two `replace` claims
+/// are all that is asked of the site beside `keep` and `unresolved`, they name
+/// the same subjects, at least one, and piece by piece they are equal or one
+/// literal and one spelled of the same bytes; the edit has the spelled one.
+#[allow(clippy::type_complexity)]
+fn two_forms(
+    keys: &BTreeMap<(Stance, Vec<MP>), Joined>,
+    selected: &BTreeSet<Digest>,
+) -> Option<([Vec<MP>; 2], Vec<MP>)> {
+    let mut replaces = Vec::new();
+    for ((stance, pieces), j) in keys {
+        if !matches!(stance, Stance::Replace | Stance::Refuse) {
+            continue;
+        }
+        let s = j.subjects.iter().filter(|x| selected.contains(x)).count();
+        if s == 0 && !j.subjects.is_empty() {
+            continue;
+        }
+        if *stance == Stance::Refuse || s < j.subjects.len() {
+            return None;
+        }
+        replaces.push((pieces, &j.subjects));
+    }
+    let [(a, sa), (b, sb)] = replaces[..] else { return None };
+    if sa.is_empty() || sa != sb || a.len() != b.len() {
+        return None;
+    }
+    let mut pieces = Vec::new();
+    for i in 0..a.len() {
+        pieces.push(match (&a[i], &b[i]) {
+            (x, y) if x == y => x.clone(),
+            (MP::L(t), MP::S(k, u)) | (MP::S(k, u), MP::L(t)) if t == u => MP::S(*k, u.clone()),
+            _ => return None,
+        });
+    }
+    Some(([a.clone(), b.clone()], pieces))
+}
+
 /// Union-find by plain maps, least root.
 #[derive(Default)]
 struct Uf(BTreeMap<(PP, Vec<MP>), (PP, Vec<MP>)>);
@@ -381,6 +420,17 @@ pub fn reduce(
         }
     }
 
+    // §5.5: two observers that see one edit in two groups make one group.
+    for (site, keys) in &claims {
+        let Some(([a, b], _)) = two_forms(keys, &selected) else { continue };
+        if let (Some(a), Some(b)) = (uf.root(&(site.clone(), a)), uf.root(&(site.clone(), b)))
+            && a != b
+        {
+            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+            uf.0.insert(hi, lo);
+        }
+    }
+
     // §5.2's treatment and §5.4's table, site by site.
     let mut lives: Vec<Live> = Vec::new();
     let mut blocking: Vec<(PP, BTreeSet<usize>)> = Vec::new();
@@ -448,23 +498,38 @@ pub fn reduce(
         };
         let mut rejected = None;
         let mut live = None;
+        // The one edit of two forms: its pieces, its claim, and the form that
+        // is in a group, if one is.
+        let one = two_forms(keys, &selected).map(|(forms, pieces)| {
+            let mut j = Joined::default();
+            for k in &replace {
+                let x = &keys[k];
+                j.subjects.extend(x.subjects.iter().copied());
+                j.tiers |= x.tiers;
+                j.macro_site = least_macro(j.macro_site.take(), x.macro_site.clone());
+                j.notes.extend(x.notes.iter().cloned());
+                j.votes += x.votes;
+                j.obs.extend(x.obs.iter().copied());
+            }
+            let [a, b] = forms;
+            let form = if uf.root(&(site.clone(), a.clone())).is_some() { a } else { b };
+            (pieces, j, form)
+        });
+        if let Some((_, _, form)) = &one {
+            edit_keys = vec![form.clone()];
+        }
         if !mixed.is_empty() {
             rejected = Some((Cause::MixedSet, Reason::None, mac(&mixed), obs_of(&mixed)));
         } else if !refuse.is_empty() {
             let reason = refuse.iter().filter_map(|k| keys[k].reason).min().unwrap_or(Reason::None);
             rejected = Some((Cause::SiteRefused, reason, mac(&refuse), obs_of(&refuse)));
-        } else if replace.len() >= 2 {
+        } else if replace.len() >= 2 && one.is_none() {
             rejected = Some((Cause::Divergent, Reason::None, mac(&replace), obs_of(&replace)));
         } else if let Some(k) = replace.first() {
             if keep.is_empty() {
                 live = Some(k.clone());
             } else {
-                rejected = Some((
-                    Cause::Contested,
-                    Reason::None,
-                    keys[k].macro_site.clone(),
-                    obs_of(&keep),
-                ));
+                rejected = Some((Cause::Contested, Reason::None, mac(&replace), obs_of(&keep)));
             }
         }
         for pieces in &edit_keys {
@@ -515,16 +580,17 @@ pub fn reduce(
             });
         } else if let Some(k) = live {
             n_live += 1;
-            let mut j = keys[&k].clone();
+            let (pieces, mut j, form) =
+                one.unwrap_or_else(|| (k.1.clone(), keys[&k].clone(), k.1.clone()));
             j.notes = j.notes.into_iter().take(8).collect();
             lives.push(Live {
                 site: site.clone(),
-                pieces: k.1.clone(),
+                pieces,
                 j,
                 least_subject,
                 rejected: None,
                 gone: false,
-                id: (site.clone(), k.1.clone()),
+                id: (site.clone(), form),
             });
         } else if !keep.is_empty() {
             n_kept += 1;

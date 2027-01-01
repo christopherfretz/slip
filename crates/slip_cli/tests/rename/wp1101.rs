@@ -1,6 +1,7 @@
-//! `spec/landed/edits/WP-1101.md`, `spec/edits.md` §9.3: `friend class X;` is
-//! the first mention of `X` in one reader and names a declared `X` in another.
-//! It is one edit in both. Work package WP-1101.
+//! `spec/landed/edits/WP-1101.md`, `spec/edits.md` §5.3: `friend class X;` is
+//! the first mention of `X` in one reader, which writes the new name as a
+//! literal, and names a declared `X` in another, whose edit must denote the
+//! class. They are one edit, and it must denote the class. Work package WP-1101.
 //!
 //! In every program `@` marks a place where the renamed entity `n::X` is named:
 //! the tree is the text with `X` there, and what a rename must write is the text
@@ -107,7 +108,24 @@ const H: &str = "src/h.h";
 fn wp1101_a_friend_is_the_first_mention_in_one_reader() {
     let header = "namespace m {}\n\
          namespace n { struct S { class Bits { friend class @; int x; }; }; }\n";
-    rename("one", CLASS, &[(H, header), ALONE, AFTER]).verified().spellings(0);
+    // `a.cpp` has no reference at the line, and `b.cpp` answers for the edit.
+    rename("one", CLASS, &[(H, header), ALONE, AFTER]).verified().spellings(1);
+}
+
+/// One token of a list file is a friend that declares the class in one reader
+/// and the type of a member in the other, which does not read the header.
+#[test]
+fn wp1101_a_token_of_a_list_is_a_friend_in_one_reader() {
+    let list = ("src/list.def", "HANDLE(@)\n");
+    let header = "namespace m {}\nnamespace n { class @ {}; struct S {\n\
+         #define HANDLE(N) friend class N;\n#include \"list.def\"\n#undef HANDLE\n}; }\n";
+    let other = "namespace n { class @; struct T {\n\
+         #define HANDLE(N) N *p;\n#include \"list.def\"\n#undef HANDLE\n}; }\n";
+    rename("list", CLASS, &[list, (H, header), ALONE, ("src/b.cpp", other)]).verified();
+    // The same with no class before the friend: one reader declares the class
+    // by the token, and the other names it.
+    let header = header.replace("class @ {}; ", "");
+    rename("list-first", CLASS, &[list, (H, &header), ALONE, ("src/b.cpp", other)]).verified();
 }
 
 /// No reader has a reference at the line, so an edit that must denote the class
@@ -143,16 +161,16 @@ fn wp1101_a_friend_of_a_class_template() {
     let header = "#pragma once\nnamespace m {}\n\
          namespace n { template <class T> struct S { friend class @; T x; }; }\n";
     let after = "namespace n { class @; }\n#include \"h.h\"\nn::S<int> s;\n";
-    rename("template", CLASS, &[(H, header), ALONE, ("src/b.cpp", after)]).verified().spellings(0);
+    rename("template", CLASS, &[(H, header), ALONE, ("src/b.cpp", after)]).verified().spellings(1);
 }
 
-/// The friends that are the first mention in no reader keep the edit that must
-/// denote the class: a qualified one and one without a class-key.
+/// Every friend that names a declared class must denote it: one with a
+/// class-key, a qualified one and one without a class-key.
 #[test]
 fn wp1101_a_friend_that_declares_nothing_must_denote_the_class() {
     let header = "namespace m {}\nnamespace n { class @;\n\
          struct S { friend class @; friend class ::n::@; friend @; int x; }; }\n";
-    rename("others", CLASS, &[(H, header), ALONE, AFTER]).verified().spellings(2);
+    rename("others", CLASS, &[(H, header), ALONE, AFTER]).verified().spellings(3);
 }
 
 /// A friend function has a declaration at the line in every reader.
@@ -168,23 +186,17 @@ fn wp1101_a_friend_function_first_declared_by_its_friend_line() {
     rename("function-both", "function", &[(H, header), ALONE, second]).verified();
 }
 
-/// The same disagreement at a name that is no friend's: `class X *p;` declares
-/// `n::X` in one reader and refers to it in the other. The front end's entry of
-/// the reference has the role `type` and does not say that a class-key was
-/// written, so the two edits stay two.
+/// The same at a name that is no friend's: `class X *p;` declares `n::X` in one
+/// reader and refers to it in the other.
 #[test]
-fn gap_wp1101_an_elaborated_type_is_the_first_mention_in_one_reader() {
+fn wp1101_an_elaborated_type_is_the_first_mention_in_one_reader() {
     let header = "namespace m {}\nnamespace n { struct Bits { class @ *p; }; }\n";
-    let files = [(H, header), ALONE, AFTER];
-    let end = rename("elaborated", CLASS, &files);
-    assert!(end.out.has_line("refused divergent 1"), "{:?}", end.out);
-    assert!(end.out.has_line("state refused"), "{:?}", end.out);
-    end.unwritten();
-    // In no reader, and in both, it is one edit.
+    rename("elaborated", CLASS, &[(H, header), ALONE, AFTER]).verified().spellings(1);
+    // In both readers, and in none.
     let second = ("src/b.cpp", "#include \"h.h\"\nint y;\n");
-    rename("elaborated-both", CLASS, &[(H, header), ALONE, second]).verified();
+    rename("elaborated-both", CLASS, &[(H, header), ALONE, second]).verified().spellings(0);
     let header = "namespace m {}\nnamespace n { class @; struct Bits { class @ *p; }; }\n";
-    rename("elaborated-none", CLASS, &[(H, header), ALONE, AFTER]).verified();
+    rename("elaborated-none", CLASS, &[(H, header), ALONE, AFTER]).verified().spellings(1);
 }
 
 /// The friend of a class of another namespace is that namespace's `X`.
@@ -212,10 +224,10 @@ fn wp1101_a_friend_of_a_local_class_stays() {
     end.unwritten();
 }
 
-/// The edit of the line need not denote the class any more, and a new name that
-/// a member of the class around the friend takes is found by the comparison of
-/// the class: in a class, and in the pattern of a template that none
-/// instantiates.
+/// A new name that a member of the class around the friend takes: the edit does
+/// not denote the class in the reader that answers for it, and the comparison of
+/// the class around finds another friend in both. In a class, and in the pattern
+/// of a template that none instantiates.
 #[test]
 fn wp1101_a_friend_captured_by_a_member_is_refused() {
     for (name, head) in [("captured", ""), ("captured-template", "template <class T> ")] {

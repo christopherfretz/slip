@@ -223,6 +223,8 @@ pub(crate) struct Builder {
     /// group down.
     rejected_roots: BTreeMap<Digest, Option<RootBlame>>,
     roots: BTreeSet<Digest>,
+    /// The roots that a joined edit ties, one of each of its two forms.
+    one_group: Ties,
     /// Edits with no tie, and how many of them the table rejected.
     ungrouped: u64,
     ungrouped_rejected: u64,
@@ -353,7 +355,26 @@ impl Builder {
     /// The end of the stream.
     pub fn finish(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
         self.flush(cx)?;
-        self.flush_insert(cx)
+        self.flush_insert(cx)?;
+        self.join_groups();
+        Ok(())
+    }
+
+    /// The groups that hold one edit in two forms are one group (§5.5: two
+    /// observers that see one edit in different groups have made one).
+    fn join_groups(&mut self) {
+        let mut ties = std::mem::take(&mut self.one_group);
+        let mut root = |r: Digest| ties.find(&r).unwrap_or(r);
+        self.roots = self.roots.iter().map(|&r| root(r)).collect();
+        for (r, blame) in std::mem::take(&mut self.rejected_roots) {
+            note_root(&mut self.rejected_roots, root(r), blame);
+        }
+        for l in &mut self.live {
+            l.root = l.root.map(&mut root);
+        }
+        for l in &mut self.live_inserts {
+            l.root = l.root.map(&mut root);
+        }
     }
 
     /// The site whose claims have all been read: §5.2's treatment and
@@ -386,13 +407,25 @@ impl Builder {
                 if rejected_site {
                     note_root(&mut self.rejected_roots, r, Some(RootBlame::Replace(span)));
                 }
-            } else {
+            } else if !out.joined {
                 self.ungrouped += 1;
                 if rejected_site {
                     self.ungrouped_rejected += 1;
                 }
             }
-            live_root = root;
+            if let (Some(a), Some(b)) = (live_root, root)
+                && out.joined
+                && a != b
+            {
+                self.one_group.union(a, b);
+            }
+            live_root = root.or(live_root);
+        }
+        if out.joined && live_root.is_none() {
+            self.ungrouped += 1;
+            if rejected_site {
+                self.ungrouped_rejected += 1;
+            }
         }
         if !out.edits.is_empty() {
             copies.sort_unstable();
