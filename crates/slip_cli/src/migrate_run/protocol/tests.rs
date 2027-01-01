@@ -2149,9 +2149,9 @@ fn wp1110_a_round_that_makes_a_reader_worse_is_the_last() {
             assert_eq!(control.judgment.readers, (lab.oracle)(bits), "{tag}");
             assert_eq!((round.control, &round.accepted), (Some(control.id), &accepted), "{tag}");
             assert_eq!(out.failure_readers, control.rejected(), "{tag}");
-            let last = story(&out, &unit(0)).pop().unwrap();
+            let end = story(&out, &unit(0)).pop().unwrap();
             let declined = Decision::Declined("readers_worse");
-            assert_eq!(*last == declined, !kept, "{tag}: {last:?}");
+            assert_eq!(*end == declined, !kept, "{tag}: {end:?}");
         }
     }
 }
