@@ -802,6 +802,9 @@ fn wp1132_every_reading_of_a_reader_has_to_confirm_a_place() {
     assert_eq!(second(&[0, 1], &[]), [SiteAnswer::Confirmed]);
     assert_eq!(second(&[0], &[(1, Some(d(7)))]), [SiteAnswer::Refuted]);
     assert_eq!(second(&[1], &[(0, Some(d(7)))]), [SiteAnswer::Refuted]);
+    // Also where the other reading has no answer.
+    assert_eq!(second(&[], &[(1, Some(d(7)))]), [SiteAnswer::Refuted]);
+    assert_eq!(second(&[], &[(0, Some(d(7)))]), [SiteAnswer::Refuted]);
     assert_eq!(second(&[0], &[]), [SiteAnswer::Unobserved]);
     assert_eq!(second(&[1], &[]), [SiteAnswer::Unobserved]);
 }
