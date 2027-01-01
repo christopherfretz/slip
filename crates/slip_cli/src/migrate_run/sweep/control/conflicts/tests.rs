@@ -1487,6 +1487,16 @@ fn wp1127_the_rows_of_an_equal_digest_go_only_where_something_else_is_listed() {
     assert_eq!(listed(true, image), says("ownership", Some(1)));
     // The list has the finding of the reader where the digest is no judge.
     assert_eq!(listed(false, image), says("Changed ownership", None));
+    // A name that finds another entity can hold the image, also as a row of the class `proof`.
+    let finds: Change<'_> = &|of| {
+        of.but_for = None;
+        of.more_of = |m| {
+            of_merge(m);
+            m.found.push(Found { reader: READER, ..found(FOUND) });
+        };
+    };
+    let (kinds, rows) = listed(true, finds);
+    assert_eq!((kinds.contains("denotes_other"), rows), (true, Some(1)), "{kinds}");
     // Nothing else says why the image is refused.
     assert_eq!(listed(true, &|of| of.but_for = None), says("Changed", Some(0)));
     let (kinds, rows) = listed(true, &|of| of.more_of = of_spelling);
