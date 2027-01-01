@@ -1,6 +1,6 @@
 //! WP-950, `spec/landed/migrate/WP-950.md`: a redefinition is a conflict by equal
 //! keys, and a run that stops on one plans again to list what it hides.
-use super::conflict_list::{STANDARDS, at, entities, id, items, strings};
+use super::conflict_list::{STANDARDS, at, entities, id, is_reason_after, items, strings};
 use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
@@ -142,7 +142,9 @@ fn wp950_a_cause_behind_a_collision_is_seen_past_it() {
                 fs::remove_dir_all(root.join("store")).unwrap();
             }
             let (list, _) = listed(&root, HIDDEN, &[("dep/neu.h", HIDES)], standard, &more);
-            let [t, pick] = items(&list) else { panic!("{list:?}") };
+            let [t, pick, beside] = items(&list) else { panic!("{list:?}") };
+            is_reason_after(beside, pick);
+            assert_eq!(seen_past(beside), [id(t)]);
             assert_eq!(of(t), REDEFINED);
             assert_eq!(of(pick), ["collision/binding", "denotes_other", "open"]);
             assert_eq!((seen_past(t), seen_past(pick)), (vec![], vec![id(t)]));

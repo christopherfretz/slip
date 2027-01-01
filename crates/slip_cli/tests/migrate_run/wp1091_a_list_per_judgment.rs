@@ -1,7 +1,7 @@
 //! WP-1091 (`spec/landed/migrate/WP-1091.md`). A run writes the list of causes after each
 //! judgment, so that one that is stopped leaves that of its last judgment. Nothing that is
 //! judged or published depends on it.
-use super::conflict_list::{id, items, readers, strings, what};
+use super::conflict_list::{alone_with_reason, id, items, readers, strings, what};
 use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
@@ -142,9 +142,9 @@ fn wp1091_a_judgment_leaves_its_list() {
     let judged = ran.list("conflicts.judgment-1.json");
     assert_eq!(get_u64(&judged, "of_judgment"), Some(1), "{judged:?}");
     assert_eq!(get_str(&judged, "search"), Some("went_on"), "{judged:?}");
-    let [item] = items(&judged) else { panic!("{judged:?}") };
+    let item = alone_with_reason(&judged);
     assert_eq!(what(item), ["collision/binding", "denotes_other", "conflict", "refused"]);
-    assert_eq!(mains(&judged), [["b.cpp"]]);
+    assert_eq!(mains(&judged), [["b.cpp"]; 2]);
     let words = text(&root, "conflicts.judgment-1.txt");
     assert!(words.contains("the list of judgment 1, after which the search went on\n"), "{words}");
 
@@ -177,7 +177,8 @@ fn wp1091_each_judgment_has_its_own_list() {
     assert_eq!([&one, &two].map(|list| get_u64(list, "of_judgment")), [Some(1), Some(2)]);
     let named = |list: &Value| mains(list).concat().join(" ");
     assert!(named(&one).contains("m.cpp") && named(&one).contains("b.cpp"), "{one:?}");
-    assert_eq!(named(&two), "b.cpp", "{two:?}");
+    alone_with_reason(&two);
+    assert_eq!(named(&two), "b.cpp b.cpp", "{two:?}");
     let accepted = |list| get_u64(get_field(list, "readers").unwrap(), "accepted");
     assert_eq!([&one, &two].map(accepted), [Some(0), Some(1)]);
 }

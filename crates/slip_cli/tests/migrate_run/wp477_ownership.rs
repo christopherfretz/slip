@@ -156,7 +156,8 @@ fn wp477_distinct_overloads_move_unless_the_call_changes_target() {
     assert!(patch.contains("+namespace acme { inline int hook"));
     assert_eq!(
         refused("int", include, &b("1"), dependency, header, None),
-        ["denotes_other b.cpp:3"]
+        // The function is live in one of the images alone (WP-1092).
+        ["denotes_other b.cpp:3", "digest_unknown hook.h:1"]
     );
 }
 

@@ -1,8 +1,8 @@
 //! WP-951, `spec/landed/migrate/WP-951.md`: what the list of causes says can be
 //! done about each of them.
 use super::conflict_list::{
-    PICK, T_H, TAKEN, at, entities, id, items, judged, judged_with, record_kinds, run_with,
-    strings, what,
+    PICK, T_H, TAKEN, alone_with_reason, at, entities, id, is_reason_beside, items, judged,
+    judged_with, record_kinds, run_with, strings, what,
 };
 use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
@@ -50,7 +50,7 @@ fn wp951_a_collision_is_resolved_by_a_rename_or_a_stay() {
     let root = test_root("wp951 it's");
     let files = [("dep/neu.h", PICK)];
     let (list, _) = judged_with(&root, MAIN, POLICY, &files, ("c++17", "1"));
-    let [item] = items(&list) else { panic!("{list:?}") };
+    let item = alone_with_reason(&list);
     assert_eq!(what(item)[0], "collision/binding");
     let expected = [[Some("rename"), Some(RENAME), None], [Some("stay"), Some(STAY), None]];
     assert_eq!(steps(item), expected);
@@ -90,7 +90,7 @@ fn wp951_the_stay_line_of_a_collision_ends_it() {
     for standard in ["c++17", "c++23"] {
         let root = test_root(&format!("wp951-stay-{standard}"));
         let (list, _) = judged(&root, &main, &files, (standard, "1"));
-        let [item] = items(&list) else { panic!("{list:?}") };
+        let item = alone_with_reason(&list);
         let all = steps(item);
         let stay = all.iter().find(|step| step[0] == Some("stay")).unwrap()[1].unwrap();
         let (code, summary, out) = run_with(&root, &main, stay, &files, (standard, "1"));
@@ -106,7 +106,7 @@ fn wp951_the_stay_line_of_a_collision_ends_it() {
 fn wp951_a_rename_comes_first_where_a_reader_is_later_than_cxx17() {
     let root = test_root("wp951-fresh");
     let (list, _) = judged(&root, MAIN, &[("dep/neu.h", PICK)], ("c++23", "1"));
-    let [item] = items(&list) else { panic!("{list:?}") };
+    let item = alone_with_reason(&list);
     let expected = [[Some("rename"), Some(RENAME), None], [Some("stay"), Some(STAY), None]];
     assert_eq!(steps(item), expected);
     assert!(rows(&list, "tool_gaps").is_empty());
@@ -185,7 +185,7 @@ fn wp951_a_proposed_name_is_free_in_both_namespaces() {
     ] {
         let root = test_root(&format!("wp951-free-{tag}"));
         let (list, _) = judged(&root, main, &[("dep/neu.h", &dep)], ("c++17", "1"));
-        let [item] = items(&list) else { panic!("{list:?}") };
+        let item = alone_with_reason(&list);
         let line = name.map(|name| format!("rename old::pick {name} function"));
         let rename = line.as_deref().map(|line| [Some("rename"), Some(line), None]);
         let expected: Vec<_> =
@@ -271,8 +271,19 @@ fn wp951_each_step_of_a_collision_removes_it() {
         let (list, _) = judged(&root, &main, &files, ("c++17", "1"));
         // What the records say of a using-declaration, with the same entity, is in the item
         // of the digest (WP-1084).
-        let count = if tag == "used" { 2 } else { 1 };
-        assert_eq!(items(&list).len(), count, "{tag}: {list:?}");
+        // That a function is live in one image alone is one of the others (WP-1092).
+        assert_eq!(items(&list).len(), 2, "{tag}: {list:?}");
+        match tag {
+            "used" => {}
+            // The item of the reason has no step here.
+            "template" => {
+                let [item, beside] = items(&list) else { panic!("{list:?}") };
+                is_reason_beside(beside, item);
+                assert!(steps(beside).is_empty(), "{beside:?}");
+                assert_eq!(get_str(beside, "step"), Some("none, a gap of the tool (digest)"));
+            }
+            _ => assert_eq!(id(alone_with_reason(&list)), id(&items(&list)[0])),
+        }
         let used: Vec<_> = items(&list).iter().skip(1).flat_map(record_kinds).collect();
         assert_eq!(used, ["Added", "Added", "Removed"][..if tag == "used" { 3 } else { 0 }]);
         let item = &items(&list)[0];
@@ -449,7 +460,7 @@ fn wp951_no_rename_where_an_overload_of_the_name_is_read_only() {
     let root = test_root("wp951-foreign-old");
     let files = [("dep/neu.h", PICK), ("dep/old.h", more)];
     let (list, _) = judged(&root, &main, &files, ("c++17", "1"));
-    let [item] = items(&list) else { panic!("{list:?}") };
+    let item = alone_with_reason(&list);
     assert_eq!(steps(item), [[Some("stay"), Some(STAY), None]]);
     assert_eq!(file(&root, "steps.proposed"), format!("{STAY}\n"));
 
@@ -459,7 +470,7 @@ fn wp951_no_rename_where_an_overload_of_the_name_is_read_only() {
     let root = test_root("wp951-foreign-neu");
     let files = [("neu.h", PICK), ("dep/neu2.h", more)];
     let (list, _) = judged(&root, &main, &files, ("c++17", "1"));
-    let [item] = items(&list) else { panic!("{list:?}") };
+    let item = alone_with_reason(&list);
     let expected = [[Some("rename"), Some(RENAME), None], [Some("stay"), Some(STAY), None]];
     assert_eq!(steps(item), expected);
     each_command_runs(&root, item, &["m.cpp", "neu.h"]);
@@ -470,7 +481,7 @@ fn wp951_both_owned_sides_have_a_rename_the_movers_first() {
     let root = test_root("wp951-both");
     let main = MAIN.replace("dep/neu.h", "neu.h");
     let (list, _) = judged(&root, &main, &[("neu.h", PICK)], ("c++17", "1"));
-    let [item] = items(&list) else { panic!("{list:?}") };
+    let item = alone_with_reason(&list);
     let there = Some("rename neu::pick pick_old function");
     let expected = [
         [Some("rename"), Some(RENAME), None],
@@ -504,7 +515,7 @@ fn wp951_a_rename_comes_first_beside_one_cxx20_reader() {
     let (code, said, _) = run_to_end(&root, "40", MAIN, "", &files, parse, later);
     assert_eq!(code, 1, "{said}");
     let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
-    let [item] = items(&list) else { panic!("{list:?}") };
+    let item = alone_with_reason(&list);
     let expected = [[Some("rename"), Some(RENAME), None], [Some("stay"), Some(STAY), None]];
     assert_eq!(steps(item), expected);
     assert!(rows(&list, "tool_gaps").is_empty());
@@ -514,7 +525,7 @@ fn wp951_a_rename_comes_first_beside_one_cxx20_reader() {
 fn first_step(tag: &str, main: &str, dep: &[(&str, &str)]) -> String {
     let root = test_root(&format!("wp951-name-{tag}"));
     let (list, _) = judged(&root, main, dep, ("c++17", "1"));
-    let [item] = items(&list) else { panic!("{tag}: {list:?}") };
+    let item = alone_with_reason(&list);
     each_command_runs(&root, item, &["m.cpp"]);
     steps(item)[0][1].unwrap().to_owned()
 }
@@ -572,7 +583,7 @@ fn limit_wp951_a_proposed_name_can_be_a_macro_or_an_empty_read_only_namespace() 
         let root = test_root(&format!("wp951-limit-{tag}"));
         let there = format!("{PICK}{more}");
         let (list, _) = judged(&root, MAIN, &[("dep/neu.h", &there)], ("c++17", "1"));
-        let [item] = items(&list) else { panic!("{tag}: {list:?}") };
+        let item = alone_with_reason(&list);
         assert_eq!(steps(item)[0][1], Some(RENAME), "{tag}");
         let command = get_str(&rows(item, "resolutions")[0], "command").unwrap();
         let (code, said) = shell(&root, command);
@@ -607,7 +618,7 @@ fn limit_wp951_a_printed_rename_can_be_refused_for_a_use_of_the_name() {
     ] {
         let root = test_root(&format!("wp951-limit-use-{tag}"));
         let (list, _) = judged(&root, main, files, ("c++17", "1"));
-        let [item] = items(&list) else { panic!("{tag}: {list:?}") };
+        let item = alone_with_reason(&list);
         let step = rows(item, "resolutions").iter().find(|r| get_str(r, "line") == Some(line));
         let command = step.and_then(|r| get_str(r, "command")).unwrap();
         let (code, said) = shell(&root, command);
