@@ -45,6 +45,9 @@ pub struct Physical {
     pub tags: ByExtent<BTreeSet<Digest>>,
     /// Each using-directive extent maps to its nomination and content key.
     pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
+    /// The nominations of those: true if the directive is in a block for every reader
+    /// (WP-1076). There it is no unit. One file can be read in a block and outside of one.
+    pub in_block: BTreeMap<Range, bool>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     /// Qualified references by exact pre-image claim extent. The name
@@ -529,12 +532,11 @@ impl Physical {
             for _ in 0..d.count()? {
                 let path = d.bytes()?.to_vec();
                 let extent = (d.uv()?, d.uv()?);
-                self.directives.entry(path).or_default().entry(extent).or_default().insert((
-                    d.uv()?,
-                    d.uv()?,
-                    d.digest()?,
-                    d.bool()?,
-                ));
+                let (lo, hi, key, guard) = (d.uv()?, d.uv()?, d.digest()?, d.bool()?);
+                let name = Range { path: path.clone(), lo, hi };
+                *self.in_block.entry(name).or_insert(true) &= d.bool()?;
+                let rows = self.directives.entry(path).or_default().entry(extent).or_default();
+                rows.insert((lo, hi, key, guard));
             }
         }
         if d.remaining() != 0 {
@@ -747,12 +749,31 @@ fn wp500_written_empty_directives_and_no_friends_roundtrip() {
     assert!(table.friend_writers.is_empty());
 }
 
+/// WP-1076: the row of a directive in a block is one like any other, and says that it is. For
+/// one that another reader has at namespace scope the answer is no, whoever comes first.
+#[test]
+fn wp1076_a_written_directive_says_whether_it_is_in_a_block() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(6);
+    let rows = [(0, false), (30, true), (60, true), (60, false), (90, false), (90, true)];
+    for (lo, block) in rows {
+        survey.bytes(b"file").uv(lo).uv(lo + 23).uv(lo + 16).uv(lo + 22);
+        survey.digest(&Digest([1; 32])).bool(false).bool(block);
+    }
+    let mut table = Physical::default();
+    table.add_written(survey.as_bytes()).unwrap();
+    let extents: Vec<_> = table.directives[&b"file"[..]].keys().copied().collect();
+    assert_eq!(extents, [(0, 23), (30, 53), (60, 83), (90, 113)]);
+    let in_block: Vec<_> = table.in_block.iter().map(|(name, block)| (name.lo, *block)).collect();
+    assert_eq!(in_block, [(16, false), (46, true), (76, false), (106, false)]);
+}
+
 #[test]
 fn wp500_written_rejects_partial_directive_and_friend_tails() {
     let mut survey = slip_model::wire::Encoder::new();
     survey.count(0).count(1).bytes(b"file").uv(0).uv(23).uv(16).uv(22).digest(&Digest([1; 32]));
     assert!(Physical::default().add_written(survey.as_bytes()).is_err());
-    survey.bool(true).count(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
+    survey.bool(true).bool(false).count(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
     let mut bytes = survey.into_bytes();
     Physical::default().add_written(&bytes).unwrap();
     bytes.pop();
@@ -796,7 +817,7 @@ fn wp511_written_rejects_a_cut_another_list_and_the_order_without_friends() {
     let mut survey = slip_model::wire::Encoder::new();
     survey.count(1).bytes(b"file").uv(1).uv(9).uv(0).uv(0).bool(false);
     let declarations = survey.as_bytes().len();
-    survey.count(1).bytes(b"file").uv(1).uv(9).uv(2).uv(3).digest(&entity).bool(true);
+    survey.count(1).bytes(b"file").uv(1).uv(9).uv(2).uv(3).digest(&entity).bool(true).bool(false);
     let directives = survey.as_bytes().len();
     // Old spellings in the place of the friends.
     let mut third = survey.as_bytes().to_vec();

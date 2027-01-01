@@ -23,10 +23,16 @@ pub(super) type Step = (Delta, Site, Rung);
 /// Whether `at` is the target of a written using-directive, or the slot
 /// after its semicolon where a pair writes the companion directive. A wrap
 /// can open at the same offset, in a slot of its own.
+///
+/// Not the target of one that is in a block for every reader: no record names that
+/// directive, so what its name finds is an answer, as for any other name (WP-1076).
 pub(in super::super) fn directive(table: &Physical, at: &Site) -> bool {
     let (Site::Range(Range { path, .. }) | Site::Insert(Insertion { path, .. })) = at;
     table.directives.get(path).is_some_and(|rows| match at {
-        Site::Range(r) => rows.values().flatten().any(|d| (d.0, d.1) == (r.lo, r.hi)),
+        Site::Range(r) => {
+            table.in_block.get(r) != Some(&true)
+                && rows.values().flatten().any(|d| (d.0, d.1) == (r.lo, r.hi))
+        }
         Site::Insert(i) => {
             (i.side, i.rank) == PAIR_ORDER && rows.keys().any(|&(_, end)| end == i.at)
         }
