@@ -249,8 +249,9 @@ impl Judged<'_> {
     /// spellings, and a command can name a directory from its own.
     fn in_real_files(&self, reader: &Digest, said: &Digested) -> Digested {
         let mut said = said.clone();
+        let Some(directory) = self.directory(reader) else { return said };
         for row in &mut said.rows {
-            if let Some(path) = self.real_file(reader, &row.file) {
+            if let Some(path) = real_file(directory, &row.file) {
                 row.file = path;
             }
         }

@@ -1223,6 +1223,13 @@ fn covers(site: &Site, path: &[u8], at: u64) -> bool {
     file == path && (lo == at || (lo..hi).contains(&at))
 }
 
+/// The real path of `file`, which a command that runs in `directory` names so.
+fn real_file(directory: &Path, file: &[u8]) -> Option<Vec<u8>> {
+    let path = directory.join(OsStr::from_bytes(file));
+    let path = slip_spelling::real_path(&path).ok().filter(|_| !file.is_empty())?;
+    Some(path.into_os_string().into_vec())
+}
+
 impl Judged<'_> {
     fn listed_unit(&self, unit: &Digest) -> bool {
         self.image.1.contains(unit) || self.owned.contains(unit)
@@ -1447,14 +1454,11 @@ impl Judged<'_> {
         Ok(texts.and_then(|(rows, said, _)| self.of_name_text(reader, rows, said)))
     }
 
-    /// The real path of `file`, which a row of `reader`'s digest has. The front end names a
-    /// file as the command does, and commands differ in that.
-    fn real_file(&self, reader: &Digest, file: &[u8]) -> Option<Vec<u8>> {
+    /// The directory in which the command of `reader` runs. The front end names a file as the
+    /// command does, and commands differ in that.
+    fn directory(&self, reader: &Digest) -> Option<&Path> {
         let observer = self.basis.selected.iter().find(|o| o.id == *reader)?;
-        let directory = Path::new(OsStr::from_bytes(&observer.command.directory));
-        let path = directory.join(OsStr::from_bytes(file));
-        let path = slip_spelling::real_path(&path).ok().filter(|_| !file.is_empty())?;
-        Some(path.into_os_string().into_vec())
+        Some(Path::new(OsStr::from_bytes(&observer.command.directory)))
     }
 
     /// The row that says so, of a reader with the texts `rows` and the digest `said`.
@@ -1464,7 +1468,8 @@ impl Judged<'_> {
         let of_name = || rows.iter().filter(|of| TextClass::Name.is_in(of));
         let spelled = rows.iter().filter(|of| TextClass::Spelled.is_in(of)).count();
         let mut row = Row::new(Some(reader), Class::NameText, "name_text");
-        let place = |of: &&OutcomeRow| Some((self.real_file(&reader, &of.file)?, of.offset));
+        let directory = self.directory(&reader)?;
+        let place = |of: &&OutcomeRow| Some((real_file(directory, &of.file)?, of.offset));
         row.digest.clone_from(&said.rows);
         for (path, lo) in said.rows.iter().filter_map(|of| place(&of)) {
             row.subjects.extend(self.enclosing(&path, lo));
