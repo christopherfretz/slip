@@ -1,0 +1,4221 @@
+diff --git a/build/tools/clang/lib/AST/Opcodes.inc b/build/tools/clang/lib/AST/Opcodes.inc
+index d445012..e18a9a0 100644
+--- a/build/tools/clang/lib/AST/Opcodes.inc
++++ b/build/tools/clang/lib/AST/Opcodes.inc
+@@ -114,7 +114,7 @@ case OP_AddBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitAddSint8(const SourceInfo &);
+ bool emitAddUint8(const SourceInfo &);
+ bool emitAddSint16(const SourceInfo &);
+@@ -127,7 +127,23 @@ bool emitAddIntAP(const SourceInfo &);
+ bool emitAddIntAPS(const SourceInfo &);
+ bool emitAddBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitAddSint8(const SourceInfo &);
++bool emitAddUint8(const SourceInfo &);
++bool emitAddSint16(const SourceInfo &);
++bool emitAddUint16(const SourceInfo &);
++bool emitAddSint32(const SourceInfo &);
++bool emitAddUint32(const SourceInfo &);
++bool emitAddSint64(const SourceInfo &);
++bool emitAddUint64(const SourceInfo &);
++bool emitAddIntAP(const SourceInfo &);
++bool emitAddIntAPS(const SourceInfo &);
++bool emitAddBool(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitAdd(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitAdd(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -374,7 +390,7 @@ case OP_AddOffsetBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitAddOffsetSint8(const SourceInfo &);
+ bool emitAddOffsetUint8(const SourceInfo &);
+ bool emitAddOffsetSint16(const SourceInfo &);
+@@ -387,7 +403,23 @@ bool emitAddOffsetIntAP(const SourceInfo &);
+ bool emitAddOffsetIntAPS(const SourceInfo &);
+ bool emitAddOffsetBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitAddOffsetSint8(const SourceInfo &);
++bool emitAddOffsetUint8(const SourceInfo &);
++bool emitAddOffsetSint16(const SourceInfo &);
++bool emitAddOffsetUint16(const SourceInfo &);
++bool emitAddOffsetSint32(const SourceInfo &);
++bool emitAddOffsetUint32(const SourceInfo &);
++bool emitAddOffsetSint64(const SourceInfo &);
++bool emitAddOffsetUint64(const SourceInfo &);
++bool emitAddOffsetIntAP(const SourceInfo &);
++bool emitAddOffsetIntAPS(const SourceInfo &);
++bool emitAddOffsetBool(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitAddOffset(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitAddOffset(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -535,7 +567,10 @@ case OP_Addf:
+   OS << "\t" << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitAddf( llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitAddf( llvm::RoundingMode , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -567,7 +602,10 @@ case OP_Alloc:
+   OS << "\t" << ReadArg<const Descriptor *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitAlloc( const Descriptor * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitAlloc( const Descriptor * , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -708,7 +746,19 @@ case OP_AllocCNIntAPS:
+   OS << "\t" << ReadArg<const Descriptor *>(P, PC) << " " << ReadArg<bool>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitAllocCNSint8( const Descriptor * ,  bool , const SourceInfo &);
++bool emitAllocCNUint8( const Descriptor * ,  bool , const SourceInfo &);
++bool emitAllocCNSint16( const Descriptor * ,  bool , const SourceInfo &);
++bool emitAllocCNUint16( const Descriptor * ,  bool , const SourceInfo &);
++bool emitAllocCNSint32( const Descriptor * ,  bool , const SourceInfo &);
++bool emitAllocCNUint32( const Descriptor * ,  bool , const SourceInfo &);
++bool emitAllocCNSint64( const Descriptor * ,  bool , const SourceInfo &);
++bool emitAllocCNUint64( const Descriptor * ,  bool , const SourceInfo &);
++bool emitAllocCNIntAP( const Descriptor * ,  bool , const SourceInfo &);
++bool emitAllocCNIntAPS( const Descriptor * ,  bool , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitAllocCNSint8( const Descriptor * ,  bool , const SourceInfo &);
+ bool emitAllocCNUint8( const Descriptor * ,  bool , const SourceInfo &);
+ bool emitAllocCNSint16( const Descriptor * ,  bool , const SourceInfo &);
+@@ -720,7 +770,10 @@ bool emitAllocCNUint64( const Descriptor * ,  bool , const SourceInfo &);
+ bool emitAllocCNIntAP( const Descriptor * ,  bool , const SourceInfo &);
+ bool emitAllocCNIntAPS( const Descriptor * ,  bool , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitAllocCN(PrimType, const Descriptor *, bool, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitAllocCN(PrimType, const Descriptor *, bool, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -977,7 +1030,19 @@ case OP_AllocNIntAPS:
+   OS << "\t" << ReadArg<PrimType>(P, PC) << " " << ReadArg<const Expr *>(P, PC) << " " << ReadArg<bool>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitAllocNSint8( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++bool emitAllocNUint8( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++bool emitAllocNSint16( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++bool emitAllocNUint16( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++bool emitAllocNSint32( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++bool emitAllocNUint32( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++bool emitAllocNSint64( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++bool emitAllocNUint64( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++bool emitAllocNIntAP( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++bool emitAllocNIntAPS( PrimType ,  const Expr * ,  bool , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitAllocNSint8( PrimType ,  const Expr * ,  bool , const SourceInfo &);
+ bool emitAllocNUint8( PrimType ,  const Expr * ,  bool , const SourceInfo &);
+ bool emitAllocNSint16( PrimType ,  const Expr * ,  bool , const SourceInfo &);
+@@ -989,7 +1054,10 @@ bool emitAllocNUint64( PrimType ,  const Expr * ,  bool , const SourceInfo &);
+ bool emitAllocNIntAP( PrimType ,  const Expr * ,  bool , const SourceInfo &);
+ bool emitAllocNIntAPS( PrimType ,  const Expr * ,  bool , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitAllocN(PrimType, PrimType, const Expr *, bool, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitAllocN(PrimType, PrimType, const Expr *, bool, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -1126,7 +1194,10 @@ case OP_ArrayDecay:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitArrayDecay(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitArrayDecay(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -1312,7 +1383,7 @@ case OP_ArrayElemFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitArrayElemSint8( uint32_t , const SourceInfo &);
+ bool emitArrayElemUint8( uint32_t , const SourceInfo &);
+ bool emitArrayElemSint16( uint32_t , const SourceInfo &);
+@@ -1329,7 +1400,27 @@ bool emitArrayElemFnPtr( uint32_t , const SourceInfo &);
+ bool emitArrayElemMemberPtr( uint32_t , const SourceInfo &);
+ bool emitArrayElemFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitArrayElemSint8( uint32_t , const SourceInfo &);
++bool emitArrayElemUint8( uint32_t , const SourceInfo &);
++bool emitArrayElemSint16( uint32_t , const SourceInfo &);
++bool emitArrayElemUint16( uint32_t , const SourceInfo &);
++bool emitArrayElemSint32( uint32_t , const SourceInfo &);
++bool emitArrayElemUint32( uint32_t , const SourceInfo &);
++bool emitArrayElemSint64( uint32_t , const SourceInfo &);
++bool emitArrayElemUint64( uint32_t , const SourceInfo &);
++bool emitArrayElemIntAP( uint32_t , const SourceInfo &);
++bool emitArrayElemIntAPS( uint32_t , const SourceInfo &);
++bool emitArrayElemBool( uint32_t , const SourceInfo &);
++bool emitArrayElemPtr( uint32_t , const SourceInfo &);
++bool emitArrayElemFnPtr( uint32_t , const SourceInfo &);
++bool emitArrayElemMemberPtr( uint32_t , const SourceInfo &);
++bool emitArrayElemFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitArrayElem(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitArrayElem(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -1670,7 +1761,7 @@ case OP_ArrayElemPopFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitArrayElemPopSint8( uint32_t , const SourceInfo &);
+ bool emitArrayElemPopUint8( uint32_t , const SourceInfo &);
+ bool emitArrayElemPopSint16( uint32_t , const SourceInfo &);
+@@ -1687,7 +1778,27 @@ bool emitArrayElemPopFnPtr( uint32_t , const SourceInfo &);
+ bool emitArrayElemPopMemberPtr( uint32_t , const SourceInfo &);
+ bool emitArrayElemPopFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitArrayElemPopSint8( uint32_t , const SourceInfo &);
++bool emitArrayElemPopUint8( uint32_t , const SourceInfo &);
++bool emitArrayElemPopSint16( uint32_t , const SourceInfo &);
++bool emitArrayElemPopUint16( uint32_t , const SourceInfo &);
++bool emitArrayElemPopSint32( uint32_t , const SourceInfo &);
++bool emitArrayElemPopUint32( uint32_t , const SourceInfo &);
++bool emitArrayElemPopSint64( uint32_t , const SourceInfo &);
++bool emitArrayElemPopUint64( uint32_t , const SourceInfo &);
++bool emitArrayElemPopIntAP( uint32_t , const SourceInfo &);
++bool emitArrayElemPopIntAPS( uint32_t , const SourceInfo &);
++bool emitArrayElemPopBool( uint32_t , const SourceInfo &);
++bool emitArrayElemPopPtr( uint32_t , const SourceInfo &);
++bool emitArrayElemPopFnPtr( uint32_t , const SourceInfo &);
++bool emitArrayElemPopMemberPtr( uint32_t , const SourceInfo &);
++bool emitArrayElemPopFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitArrayElemPop(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitArrayElemPop(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -1973,7 +2084,20 @@ case OP_ArrayElemPtrBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitArrayElemPtrSint8(const SourceInfo &);
++bool emitArrayElemPtrUint8(const SourceInfo &);
++bool emitArrayElemPtrSint16(const SourceInfo &);
++bool emitArrayElemPtrUint16(const SourceInfo &);
++bool emitArrayElemPtrSint32(const SourceInfo &);
++bool emitArrayElemPtrUint32(const SourceInfo &);
++bool emitArrayElemPtrSint64(const SourceInfo &);
++bool emitArrayElemPtrUint64(const SourceInfo &);
++bool emitArrayElemPtrIntAP(const SourceInfo &);
++bool emitArrayElemPtrIntAPS(const SourceInfo &);
++bool emitArrayElemPtrBool(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitArrayElemPtrSint8(const SourceInfo &);
+ bool emitArrayElemPtrUint8(const SourceInfo &);
+ bool emitArrayElemPtrSint16(const SourceInfo &);
+@@ -1986,7 +2110,10 @@ bool emitArrayElemPtrIntAP(const SourceInfo &);
+ bool emitArrayElemPtrIntAPS(const SourceInfo &);
+ bool emitArrayElemPtrBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitArrayElemPtr(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitArrayElemPtr(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -2233,7 +2360,7 @@ case OP_ArrayElemPtrPopBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitArrayElemPtrPopSint8(const SourceInfo &);
+ bool emitArrayElemPtrPopUint8(const SourceInfo &);
+ bool emitArrayElemPtrPopSint16(const SourceInfo &);
+@@ -2246,7 +2373,23 @@ bool emitArrayElemPtrPopIntAP(const SourceInfo &);
+ bool emitArrayElemPtrPopIntAPS(const SourceInfo &);
+ bool emitArrayElemPtrPopBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitArrayElemPtrPopSint8(const SourceInfo &);
++bool emitArrayElemPtrPopUint8(const SourceInfo &);
++bool emitArrayElemPtrPopSint16(const SourceInfo &);
++bool emitArrayElemPtrPopUint16(const SourceInfo &);
++bool emitArrayElemPtrPopSint32(const SourceInfo &);
++bool emitArrayElemPtrPopUint32(const SourceInfo &);
++bool emitArrayElemPtrPopSint64(const SourceInfo &);
++bool emitArrayElemPtrPopUint64(const SourceInfo &);
++bool emitArrayElemPtrPopIntAP(const SourceInfo &);
++bool emitArrayElemPtrPopIntAPS(const SourceInfo &);
++bool emitArrayElemPtrPopBool(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitArrayElemPtrPop(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitArrayElemPtrPop(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -2393,7 +2536,10 @@ case OP_Assume:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitAssume(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitAssume(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -2514,7 +2660,19 @@ case OP_BitAndIntAPS:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitBitAndSint8(const SourceInfo &);
++bool emitBitAndUint8(const SourceInfo &);
++bool emitBitAndSint16(const SourceInfo &);
++bool emitBitAndUint16(const SourceInfo &);
++bool emitBitAndSint32(const SourceInfo &);
++bool emitBitAndUint32(const SourceInfo &);
++bool emitBitAndSint64(const SourceInfo &);
++bool emitBitAndUint64(const SourceInfo &);
++bool emitBitAndIntAP(const SourceInfo &);
++bool emitBitAndIntAPS(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitBitAndSint8(const SourceInfo &);
+ bool emitBitAndUint8(const SourceInfo &);
+ bool emitBitAndSint16(const SourceInfo &);
+@@ -2526,7 +2684,10 @@ bool emitBitAndUint64(const SourceInfo &);
+ bool emitBitAndIntAP(const SourceInfo &);
+ bool emitBitAndIntAPS(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitBitAnd(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitBitAnd(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -2753,7 +2914,19 @@ case OP_BitOrIntAPS:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitBitOrSint8(const SourceInfo &);
++bool emitBitOrUint8(const SourceInfo &);
++bool emitBitOrSint16(const SourceInfo &);
++bool emitBitOrUint16(const SourceInfo &);
++bool emitBitOrSint32(const SourceInfo &);
++bool emitBitOrUint32(const SourceInfo &);
++bool emitBitOrSint64(const SourceInfo &);
++bool emitBitOrUint64(const SourceInfo &);
++bool emitBitOrIntAP(const SourceInfo &);
++bool emitBitOrIntAPS(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitBitOrSint8(const SourceInfo &);
+ bool emitBitOrUint8(const SourceInfo &);
+ bool emitBitOrSint16(const SourceInfo &);
+@@ -2765,7 +2938,10 @@ bool emitBitOrUint64(const SourceInfo &);
+ bool emitBitOrIntAP(const SourceInfo &);
+ bool emitBitOrIntAPS(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitBitOr(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitBitOr(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -2992,7 +3168,7 @@ case OP_BitXorIntAPS:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitBitXorSint8(const SourceInfo &);
+ bool emitBitXorUint8(const SourceInfo &);
+ bool emitBitXorSint16(const SourceInfo &);
+@@ -3004,7 +3180,22 @@ bool emitBitXorUint64(const SourceInfo &);
+ bool emitBitXorIntAP(const SourceInfo &);
+ bool emitBitXorIntAPS(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitBitXorSint8(const SourceInfo &);
++bool emitBitXorUint8(const SourceInfo &);
++bool emitBitXorSint16(const SourceInfo &);
++bool emitBitXorUint16(const SourceInfo &);
++bool emitBitXorSint32(const SourceInfo &);
++bool emitBitXorUint32(const SourceInfo &);
++bool emitBitXorSint64(const SourceInfo &);
++bool emitBitXorUint64(const SourceInfo &);
++bool emitBitXorIntAP(const SourceInfo &);
++bool emitBitXorIntAPS(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitBitXor(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitBitXor(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -3285,7 +3476,7 @@ case OP_CMP3FnPtr:
+   OS << "\t" << ReadArg<const ComparisonCategoryInfo *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitCMP3Sint8( const ComparisonCategoryInfo * , const SourceInfo &);
+ bool emitCMP3Uint8( const ComparisonCategoryInfo * , const SourceInfo &);
+ bool emitCMP3Sint16( const ComparisonCategoryInfo * , const SourceInfo &);
+@@ -3301,7 +3492,26 @@ bool emitCMP3Ptr( const ComparisonCategoryInfo * , const SourceInfo &);
+ bool emitCMP3Float( const ComparisonCategoryInfo * , const SourceInfo &);
+ bool emitCMP3FnPtr( const ComparisonCategoryInfo * , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitCMP3Sint8( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Uint8( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Sint16( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Uint16( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Sint32( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Uint32( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Sint64( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Uint64( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3IntAP( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3IntAPS( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Bool( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Ptr( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3Float( const ComparisonCategoryInfo * , const SourceInfo &);
++bool emitCMP3FnPtr( const ComparisonCategoryInfo * , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCMP3(PrimType, const ComparisonCategoryInfo *, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCMP3(PrimType, const ComparisonCategoryInfo *, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -3480,7 +3690,10 @@ case OP_Call:
+   OS << "\t" << ReadArg<const Function *>(P, PC) << " " << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCall( const Function * ,  uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCall( const Function * ,  uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -3513,7 +3726,10 @@ case OP_CallBI:
+   OS << "\t" << ReadArg<const Function *>(P, PC) << " " << ReadArg<const CallExpr *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCallBI( const Function * ,  const CallExpr * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCallBI( const Function * ,  const CallExpr * , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -3546,7 +3762,10 @@ case OP_CallPtr:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << ReadArg<const CallExpr *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCallPtr( uint32_t ,  const CallExpr * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCallPtr( uint32_t ,  const CallExpr * , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -3579,7 +3798,10 @@ case OP_CallVar:
+   OS << "\t" << ReadArg<const Function *>(P, PC) << " " << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCallVar( const Function * ,  uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCallVar( const Function * ,  uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -3612,7 +3834,10 @@ case OP_CallVirt:
+   OS << "\t" << ReadArg<const Function *>(P, PC) << " " << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCallVirt( const Function * ,  uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCallVirt( const Function * ,  uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -4623,7 +4848,7 @@ case OP_CastIntAPSBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitCastUint8Uint8(const SourceInfo &);
+ bool emitCastUint8Sint8(const SourceInfo &);
+ bool emitCastUint8Uint16(const SourceInfo &);
+@@ -4724,7 +4949,111 @@ bool emitCastIntAPSUint64(const SourceInfo &);
+ bool emitCastIntAPSSint64(const SourceInfo &);
+ bool emitCastIntAPSBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitCastUint8Uint8(const SourceInfo &);
++bool emitCastUint8Sint8(const SourceInfo &);
++bool emitCastUint8Uint16(const SourceInfo &);
++bool emitCastUint8Sint16(const SourceInfo &);
++bool emitCastUint8Uint32(const SourceInfo &);
++bool emitCastUint8Sint32(const SourceInfo &);
++bool emitCastUint8Uint64(const SourceInfo &);
++bool emitCastUint8Sint64(const SourceInfo &);
++bool emitCastUint8Bool(const SourceInfo &);
++bool emitCastSint8Uint8(const SourceInfo &);
++bool emitCastSint8Sint8(const SourceInfo &);
++bool emitCastSint8Uint16(const SourceInfo &);
++bool emitCastSint8Sint16(const SourceInfo &);
++bool emitCastSint8Uint32(const SourceInfo &);
++bool emitCastSint8Sint32(const SourceInfo &);
++bool emitCastSint8Uint64(const SourceInfo &);
++bool emitCastSint8Sint64(const SourceInfo &);
++bool emitCastSint8Bool(const SourceInfo &);
++bool emitCastUint16Uint8(const SourceInfo &);
++bool emitCastUint16Sint8(const SourceInfo &);
++bool emitCastUint16Uint16(const SourceInfo &);
++bool emitCastUint16Sint16(const SourceInfo &);
++bool emitCastUint16Uint32(const SourceInfo &);
++bool emitCastUint16Sint32(const SourceInfo &);
++bool emitCastUint16Uint64(const SourceInfo &);
++bool emitCastUint16Sint64(const SourceInfo &);
++bool emitCastUint16Bool(const SourceInfo &);
++bool emitCastSint16Uint8(const SourceInfo &);
++bool emitCastSint16Sint8(const SourceInfo &);
++bool emitCastSint16Uint16(const SourceInfo &);
++bool emitCastSint16Sint16(const SourceInfo &);
++bool emitCastSint16Uint32(const SourceInfo &);
++bool emitCastSint16Sint32(const SourceInfo &);
++bool emitCastSint16Uint64(const SourceInfo &);
++bool emitCastSint16Sint64(const SourceInfo &);
++bool emitCastSint16Bool(const SourceInfo &);
++bool emitCastUint32Uint8(const SourceInfo &);
++bool emitCastUint32Sint8(const SourceInfo &);
++bool emitCastUint32Uint16(const SourceInfo &);
++bool emitCastUint32Sint16(const SourceInfo &);
++bool emitCastUint32Uint32(const SourceInfo &);
++bool emitCastUint32Sint32(const SourceInfo &);
++bool emitCastUint32Uint64(const SourceInfo &);
++bool emitCastUint32Sint64(const SourceInfo &);
++bool emitCastUint32Bool(const SourceInfo &);
++bool emitCastSint32Uint8(const SourceInfo &);
++bool emitCastSint32Sint8(const SourceInfo &);
++bool emitCastSint32Uint16(const SourceInfo &);
++bool emitCastSint32Sint16(const SourceInfo &);
++bool emitCastSint32Uint32(const SourceInfo &);
++bool emitCastSint32Sint32(const SourceInfo &);
++bool emitCastSint32Uint64(const SourceInfo &);
++bool emitCastSint32Sint64(const SourceInfo &);
++bool emitCastSint32Bool(const SourceInfo &);
++bool emitCastUint64Uint8(const SourceInfo &);
++bool emitCastUint64Sint8(const SourceInfo &);
++bool emitCastUint64Uint16(const SourceInfo &);
++bool emitCastUint64Sint16(const SourceInfo &);
++bool emitCastUint64Uint32(const SourceInfo &);
++bool emitCastUint64Sint32(const SourceInfo &);
++bool emitCastUint64Uint64(const SourceInfo &);
++bool emitCastUint64Sint64(const SourceInfo &);
++bool emitCastUint64Bool(const SourceInfo &);
++bool emitCastSint64Uint8(const SourceInfo &);
++bool emitCastSint64Sint8(const SourceInfo &);
++bool emitCastSint64Uint16(const SourceInfo &);
++bool emitCastSint64Sint16(const SourceInfo &);
++bool emitCastSint64Uint32(const SourceInfo &);
++bool emitCastSint64Sint32(const SourceInfo &);
++bool emitCastSint64Uint64(const SourceInfo &);
++bool emitCastSint64Sint64(const SourceInfo &);
++bool emitCastSint64Bool(const SourceInfo &);
++bool emitCastBoolUint8(const SourceInfo &);
++bool emitCastBoolSint8(const SourceInfo &);
++bool emitCastBoolUint16(const SourceInfo &);
++bool emitCastBoolSint16(const SourceInfo &);
++bool emitCastBoolUint32(const SourceInfo &);
++bool emitCastBoolSint32(const SourceInfo &);
++bool emitCastBoolUint64(const SourceInfo &);
++bool emitCastBoolSint64(const SourceInfo &);
++bool emitCastBoolBool(const SourceInfo &);
++bool emitCastIntAPUint8(const SourceInfo &);
++bool emitCastIntAPSint8(const SourceInfo &);
++bool emitCastIntAPUint16(const SourceInfo &);
++bool emitCastIntAPSint16(const SourceInfo &);
++bool emitCastIntAPUint32(const SourceInfo &);
++bool emitCastIntAPSint32(const SourceInfo &);
++bool emitCastIntAPUint64(const SourceInfo &);
++bool emitCastIntAPSint64(const SourceInfo &);
++bool emitCastIntAPBool(const SourceInfo &);
++bool emitCastIntAPSUint8(const SourceInfo &);
++bool emitCastIntAPSSint8(const SourceInfo &);
++bool emitCastIntAPSUint16(const SourceInfo &);
++bool emitCastIntAPSSint16(const SourceInfo &);
++bool emitCastIntAPSUint32(const SourceInfo &);
++bool emitCastIntAPSSint32(const SourceInfo &);
++bool emitCastIntAPSUint64(const SourceInfo &);
++bool emitCastIntAPSSint64(const SourceInfo &);
++bool emitCastIntAPSBool(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCast(PrimType, PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCast(PrimType, PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -5917,7 +6246,7 @@ case OP_CastAPBool:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitCastAPSint8( uint32_t , const SourceInfo &);
+ bool emitCastAPUint8( uint32_t , const SourceInfo &);
+ bool emitCastAPSint16( uint32_t , const SourceInfo &);
+@@ -5930,7 +6259,23 @@ bool emitCastAPIntAP( uint32_t , const SourceInfo &);
+ bool emitCastAPIntAPS( uint32_t , const SourceInfo &);
+ bool emitCastAPBool( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitCastAPSint8( uint32_t , const SourceInfo &);
++bool emitCastAPUint8( uint32_t , const SourceInfo &);
++bool emitCastAPSint16( uint32_t , const SourceInfo &);
++bool emitCastAPUint16( uint32_t , const SourceInfo &);
++bool emitCastAPSint32( uint32_t , const SourceInfo &);
++bool emitCastAPUint32( uint32_t , const SourceInfo &);
++bool emitCastAPSint64( uint32_t , const SourceInfo &);
++bool emitCastAPUint64( uint32_t , const SourceInfo &);
++bool emitCastAPIntAP( uint32_t , const SourceInfo &);
++bool emitCastAPIntAPS( uint32_t , const SourceInfo &);
++bool emitCastAPBool( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCastAP(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCastAP(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -6188,7 +6533,7 @@ case OP_CastAPSBool:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitCastAPSSint8( uint32_t , const SourceInfo &);
+ bool emitCastAPSUint8( uint32_t , const SourceInfo &);
+ bool emitCastAPSSint16( uint32_t , const SourceInfo &);
+@@ -6201,7 +6546,23 @@ bool emitCastAPSIntAP( uint32_t , const SourceInfo &);
+ bool emitCastAPSIntAPS( uint32_t , const SourceInfo &);
+ bool emitCastAPSBool( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitCastAPSSint8( uint32_t , const SourceInfo &);
++bool emitCastAPSUint8( uint32_t , const SourceInfo &);
++bool emitCastAPSSint16( uint32_t , const SourceInfo &);
++bool emitCastAPSUint16( uint32_t , const SourceInfo &);
++bool emitCastAPSSint32( uint32_t , const SourceInfo &);
++bool emitCastAPSUint32( uint32_t , const SourceInfo &);
++bool emitCastAPSSint64( uint32_t , const SourceInfo &);
++bool emitCastAPSUint64( uint32_t , const SourceInfo &);
++bool emitCastAPSIntAP( uint32_t , const SourceInfo &);
++bool emitCastAPSIntAPS( uint32_t , const SourceInfo &);
++bool emitCastAPSBool( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCastAPS(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCastAPS(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -6350,7 +6711,10 @@ case OP_CastFP:
+   OS << "\t" << ReadArg<const llvm::fltSemantics *>(P, PC) << " " << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCastFP( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCastFP( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -6461,7 +6825,18 @@ case OP_CastFloatingIntegralBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCastFloatingIntegralUint8(const SourceInfo &);
++bool emitCastFloatingIntegralSint8(const SourceInfo &);
++bool emitCastFloatingIntegralUint16(const SourceInfo &);
++bool emitCastFloatingIntegralSint16(const SourceInfo &);
++bool emitCastFloatingIntegralUint32(const SourceInfo &);
++bool emitCastFloatingIntegralSint32(const SourceInfo &);
++bool emitCastFloatingIntegralUint64(const SourceInfo &);
++bool emitCastFloatingIntegralSint64(const SourceInfo &);
++bool emitCastFloatingIntegralBool(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCastFloatingIntegralUint8(const SourceInfo &);
+ bool emitCastFloatingIntegralSint8(const SourceInfo &);
+ bool emitCastFloatingIntegralUint16(const SourceInfo &);
+@@ -6472,7 +6847,10 @@ bool emitCastFloatingIntegralUint64(const SourceInfo &);
+ bool emitCastFloatingIntegralSint64(const SourceInfo &);
+ bool emitCastFloatingIntegralBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCastFloatingIntegral(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCastFloatingIntegral(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -6600,7 +6978,10 @@ case OP_CastFloatingIntegralAP:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCastFloatingIntegralAP( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCastFloatingIntegralAP( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -6632,7 +7013,10 @@ case OP_CastFloatingIntegralAPS:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCastFloatingIntegralAPS( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCastFloatingIntegralAPS( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -6785,7 +7169,7 @@ case OP_CastIntegralFloatingBool:
+   OS << "\t" << ReadArg<const llvm::fltSemantics *>(P, PC) << " " << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitCastIntegralFloatingSint8( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
+ bool emitCastIntegralFloatingUint8( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
+ bool emitCastIntegralFloatingSint16( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
+@@ -6798,7 +7182,23 @@ bool emitCastIntegralFloatingIntAP( const llvm::fltSemantics * ,  llvm::Rounding
+ bool emitCastIntegralFloatingIntAPS( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
+ bool emitCastIntegralFloatingBool( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitCastIntegralFloatingSint8( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingUint8( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingSint16( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingUint16( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingSint32( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingUint32( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingSint64( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingUint64( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingIntAP( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingIntAPS( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++bool emitCastIntegralFloatingBool( const llvm::fltSemantics * ,  llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCastIntegralFloating(PrimType, const llvm::fltSemantics *, llvm::RoundingMode, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCastIntegralFloating(PrimType, const llvm::fltSemantics *, llvm::RoundingMode, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -6945,7 +7345,10 @@ case OP_CastMemberPtrPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCastMemberPtrPtr(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCastMemberPtrPtr(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -7056,7 +7459,18 @@ case OP_CastPointerIntegralBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCastPointerIntegralSint8(const SourceInfo &);
++bool emitCastPointerIntegralUint8(const SourceInfo &);
++bool emitCastPointerIntegralSint16(const SourceInfo &);
++bool emitCastPointerIntegralUint16(const SourceInfo &);
++bool emitCastPointerIntegralSint32(const SourceInfo &);
++bool emitCastPointerIntegralUint32(const SourceInfo &);
++bool emitCastPointerIntegralSint64(const SourceInfo &);
++bool emitCastPointerIntegralUint64(const SourceInfo &);
++bool emitCastPointerIntegralBool(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCastPointerIntegralSint8(const SourceInfo &);
+ bool emitCastPointerIntegralUint8(const SourceInfo &);
+ bool emitCastPointerIntegralSint16(const SourceInfo &);
+@@ -7067,7 +7481,10 @@ bool emitCastPointerIntegralSint64(const SourceInfo &);
+ bool emitCastPointerIntegralUint64(const SourceInfo &);
+ bool emitCastPointerIntegralBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCastPointerIntegral(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCastPointerIntegral(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -7195,7 +7612,10 @@ case OP_CastPointerIntegralAP:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCastPointerIntegralAP( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCastPointerIntegralAP( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -7227,7 +7647,10 @@ case OP_CastPointerIntegralAPS:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCastPointerIntegralAPS( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCastPointerIntegralAPS( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -7259,7 +7682,10 @@ case OP_CheckDecl:
+   OS << "\t" << ReadArg<const VarDecl*>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCheckDecl( const VarDecl* , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCheckDecl( const VarDecl* , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -7379,7 +7805,7 @@ case OP_CheckEnumValueBool:
+   OS << "\t" << ReadArg<const EnumDecl *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitCheckEnumValueSint8( const EnumDecl * , const SourceInfo &);
+ bool emitCheckEnumValueUint8( const EnumDecl * , const SourceInfo &);
+ bool emitCheckEnumValueSint16( const EnumDecl * , const SourceInfo &);
+@@ -7390,7 +7816,21 @@ bool emitCheckEnumValueSint64( const EnumDecl * , const SourceInfo &);
+ bool emitCheckEnumValueUint64( const EnumDecl * , const SourceInfo &);
+ bool emitCheckEnumValueBool( const EnumDecl * , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitCheckEnumValueSint8( const EnumDecl * , const SourceInfo &);
++bool emitCheckEnumValueUint8( const EnumDecl * , const SourceInfo &);
++bool emitCheckEnumValueSint16( const EnumDecl * , const SourceInfo &);
++bool emitCheckEnumValueUint16( const EnumDecl * , const SourceInfo &);
++bool emitCheckEnumValueSint32( const EnumDecl * , const SourceInfo &);
++bool emitCheckEnumValueUint32( const EnumDecl * , const SourceInfo &);
++bool emitCheckEnumValueSint64( const EnumDecl * , const SourceInfo &);
++bool emitCheckEnumValueUint64( const EnumDecl * , const SourceInfo &);
++bool emitCheckEnumValueBool( const EnumDecl * , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCheckEnumValue(PrimType, const EnumDecl *, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCheckEnumValue(PrimType, const EnumDecl *, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -7537,12 +7977,20 @@ case OP_CheckNonNullArgMemberPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCheckNonNullArgPtr(const SourceInfo &);
++bool emitCheckNonNullArgFnPtr(const SourceInfo &);
++bool emitCheckNonNullArgMemberPtr(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCheckNonNullArgPtr(const SourceInfo &);
+ bool emitCheckNonNullArgFnPtr(const SourceInfo &);
+ bool emitCheckNonNullArgMemberPtr(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCheckNonNullArg(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCheckNonNullArg(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -7699,7 +8147,19 @@ case OP_CompIntAPS:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCompSint8(const SourceInfo &);
++bool emitCompUint8(const SourceInfo &);
++bool emitCompSint16(const SourceInfo &);
++bool emitCompUint16(const SourceInfo &);
++bool emitCompSint32(const SourceInfo &);
++bool emitCompUint32(const SourceInfo &);
++bool emitCompSint64(const SourceInfo &);
++bool emitCompUint64(const SourceInfo &);
++bool emitCompIntAP(const SourceInfo &);
++bool emitCompIntAPS(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCompSint8(const SourceInfo &);
+ bool emitCompUint8(const SourceInfo &);
+ bool emitCompSint16(const SourceInfo &);
+@@ -7711,7 +8171,10 @@ bool emitCompUint64(const SourceInfo &);
+ bool emitCompIntAP(const SourceInfo &);
+ bool emitCompIntAPS(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitComp(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitComp(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -7849,7 +8312,10 @@ case OP_ConstBool:
+   OS << "\t" << ReadArg<bool>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstBool( bool , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstBool( bool , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -7881,7 +8347,10 @@ case OP_ConstFloat:
+   OS << "\t" << ReadArg<Floating>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstFloat(const Floating &, const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstFloat(const Floating &, const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -7913,7 +8382,10 @@ case OP_ConstSint8:
+   OS << "\t" << ReadArg<int8_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstSint8( int8_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstSint8( int8_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -7945,7 +8417,10 @@ case OP_ConstSint16:
+   OS << "\t" << ReadArg<int16_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstSint16( int16_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstSint16( int16_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -7977,7 +8452,10 @@ case OP_ConstSint32:
+   OS << "\t" << ReadArg<int32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstSint32( int32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstSint32( int32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -8009,7 +8487,10 @@ case OP_ConstSint64:
+   OS << "\t" << ReadArg<int64_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstSint64( int64_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstSint64( int64_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -8041,7 +8522,10 @@ case OP_ConstUint8:
+   OS << "\t" << ReadArg<uint8_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstUint8( uint8_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstUint8( uint8_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -8073,7 +8557,10 @@ case OP_ConstUint16:
+   OS << "\t" << ReadArg<uint16_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstUint16( uint16_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstUint16( uint16_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -8105,7 +8592,10 @@ case OP_ConstUint32:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstUint32( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstUint32( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -8137,7 +8627,10 @@ case OP_ConstUint64:
+   OS << "\t" << ReadArg<uint64_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstUint64( uint64_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstUint64( uint64_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -8353,7 +8846,24 @@ case OP_CopyArrayFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << ReadArg<uint32_t>(P, PC) << " " << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitCopyArraySint8( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayUint8( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArraySint16( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayUint16( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArraySint32( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayUint32( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArraySint64( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayUint64( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayIntAP( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayIntAPS( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayBool( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayPtr( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayFnPtr( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayMemberPtr( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++bool emitCopyArrayFloat( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitCopyArraySint8( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
+ bool emitCopyArrayUint8( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
+ bool emitCopyArraySint16( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
+@@ -8370,7 +8880,10 @@ bool emitCopyArrayFnPtr( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
+ bool emitCopyArrayMemberPtr( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
+ bool emitCopyArrayFloat( uint32_t ,  uint32_t ,  uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitCopyArray(PrimType, uint32_t, uint32_t, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitCopyArray(PrimType, uint32_t, uint32_t, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -8656,7 +9169,7 @@ case OP_DecBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitDecSint8(const SourceInfo &);
+ bool emitDecUint8(const SourceInfo &);
+ bool emitDecSint16(const SourceInfo &);
+@@ -8669,7 +9182,23 @@ bool emitDecIntAP(const SourceInfo &);
+ bool emitDecIntAPS(const SourceInfo &);
+ bool emitDecBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitDecSint8(const SourceInfo &);
++bool emitDecUint8(const SourceInfo &);
++bool emitDecSint16(const SourceInfo &);
++bool emitDecUint16(const SourceInfo &);
++bool emitDecSint32(const SourceInfo &);
++bool emitDecUint32(const SourceInfo &);
++bool emitDecSint64(const SourceInfo &);
++bool emitDecUint64(const SourceInfo &);
++bool emitDecIntAP(const SourceInfo &);
++bool emitDecIntAPS(const SourceInfo &);
++bool emitDecBool(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitDec(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitDec(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -8916,7 +9445,20 @@ case OP_DecPopBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitDecPopSint8(const SourceInfo &);
++bool emitDecPopUint8(const SourceInfo &);
++bool emitDecPopSint16(const SourceInfo &);
++bool emitDecPopUint16(const SourceInfo &);
++bool emitDecPopSint32(const SourceInfo &);
++bool emitDecPopUint32(const SourceInfo &);
++bool emitDecPopSint64(const SourceInfo &);
++bool emitDecPopUint64(const SourceInfo &);
++bool emitDecPopIntAP(const SourceInfo &);
++bool emitDecPopIntAPS(const SourceInfo &);
++bool emitDecPopBool(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitDecPopSint8(const SourceInfo &);
+ bool emitDecPopUint8(const SourceInfo &);
+ bool emitDecPopSint16(const SourceInfo &);
+@@ -8929,7 +9471,10 @@ bool emitDecPopIntAP(const SourceInfo &);
+ bool emitDecPopIntAPS(const SourceInfo &);
+ bool emitDecPopBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitDecPop(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitDecPop(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -9076,7 +9621,10 @@ case OP_DecPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitDecPtr(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitDecPtr(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -9187,7 +9735,7 @@ case OP_DecayPtrMemberPtrMemberPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitDecayPtrPtrPtr(const SourceInfo &);
+ bool emitDecayPtrPtrFnPtr(const SourceInfo &);
+ bool emitDecayPtrPtrMemberPtr(const SourceInfo &);
+@@ -9198,7 +9746,21 @@ bool emitDecayPtrMemberPtrPtr(const SourceInfo &);
+ bool emitDecayPtrMemberPtrFnPtr(const SourceInfo &);
+ bool emitDecayPtrMemberPtrMemberPtr(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitDecayPtrPtrPtr(const SourceInfo &);
++bool emitDecayPtrPtrFnPtr(const SourceInfo &);
++bool emitDecayPtrPtrMemberPtr(const SourceInfo &);
++bool emitDecayPtrFnPtrPtr(const SourceInfo &);
++bool emitDecayPtrFnPtrFnPtr(const SourceInfo &);
++bool emitDecayPtrFnPtrMemberPtr(const SourceInfo &);
++bool emitDecayPtrMemberPtrPtr(const SourceInfo &);
++bool emitDecayPtrMemberPtrFnPtr(const SourceInfo &);
++bool emitDecayPtrMemberPtrMemberPtr(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitDecayPtr(PrimType, PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitDecayPtr(PrimType, PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -9341,7 +9903,10 @@ case OP_Decf:
+   OS << "\t" << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitDecf( llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitDecf( llvm::RoundingMode , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -9373,7 +9938,10 @@ case OP_DecfPop:
+   OS << "\t" << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitDecfPop( llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitDecfPop( llvm::RoundingMode , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -9405,7 +9973,10 @@ case OP_Destroy:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitDestroy( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitDestroy( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -9519,7 +10090,19 @@ case OP_DivIntAPS:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitDivSint8(const SourceInfo &);
++bool emitDivUint8(const SourceInfo &);
++bool emitDivSint16(const SourceInfo &);
++bool emitDivUint16(const SourceInfo &);
++bool emitDivSint32(const SourceInfo &);
++bool emitDivUint32(const SourceInfo &);
++bool emitDivSint64(const SourceInfo &);
++bool emitDivUint64(const SourceInfo &);
++bool emitDivIntAP(const SourceInfo &);
++bool emitDivIntAPS(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitDivSint8(const SourceInfo &);
+ bool emitDivUint8(const SourceInfo &);
+ bool emitDivSint16(const SourceInfo &);
+@@ -9531,7 +10114,10 @@ bool emitDivUint64(const SourceInfo &);
+ bool emitDivIntAP(const SourceInfo &);
+ bool emitDivIntAPS(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitDiv(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitDiv(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -9768,7 +10354,7 @@ case OP_DivcFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitDivcSint8(const SourceInfo &);
+ bool emitDivcUint8(const SourceInfo &);
+ bool emitDivcSint16(const SourceInfo &);
+@@ -9781,7 +10367,23 @@ bool emitDivcIntAP(const SourceInfo &);
+ bool emitDivcIntAPS(const SourceInfo &);
+ bool emitDivcFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitDivcSint8(const SourceInfo &);
++bool emitDivcUint8(const SourceInfo &);
++bool emitDivcSint16(const SourceInfo &);
++bool emitDivcUint16(const SourceInfo &);
++bool emitDivcSint32(const SourceInfo &);
++bool emitDivcUint32(const SourceInfo &);
++bool emitDivcSint64(const SourceInfo &);
++bool emitDivcUint64(const SourceInfo &);
++bool emitDivcIntAP(const SourceInfo &);
++bool emitDivcIntAPS(const SourceInfo &);
++bool emitDivcFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitDivc(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitDivc(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -9929,7 +10531,10 @@ case OP_Divf:
+   OS << "\t" << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitDivf( llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitDivf( llvm::RoundingMode , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -9960,7 +10565,10 @@ case OP_Dump:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitDump(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitDump(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -10131,7 +10739,24 @@ case OP_DupFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitDupSint8(const SourceInfo &);
++bool emitDupUint8(const SourceInfo &);
++bool emitDupSint16(const SourceInfo &);
++bool emitDupUint16(const SourceInfo &);
++bool emitDupSint32(const SourceInfo &);
++bool emitDupUint32(const SourceInfo &);
++bool emitDupSint64(const SourceInfo &);
++bool emitDupUint64(const SourceInfo &);
++bool emitDupIntAP(const SourceInfo &);
++bool emitDupIntAPS(const SourceInfo &);
++bool emitDupBool(const SourceInfo &);
++bool emitDupPtr(const SourceInfo &);
++bool emitDupFnPtr(const SourceInfo &);
++bool emitDupMemberPtr(const SourceInfo &);
++bool emitDupFloat(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitDupSint8(const SourceInfo &);
+ bool emitDupUint8(const SourceInfo &);
+ bool emitDupSint16(const SourceInfo &);
+@@ -10148,7 +10773,10 @@ bool emitDupFnPtr(const SourceInfo &);
+ bool emitDupMemberPtr(const SourceInfo &);
+ bool emitDupFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitDup(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitDup(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -10474,7 +11102,7 @@ case OP_EQFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitEQSint8(const SourceInfo &);
+ bool emitEQUint8(const SourceInfo &);
+ bool emitEQSint16(const SourceInfo &);
+@@ -10491,7 +11119,27 @@ bool emitEQFnPtr(const SourceInfo &);
+ bool emitEQMemberPtr(const SourceInfo &);
+ bool emitEQFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitEQSint8(const SourceInfo &);
++bool emitEQUint8(const SourceInfo &);
++bool emitEQSint16(const SourceInfo &);
++bool emitEQUint16(const SourceInfo &);
++bool emitEQSint32(const SourceInfo &);
++bool emitEQUint32(const SourceInfo &);
++bool emitEQSint64(const SourceInfo &);
++bool emitEQUint64(const SourceInfo &);
++bool emitEQIntAP(const SourceInfo &);
++bool emitEQIntAPS(const SourceInfo &);
++bool emitEQBool(const SourceInfo &);
++bool emitEQPtr(const SourceInfo &);
++bool emitEQFnPtr(const SourceInfo &);
++bool emitEQMemberPtr(const SourceInfo &);
++bool emitEQFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitEQ(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitEQ(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -10677,7 +11325,10 @@ case OP_Error:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitError(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitError(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -10708,7 +11359,10 @@ case OP_ExpandPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitExpandPtr(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitExpandPtr(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -10739,7 +11393,10 @@ case OP_FinishInit:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitFinishInit(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitFinishInit(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -10770,7 +11427,10 @@ case OP_FinishInitPop:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitFinishInitPop(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitFinishInitPop(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -10802,7 +11462,10 @@ case OP_Free:
+   OS << "\t" << ReadArg<bool>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitFree( bool , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitFree( bool , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -10963,7 +11626,7 @@ case OP_GEFnPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitGESint8(const SourceInfo &);
+ bool emitGEUint8(const SourceInfo &);
+ bool emitGESint16(const SourceInfo &);
+@@ -10979,7 +11642,26 @@ bool emitGEPtr(const SourceInfo &);
+ bool emitGEFloat(const SourceInfo &);
+ bool emitGEFnPtr(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitGESint8(const SourceInfo &);
++bool emitGEUint8(const SourceInfo &);
++bool emitGESint16(const SourceInfo &);
++bool emitGEUint16(const SourceInfo &);
++bool emitGESint32(const SourceInfo &);
++bool emitGEUint32(const SourceInfo &);
++bool emitGESint64(const SourceInfo &);
++bool emitGEUint64(const SourceInfo &);
++bool emitGEIntAP(const SourceInfo &);
++bool emitGEIntAPS(const SourceInfo &);
++bool emitGEBool(const SourceInfo &);
++bool emitGEPtr(const SourceInfo &);
++bool emitGEFloat(const SourceInfo &);
++bool emitGEFnPtr(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGE(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGE(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -11286,7 +11968,7 @@ case OP_GTFnPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitGTSint8(const SourceInfo &);
+ bool emitGTUint8(const SourceInfo &);
+ bool emitGTSint16(const SourceInfo &);
+@@ -11302,7 +11984,26 @@ bool emitGTPtr(const SourceInfo &);
+ bool emitGTFloat(const SourceInfo &);
+ bool emitGTFnPtr(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitGTSint8(const SourceInfo &);
++bool emitGTUint8(const SourceInfo &);
++bool emitGTSint16(const SourceInfo &);
++bool emitGTUint16(const SourceInfo &);
++bool emitGTSint32(const SourceInfo &);
++bool emitGTUint32(const SourceInfo &);
++bool emitGTSint64(const SourceInfo &);
++bool emitGTUint64(const SourceInfo &);
++bool emitGTIntAP(const SourceInfo &);
++bool emitGTIntAPS(const SourceInfo &);
++bool emitGTBool(const SourceInfo &);
++bool emitGTPtr(const SourceInfo &);
++bool emitGTFloat(const SourceInfo &);
++bool emitGTFnPtr(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGT(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGT(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -11634,7 +12335,24 @@ case OP_GetFieldFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetFieldSint8( uint32_t , const SourceInfo &);
++bool emitGetFieldUint8( uint32_t , const SourceInfo &);
++bool emitGetFieldSint16( uint32_t , const SourceInfo &);
++bool emitGetFieldUint16( uint32_t , const SourceInfo &);
++bool emitGetFieldSint32( uint32_t , const SourceInfo &);
++bool emitGetFieldUint32( uint32_t , const SourceInfo &);
++bool emitGetFieldSint64( uint32_t , const SourceInfo &);
++bool emitGetFieldUint64( uint32_t , const SourceInfo &);
++bool emitGetFieldIntAP( uint32_t , const SourceInfo &);
++bool emitGetFieldIntAPS( uint32_t , const SourceInfo &);
++bool emitGetFieldBool( uint32_t , const SourceInfo &);
++bool emitGetFieldPtr( uint32_t , const SourceInfo &);
++bool emitGetFieldFnPtr( uint32_t , const SourceInfo &);
++bool emitGetFieldMemberPtr( uint32_t , const SourceInfo &);
++bool emitGetFieldFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetFieldSint8( uint32_t , const SourceInfo &);
+ bool emitGetFieldUint8( uint32_t , const SourceInfo &);
+ bool emitGetFieldSint16( uint32_t , const SourceInfo &);
+@@ -11651,7 +12369,10 @@ bool emitGetFieldFnPtr( uint32_t , const SourceInfo &);
+ bool emitGetFieldMemberPtr( uint32_t , const SourceInfo &);
+ bool emitGetFieldFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGetField(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGetField(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -11992,7 +12713,7 @@ case OP_GetFieldPopFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitGetFieldPopSint8( uint32_t , const SourceInfo &);
+ bool emitGetFieldPopUint8( uint32_t , const SourceInfo &);
+ bool emitGetFieldPopSint16( uint32_t , const SourceInfo &);
+@@ -12009,7 +12730,27 @@ bool emitGetFieldPopFnPtr( uint32_t , const SourceInfo &);
+ bool emitGetFieldPopMemberPtr( uint32_t , const SourceInfo &);
+ bool emitGetFieldPopFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitGetFieldPopSint8( uint32_t , const SourceInfo &);
++bool emitGetFieldPopUint8( uint32_t , const SourceInfo &);
++bool emitGetFieldPopSint16( uint32_t , const SourceInfo &);
++bool emitGetFieldPopUint16( uint32_t , const SourceInfo &);
++bool emitGetFieldPopSint32( uint32_t , const SourceInfo &);
++bool emitGetFieldPopUint32( uint32_t , const SourceInfo &);
++bool emitGetFieldPopSint64( uint32_t , const SourceInfo &);
++bool emitGetFieldPopUint64( uint32_t , const SourceInfo &);
++bool emitGetFieldPopIntAP( uint32_t , const SourceInfo &);
++bool emitGetFieldPopIntAPS( uint32_t , const SourceInfo &);
++bool emitGetFieldPopBool( uint32_t , const SourceInfo &);
++bool emitGetFieldPopPtr( uint32_t , const SourceInfo &);
++bool emitGetFieldPopFnPtr( uint32_t , const SourceInfo &);
++bool emitGetFieldPopMemberPtr( uint32_t , const SourceInfo &);
++bool emitGetFieldPopFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGetFieldPop(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGetFieldPop(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -12196,7 +12937,10 @@ case OP_GetFnPtr:
+   OS << "\t" << ReadArg<const Function *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetFnPtr( const Function * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetFnPtr( const Function * , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -12382,7 +13126,24 @@ case OP_GetGlobalFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetGlobalSint8( uint32_t , const SourceInfo &);
++bool emitGetGlobalUint8( uint32_t , const SourceInfo &);
++bool emitGetGlobalSint16( uint32_t , const SourceInfo &);
++bool emitGetGlobalUint16( uint32_t , const SourceInfo &);
++bool emitGetGlobalSint32( uint32_t , const SourceInfo &);
++bool emitGetGlobalUint32( uint32_t , const SourceInfo &);
++bool emitGetGlobalSint64( uint32_t , const SourceInfo &);
++bool emitGetGlobalUint64( uint32_t , const SourceInfo &);
++bool emitGetGlobalIntAP( uint32_t , const SourceInfo &);
++bool emitGetGlobalIntAPS( uint32_t , const SourceInfo &);
++bool emitGetGlobalBool( uint32_t , const SourceInfo &);
++bool emitGetGlobalPtr( uint32_t , const SourceInfo &);
++bool emitGetGlobalFnPtr( uint32_t , const SourceInfo &);
++bool emitGetGlobalMemberPtr( uint32_t , const SourceInfo &);
++bool emitGetGlobalFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetGlobalSint8( uint32_t , const SourceInfo &);
+ bool emitGetGlobalUint8( uint32_t , const SourceInfo &);
+ bool emitGetGlobalSint16( uint32_t , const SourceInfo &);
+@@ -12399,7 +13160,10 @@ bool emitGetGlobalFnPtr( uint32_t , const SourceInfo &);
+ bool emitGetGlobalMemberPtr( uint32_t , const SourceInfo &);
+ bool emitGetGlobalFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGetGlobal(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGetGlobal(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -12740,7 +13504,24 @@ case OP_GetGlobalUncheckedFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetGlobalUncheckedSint8( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedUint8( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedSint16( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedUint16( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedSint32( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedUint32( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedSint64( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedUint64( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedIntAP( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedIntAPS( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedBool( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedPtr( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedFnPtr( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedMemberPtr( uint32_t , const SourceInfo &);
++bool emitGetGlobalUncheckedFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetGlobalUncheckedSint8( uint32_t , const SourceInfo &);
+ bool emitGetGlobalUncheckedUint8( uint32_t , const SourceInfo &);
+ bool emitGetGlobalUncheckedSint16( uint32_t , const SourceInfo &);
+@@ -12757,7 +13538,10 @@ bool emitGetGlobalUncheckedFnPtr( uint32_t , const SourceInfo &);
+ bool emitGetGlobalUncheckedMemberPtr( uint32_t , const SourceInfo &);
+ bool emitGetGlobalUncheckedFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGetGlobalUnchecked(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGetGlobalUnchecked(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -13054,7 +13838,20 @@ case OP_GetIntPtrBool:
+   OS << "\t" << ReadArg<const Descriptor *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetIntPtrSint8( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrUint8( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrSint16( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrUint16( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrSint32( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrUint32( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrSint64( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrUint64( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrIntAP( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrIntAPS( const Descriptor * , const SourceInfo &);
++bool emitGetIntPtrBool( const Descriptor * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetIntPtrSint8( const Descriptor * , const SourceInfo &);
+ bool emitGetIntPtrUint8( const Descriptor * , const SourceInfo &);
+ bool emitGetIntPtrSint16( const Descriptor * , const SourceInfo &);
+@@ -13067,7 +13864,10 @@ bool emitGetIntPtrIntAP( const Descriptor * , const SourceInfo &);
+ bool emitGetIntPtrIntAPS( const Descriptor * , const SourceInfo &);
+ bool emitGetIntPtrBool( const Descriptor * , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGetIntPtr(PrimType, const Descriptor *, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGetIntPtr(PrimType, const Descriptor *, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -13369,7 +14169,7 @@ case OP_GetLocalFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitGetLocalSint8( uint32_t , const SourceInfo &);
+ bool emitGetLocalUint8( uint32_t , const SourceInfo &);
+ bool emitGetLocalSint16( uint32_t , const SourceInfo &);
+@@ -13390,7 +14190,31 @@ template<PrimType>
+ bool emitGetLocal(uint32_t, const SourceInfo &);
+ #endif
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitGetLocalSint8( uint32_t , const SourceInfo &);
++bool emitGetLocalUint8( uint32_t , const SourceInfo &);
++bool emitGetLocalSint16( uint32_t , const SourceInfo &);
++bool emitGetLocalUint16( uint32_t , const SourceInfo &);
++bool emitGetLocalSint32( uint32_t , const SourceInfo &);
++bool emitGetLocalUint32( uint32_t , const SourceInfo &);
++bool emitGetLocalSint64( uint32_t , const SourceInfo &);
++bool emitGetLocalUint64( uint32_t , const SourceInfo &);
++bool emitGetLocalIntAP( uint32_t , const SourceInfo &);
++bool emitGetLocalIntAPS( uint32_t , const SourceInfo &);
++bool emitGetLocalBool( uint32_t , const SourceInfo &);
++bool emitGetLocalPtr( uint32_t , const SourceInfo &);
++bool emitGetLocalFnPtr( uint32_t , const SourceInfo &);
++bool emitGetLocalMemberPtr( uint32_t , const SourceInfo &);
++bool emitGetLocalFloat( uint32_t , const SourceInfo &);
++#if defined(GET_EVAL_PROTO)
++template<PrimType>
++bool emitGetLocal(uint32_t, const SourceInfo &);
++#endif
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGetLocal(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGetLocal(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -13575,7 +14399,10 @@ case OP_GetMemberPtr:
+   OS << "\t" << ReadArg<const Decl*>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetMemberPtr( const Decl* , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetMemberPtr( const Decl* , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -13606,7 +14433,10 @@ case OP_GetMemberPtrBase:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetMemberPtrBase(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetMemberPtrBase(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -13638,7 +14468,10 @@ case OP_GetMemberPtrBasePop:
+   OS << "\t" << ReadArg<int32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetMemberPtrBasePop( int32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetMemberPtrBasePop( int32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -13669,7 +14502,10 @@ case OP_GetMemberPtrDecl:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetMemberPtrDecl(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetMemberPtrDecl(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -13855,7 +14691,7 @@ case OP_GetParamFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitGetParamSint8( uint32_t , const SourceInfo &);
+ bool emitGetParamUint8( uint32_t , const SourceInfo &);
+ bool emitGetParamSint16( uint32_t , const SourceInfo &);
+@@ -13872,7 +14708,27 @@ bool emitGetParamFnPtr( uint32_t , const SourceInfo &);
+ bool emitGetParamMemberPtr( uint32_t , const SourceInfo &);
+ bool emitGetParamFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitGetParamSint8( uint32_t , const SourceInfo &);
++bool emitGetParamUint8( uint32_t , const SourceInfo &);
++bool emitGetParamSint16( uint32_t , const SourceInfo &);
++bool emitGetParamUint16( uint32_t , const SourceInfo &);
++bool emitGetParamSint32( uint32_t , const SourceInfo &);
++bool emitGetParamUint32( uint32_t , const SourceInfo &);
++bool emitGetParamSint64( uint32_t , const SourceInfo &);
++bool emitGetParamUint64( uint32_t , const SourceInfo &);
++bool emitGetParamIntAP( uint32_t , const SourceInfo &);
++bool emitGetParamIntAPS( uint32_t , const SourceInfo &);
++bool emitGetParamBool( uint32_t , const SourceInfo &);
++bool emitGetParamPtr( uint32_t , const SourceInfo &);
++bool emitGetParamFnPtr( uint32_t , const SourceInfo &);
++bool emitGetParamMemberPtr( uint32_t , const SourceInfo &);
++bool emitGetParamFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGetParam(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGetParam(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -14059,7 +14915,10 @@ case OP_GetPtrActiveField:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrActiveField( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrActiveField( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14091,7 +14950,10 @@ case OP_GetPtrActiveThisField:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrActiveThisField( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrActiveThisField( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14123,7 +14985,10 @@ case OP_GetPtrBase:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrBase( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrBase( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14155,7 +15020,10 @@ case OP_GetPtrBasePop:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrBasePop( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrBasePop( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14187,7 +15055,10 @@ case OP_GetPtrDerivedPop:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrDerivedPop( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrDerivedPop( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14219,7 +15090,10 @@ case OP_GetPtrField:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrField( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrField( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14251,7 +15125,10 @@ case OP_GetPtrFieldPop:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrFieldPop( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrFieldPop( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14283,7 +15160,10 @@ case OP_GetPtrGlobal:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrGlobal( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrGlobal( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14315,7 +15195,10 @@ case OP_GetPtrLocal:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrLocal( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrLocal( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14340,7 +15223,10 @@ case OP_GetPtrParam:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrParam( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrParam( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14372,7 +15258,10 @@ case OP_GetPtrThisBase:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrThisBase( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrThisBase( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14404,7 +15293,10 @@ case OP_GetPtrThisField:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrThisField( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrThisField( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14436,7 +15328,10 @@ case OP_GetPtrThisVirtBase:
+   OS << "\t" << ReadArg<const RecordDecl *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrThisVirtBase( const RecordDecl * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrThisVirtBase( const RecordDecl * , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14468,7 +15363,10 @@ case OP_GetPtrVirtBasePop:
+   OS << "\t" << ReadArg<const RecordDecl *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetPtrVirtBasePop( const RecordDecl * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetPtrVirtBasePop( const RecordDecl * , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -14654,7 +15552,24 @@ case OP_GetThisFieldFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitGetThisFieldSint8( uint32_t , const SourceInfo &);
++bool emitGetThisFieldUint8( uint32_t , const SourceInfo &);
++bool emitGetThisFieldSint16( uint32_t , const SourceInfo &);
++bool emitGetThisFieldUint16( uint32_t , const SourceInfo &);
++bool emitGetThisFieldSint32( uint32_t , const SourceInfo &);
++bool emitGetThisFieldUint32( uint32_t , const SourceInfo &);
++bool emitGetThisFieldSint64( uint32_t , const SourceInfo &);
++bool emitGetThisFieldUint64( uint32_t , const SourceInfo &);
++bool emitGetThisFieldIntAP( uint32_t , const SourceInfo &);
++bool emitGetThisFieldIntAPS( uint32_t , const SourceInfo &);
++bool emitGetThisFieldBool( uint32_t , const SourceInfo &);
++bool emitGetThisFieldPtr( uint32_t , const SourceInfo &);
++bool emitGetThisFieldFnPtr( uint32_t , const SourceInfo &);
++bool emitGetThisFieldMemberPtr( uint32_t , const SourceInfo &);
++bool emitGetThisFieldFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitGetThisFieldSint8( uint32_t , const SourceInfo &);
+ bool emitGetThisFieldUint8( uint32_t , const SourceInfo &);
+ bool emitGetThisFieldSint16( uint32_t , const SourceInfo &);
+@@ -14671,7 +15586,10 @@ bool emitGetThisFieldFnPtr( uint32_t , const SourceInfo &);
+ bool emitGetThisFieldMemberPtr( uint32_t , const SourceInfo &);
+ bool emitGetThisFieldFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitGetThisField(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitGetThisField(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -14957,7 +15875,7 @@ case OP_IncBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitIncSint8(const SourceInfo &);
+ bool emitIncUint8(const SourceInfo &);
+ bool emitIncSint16(const SourceInfo &);
+@@ -14970,7 +15888,23 @@ bool emitIncIntAP(const SourceInfo &);
+ bool emitIncIntAPS(const SourceInfo &);
+ bool emitIncBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitIncSint8(const SourceInfo &);
++bool emitIncUint8(const SourceInfo &);
++bool emitIncSint16(const SourceInfo &);
++bool emitIncUint16(const SourceInfo &);
++bool emitIncSint32(const SourceInfo &);
++bool emitIncUint32(const SourceInfo &);
++bool emitIncSint64(const SourceInfo &);
++bool emitIncUint64(const SourceInfo &);
++bool emitIncIntAP(const SourceInfo &);
++bool emitIncIntAPS(const SourceInfo &);
++bool emitIncBool(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInc(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInc(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -15217,7 +16151,20 @@ case OP_IncPopBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitIncPopSint8(const SourceInfo &);
++bool emitIncPopUint8(const SourceInfo &);
++bool emitIncPopSint16(const SourceInfo &);
++bool emitIncPopUint16(const SourceInfo &);
++bool emitIncPopSint32(const SourceInfo &);
++bool emitIncPopUint32(const SourceInfo &);
++bool emitIncPopSint64(const SourceInfo &);
++bool emitIncPopUint64(const SourceInfo &);
++bool emitIncPopIntAP(const SourceInfo &);
++bool emitIncPopIntAPS(const SourceInfo &);
++bool emitIncPopBool(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitIncPopSint8(const SourceInfo &);
+ bool emitIncPopUint8(const SourceInfo &);
+ bool emitIncPopSint16(const SourceInfo &);
+@@ -15230,7 +16177,10 @@ bool emitIncPopIntAP(const SourceInfo &);
+ bool emitIncPopIntAPS(const SourceInfo &);
+ bool emitIncPopBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitIncPop(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitIncPop(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -15377,7 +16327,10 @@ case OP_IncPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitIncPtr(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitIncPtr(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -15409,7 +16362,10 @@ case OP_Incf:
+   OS << "\t" << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitIncf( llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitIncf( llvm::RoundingMode , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -15441,7 +16397,10 @@ case OP_IncfPop:
+   OS << "\t" << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitIncfPop( llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitIncfPop( llvm::RoundingMode , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -15612,7 +16571,7 @@ case OP_InitFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitInitSint8(const SourceInfo &);
+ bool emitInitUint8(const SourceInfo &);
+ bool emitInitSint16(const SourceInfo &);
+@@ -15629,7 +16588,27 @@ bool emitInitFnPtr(const SourceInfo &);
+ bool emitInitMemberPtr(const SourceInfo &);
+ bool emitInitFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitInitSint8(const SourceInfo &);
++bool emitInitUint8(const SourceInfo &);
++bool emitInitSint16(const SourceInfo &);
++bool emitInitUint16(const SourceInfo &);
++bool emitInitSint32(const SourceInfo &);
++bool emitInitUint32(const SourceInfo &);
++bool emitInitSint64(const SourceInfo &);
++bool emitInitUint64(const SourceInfo &);
++bool emitInitIntAP(const SourceInfo &);
++bool emitInitIntAPS(const SourceInfo &);
++bool emitInitBool(const SourceInfo &);
++bool emitInitPtr(const SourceInfo &);
++bool emitInitFnPtr(const SourceInfo &);
++bool emitInitMemberPtr(const SourceInfo &);
++bool emitInitFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInit(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInit(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -15926,7 +16905,20 @@ case OP_InitBitFieldBool:
+   OS << "\t" << ReadArg<const Record::Field *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInitBitFieldSint8( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldUint8( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldSint16( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldUint16( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldSint32( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldUint32( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldSint64( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldUint64( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldIntAP( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldIntAPS( const Record::Field * , const SourceInfo &);
++bool emitInitBitFieldBool( const Record::Field * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInitBitFieldSint8( const Record::Field * , const SourceInfo &);
+ bool emitInitBitFieldUint8( const Record::Field * , const SourceInfo &);
+ bool emitInitBitFieldSint16( const Record::Field * , const SourceInfo &);
+@@ -15939,7 +16931,10 @@ bool emitInitBitFieldIntAP( const Record::Field * , const SourceInfo &);
+ bool emitInitBitFieldIntAPS( const Record::Field * , const SourceInfo &);
+ bool emitInitBitFieldBool( const Record::Field * , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitBitField(PrimType, const Record::Field *, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitBitField(PrimType, const Record::Field *, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -16241,7 +17236,24 @@ case OP_InitElemFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInitElemSint8( uint32_t , const SourceInfo &);
++bool emitInitElemUint8( uint32_t , const SourceInfo &);
++bool emitInitElemSint16( uint32_t , const SourceInfo &);
++bool emitInitElemUint16( uint32_t , const SourceInfo &);
++bool emitInitElemSint32( uint32_t , const SourceInfo &);
++bool emitInitElemUint32( uint32_t , const SourceInfo &);
++bool emitInitElemSint64( uint32_t , const SourceInfo &);
++bool emitInitElemUint64( uint32_t , const SourceInfo &);
++bool emitInitElemIntAP( uint32_t , const SourceInfo &);
++bool emitInitElemIntAPS( uint32_t , const SourceInfo &);
++bool emitInitElemBool( uint32_t , const SourceInfo &);
++bool emitInitElemPtr( uint32_t , const SourceInfo &);
++bool emitInitElemFnPtr( uint32_t , const SourceInfo &);
++bool emitInitElemMemberPtr( uint32_t , const SourceInfo &);
++bool emitInitElemFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInitElemSint8( uint32_t , const SourceInfo &);
+ bool emitInitElemUint8( uint32_t , const SourceInfo &);
+ bool emitInitElemSint16( uint32_t , const SourceInfo &);
+@@ -16258,7 +17270,10 @@ bool emitInitElemFnPtr( uint32_t , const SourceInfo &);
+ bool emitInitElemMemberPtr( uint32_t , const SourceInfo &);
+ bool emitInitElemFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitElem(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitElem(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -16599,7 +17614,7 @@ case OP_InitElemPopFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitInitElemPopSint8( uint32_t , const SourceInfo &);
+ bool emitInitElemPopUint8( uint32_t , const SourceInfo &);
+ bool emitInitElemPopSint16( uint32_t , const SourceInfo &);
+@@ -16616,7 +17631,27 @@ bool emitInitElemPopFnPtr( uint32_t , const SourceInfo &);
+ bool emitInitElemPopMemberPtr( uint32_t , const SourceInfo &);
+ bool emitInitElemPopFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitInitElemPopSint8( uint32_t , const SourceInfo &);
++bool emitInitElemPopUint8( uint32_t , const SourceInfo &);
++bool emitInitElemPopSint16( uint32_t , const SourceInfo &);
++bool emitInitElemPopUint16( uint32_t , const SourceInfo &);
++bool emitInitElemPopSint32( uint32_t , const SourceInfo &);
++bool emitInitElemPopUint32( uint32_t , const SourceInfo &);
++bool emitInitElemPopSint64( uint32_t , const SourceInfo &);
++bool emitInitElemPopUint64( uint32_t , const SourceInfo &);
++bool emitInitElemPopIntAP( uint32_t , const SourceInfo &);
++bool emitInitElemPopIntAPS( uint32_t , const SourceInfo &);
++bool emitInitElemPopBool( uint32_t , const SourceInfo &);
++bool emitInitElemPopPtr( uint32_t , const SourceInfo &);
++bool emitInitElemPopFnPtr( uint32_t , const SourceInfo &);
++bool emitInitElemPopMemberPtr( uint32_t , const SourceInfo &);
++bool emitInitElemPopFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitElemPop(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitElemPop(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -16957,7 +17992,7 @@ case OP_InitFieldFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitInitFieldSint8( uint32_t , const SourceInfo &);
+ bool emitInitFieldUint8( uint32_t , const SourceInfo &);
+ bool emitInitFieldSint16( uint32_t , const SourceInfo &);
+@@ -16974,7 +18009,27 @@ bool emitInitFieldFnPtr( uint32_t , const SourceInfo &);
+ bool emitInitFieldMemberPtr( uint32_t , const SourceInfo &);
+ bool emitInitFieldFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitInitFieldSint8( uint32_t , const SourceInfo &);
++bool emitInitFieldUint8( uint32_t , const SourceInfo &);
++bool emitInitFieldSint16( uint32_t , const SourceInfo &);
++bool emitInitFieldUint16( uint32_t , const SourceInfo &);
++bool emitInitFieldSint32( uint32_t , const SourceInfo &);
++bool emitInitFieldUint32( uint32_t , const SourceInfo &);
++bool emitInitFieldSint64( uint32_t , const SourceInfo &);
++bool emitInitFieldUint64( uint32_t , const SourceInfo &);
++bool emitInitFieldIntAP( uint32_t , const SourceInfo &);
++bool emitInitFieldIntAPS( uint32_t , const SourceInfo &);
++bool emitInitFieldBool( uint32_t , const SourceInfo &);
++bool emitInitFieldPtr( uint32_t , const SourceInfo &);
++bool emitInitFieldFnPtr( uint32_t , const SourceInfo &);
++bool emitInitFieldMemberPtr( uint32_t , const SourceInfo &);
++bool emitInitFieldFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitField(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitField(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -17315,7 +18370,7 @@ case OP_InitFieldActiveFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitInitFieldActiveSint8( uint32_t , const SourceInfo &);
+ bool emitInitFieldActiveUint8( uint32_t , const SourceInfo &);
+ bool emitInitFieldActiveSint16( uint32_t , const SourceInfo &);
+@@ -17332,7 +18387,27 @@ bool emitInitFieldActiveFnPtr( uint32_t , const SourceInfo &);
+ bool emitInitFieldActiveMemberPtr( uint32_t , const SourceInfo &);
+ bool emitInitFieldActiveFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitInitFieldActiveSint8( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveUint8( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveSint16( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveUint16( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveSint32( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveUint32( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveSint64( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveUint64( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveIntAP( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveIntAPS( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveBool( uint32_t , const SourceInfo &);
++bool emitInitFieldActivePtr( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveFnPtr( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveMemberPtr( uint32_t , const SourceInfo &);
++bool emitInitFieldActiveFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitFieldActive(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitFieldActive(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -17673,7 +18748,24 @@ case OP_InitGlobalFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInitGlobalSint8( uint32_t , const SourceInfo &);
++bool emitInitGlobalUint8( uint32_t , const SourceInfo &);
++bool emitInitGlobalSint16( uint32_t , const SourceInfo &);
++bool emitInitGlobalUint16( uint32_t , const SourceInfo &);
++bool emitInitGlobalSint32( uint32_t , const SourceInfo &);
++bool emitInitGlobalUint32( uint32_t , const SourceInfo &);
++bool emitInitGlobalSint64( uint32_t , const SourceInfo &);
++bool emitInitGlobalUint64( uint32_t , const SourceInfo &);
++bool emitInitGlobalIntAP( uint32_t , const SourceInfo &);
++bool emitInitGlobalIntAPS( uint32_t , const SourceInfo &);
++bool emitInitGlobalBool( uint32_t , const SourceInfo &);
++bool emitInitGlobalPtr( uint32_t , const SourceInfo &);
++bool emitInitGlobalFnPtr( uint32_t , const SourceInfo &);
++bool emitInitGlobalMemberPtr( uint32_t , const SourceInfo &);
++bool emitInitGlobalFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInitGlobalSint8( uint32_t , const SourceInfo &);
+ bool emitInitGlobalUint8( uint32_t , const SourceInfo &);
+ bool emitInitGlobalSint16( uint32_t , const SourceInfo &);
+@@ -17690,7 +18782,10 @@ bool emitInitGlobalFnPtr( uint32_t , const SourceInfo &);
+ bool emitInitGlobalMemberPtr( uint32_t , const SourceInfo &);
+ bool emitInitGlobalFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitGlobal(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitGlobal(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -18046,7 +19141,24 @@ case OP_InitGlobalTempFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << ReadArg<const LifetimeExtendedTemporaryDecl *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInitGlobalTempSint8( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempUint8( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempSint16( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempUint16( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempSint32( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempUint32( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempSint64( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempUint64( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempIntAP( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempIntAPS( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempBool( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempPtr( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempFnPtr( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempMemberPtr( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++bool emitInitGlobalTempFloat( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInitGlobalTempSint8( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
+ bool emitInitGlobalTempUint8( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
+ bool emitInitGlobalTempSint16( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
+@@ -18063,7 +19175,10 @@ bool emitInitGlobalTempFnPtr( uint32_t ,  const LifetimeExtendedTemporaryDecl *
+ bool emitInitGlobalTempMemberPtr( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
+ bool emitInitGlobalTempFloat( uint32_t ,  const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitGlobalTemp(PrimType, uint32_t, const LifetimeExtendedTemporaryDecl *, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitGlobalTemp(PrimType, uint32_t, const LifetimeExtendedTemporaryDecl *, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -18250,7 +19365,10 @@ case OP_InitGlobalTempComp:
+   OS << "\t" << ReadArg<const LifetimeExtendedTemporaryDecl *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInitGlobalTempComp( const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInitGlobalTempComp( const LifetimeExtendedTemporaryDecl * , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -18421,7 +19539,7 @@ case OP_InitPopFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitInitPopSint8(const SourceInfo &);
+ bool emitInitPopUint8(const SourceInfo &);
+ bool emitInitPopSint16(const SourceInfo &);
+@@ -18438,7 +19556,27 @@ bool emitInitPopFnPtr(const SourceInfo &);
+ bool emitInitPopMemberPtr(const SourceInfo &);
+ bool emitInitPopFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitInitPopSint8(const SourceInfo &);
++bool emitInitPopUint8(const SourceInfo &);
++bool emitInitPopSint16(const SourceInfo &);
++bool emitInitPopUint16(const SourceInfo &);
++bool emitInitPopSint32(const SourceInfo &);
++bool emitInitPopUint32(const SourceInfo &);
++bool emitInitPopSint64(const SourceInfo &);
++bool emitInitPopUint64(const SourceInfo &);
++bool emitInitPopIntAP(const SourceInfo &);
++bool emitInitPopIntAPS(const SourceInfo &);
++bool emitInitPopBool(const SourceInfo &);
++bool emitInitPopPtr(const SourceInfo &);
++bool emitInitPopFnPtr(const SourceInfo &);
++bool emitInitPopMemberPtr(const SourceInfo &);
++bool emitInitPopFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitPop(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitPop(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -18746,7 +19884,20 @@ case OP_InitThisBitFieldBool:
+   OS << "\t" << ReadArg<const Record::Field *>(P, PC) << " " << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInitThisBitFieldSint8( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldUint8( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldSint16( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldUint16( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldSint32( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldUint32( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldSint64( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldUint64( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldIntAP( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldIntAPS( const Record::Field * ,  uint32_t , const SourceInfo &);
++bool emitInitThisBitFieldBool( const Record::Field * ,  uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInitThisBitFieldSint8( const Record::Field * ,  uint32_t , const SourceInfo &);
+ bool emitInitThisBitFieldUint8( const Record::Field * ,  uint32_t , const SourceInfo &);
+ bool emitInitThisBitFieldSint16( const Record::Field * ,  uint32_t , const SourceInfo &);
+@@ -18759,7 +19910,10 @@ bool emitInitThisBitFieldIntAP( const Record::Field * ,  uint32_t , const Source
+ bool emitInitThisBitFieldIntAPS( const Record::Field * ,  uint32_t , const SourceInfo &);
+ bool emitInitThisBitFieldBool( const Record::Field * ,  uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitThisBitField(PrimType, const Record::Field *, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitThisBitField(PrimType, const Record::Field *, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -19061,7 +20215,7 @@ case OP_InitThisFieldFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitInitThisFieldSint8( uint32_t , const SourceInfo &);
+ bool emitInitThisFieldUint8( uint32_t , const SourceInfo &);
+ bool emitInitThisFieldSint16( uint32_t , const SourceInfo &);
+@@ -19078,7 +20232,27 @@ bool emitInitThisFieldFnPtr( uint32_t , const SourceInfo &);
+ bool emitInitThisFieldMemberPtr( uint32_t , const SourceInfo &);
+ bool emitInitThisFieldFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitInitThisFieldSint8( uint32_t , const SourceInfo &);
++bool emitInitThisFieldUint8( uint32_t , const SourceInfo &);
++bool emitInitThisFieldSint16( uint32_t , const SourceInfo &);
++bool emitInitThisFieldUint16( uint32_t , const SourceInfo &);
++bool emitInitThisFieldSint32( uint32_t , const SourceInfo &);
++bool emitInitThisFieldUint32( uint32_t , const SourceInfo &);
++bool emitInitThisFieldSint64( uint32_t , const SourceInfo &);
++bool emitInitThisFieldUint64( uint32_t , const SourceInfo &);
++bool emitInitThisFieldIntAP( uint32_t , const SourceInfo &);
++bool emitInitThisFieldIntAPS( uint32_t , const SourceInfo &);
++bool emitInitThisFieldBool( uint32_t , const SourceInfo &);
++bool emitInitThisFieldPtr( uint32_t , const SourceInfo &);
++bool emitInitThisFieldFnPtr( uint32_t , const SourceInfo &);
++bool emitInitThisFieldMemberPtr( uint32_t , const SourceInfo &);
++bool emitInitThisFieldFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitThisField(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitThisField(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -19419,7 +20593,7 @@ case OP_InitThisFieldActiveFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitInitThisFieldActiveSint8( uint32_t , const SourceInfo &);
+ bool emitInitThisFieldActiveUint8( uint32_t , const SourceInfo &);
+ bool emitInitThisFieldActiveSint16( uint32_t , const SourceInfo &);
+@@ -19436,7 +20610,27 @@ bool emitInitThisFieldActiveFnPtr( uint32_t , const SourceInfo &);
+ bool emitInitThisFieldActiveMemberPtr( uint32_t , const SourceInfo &);
+ bool emitInitThisFieldActiveFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitInitThisFieldActiveSint8( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveUint8( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveSint16( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveUint16( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveSint32( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveUint32( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveSint64( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveUint64( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveIntAP( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveIntAPS( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveBool( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActivePtr( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveFnPtr( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveMemberPtr( uint32_t , const SourceInfo &);
++bool emitInitThisFieldActiveFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInitThisFieldActive(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInitThisFieldActive(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -19622,10 +20816,16 @@ case OP_InvBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInvBool(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInvBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitInv(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitInv(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -19672,7 +20872,10 @@ case OP_Invalid:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInvalid(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInvalid(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -19704,7 +20907,10 @@ case OP_InvalidCast:
+   OS << "\t" << ReadArg<CastKind>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInvalidCast( CastKind , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInvalidCast( CastKind , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -19736,7 +20942,10 @@ case OP_InvalidDeclRef:
+   OS << "\t" << ReadArg<const DeclRefExpr *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitInvalidDeclRef( const DeclRefExpr * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitInvalidDeclRef( const DeclRefExpr * , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -19768,7 +20977,10 @@ case OP_Jf:
+   OS << "\t" << ReadArg<int32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitJf( int32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitJf( int32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -19793,7 +21005,10 @@ case OP_Jmp:
+   OS << "\t" << ReadArg<int32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitJmp( int32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitJmp( int32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -19818,7 +21033,10 @@ case OP_Jt:
+   OS << "\t" << ReadArg<int32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitJt( int32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitJt( int32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -19972,7 +21190,7 @@ case OP_LEFnPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitLESint8(const SourceInfo &);
+ bool emitLEUint8(const SourceInfo &);
+ bool emitLESint16(const SourceInfo &);
+@@ -19988,7 +21206,26 @@ bool emitLEPtr(const SourceInfo &);
+ bool emitLEFloat(const SourceInfo &);
+ bool emitLEFnPtr(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitLESint8(const SourceInfo &);
++bool emitLEUint8(const SourceInfo &);
++bool emitLESint16(const SourceInfo &);
++bool emitLEUint16(const SourceInfo &);
++bool emitLESint32(const SourceInfo &);
++bool emitLEUint32(const SourceInfo &);
++bool emitLESint64(const SourceInfo &);
++bool emitLEUint64(const SourceInfo &);
++bool emitLEIntAP(const SourceInfo &);
++bool emitLEIntAPS(const SourceInfo &);
++bool emitLEBool(const SourceInfo &);
++bool emitLEPtr(const SourceInfo &);
++bool emitLEFloat(const SourceInfo &);
++bool emitLEFnPtr(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitLE(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitLE(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -20295,7 +21532,23 @@ case OP_LTFnPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitLTSint8(const SourceInfo &);
++bool emitLTUint8(const SourceInfo &);
++bool emitLTSint16(const SourceInfo &);
++bool emitLTUint16(const SourceInfo &);
++bool emitLTSint32(const SourceInfo &);
++bool emitLTUint32(const SourceInfo &);
++bool emitLTSint64(const SourceInfo &);
++bool emitLTUint64(const SourceInfo &);
++bool emitLTIntAP(const SourceInfo &);
++bool emitLTIntAPS(const SourceInfo &);
++bool emitLTBool(const SourceInfo &);
++bool emitLTPtr(const SourceInfo &);
++bool emitLTFloat(const SourceInfo &);
++bool emitLTFnPtr(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitLTSint8(const SourceInfo &);
+ bool emitLTUint8(const SourceInfo &);
+ bool emitLTSint16(const SourceInfo &);
+@@ -20311,7 +21564,10 @@ bool emitLTPtr(const SourceInfo &);
+ bool emitLTFloat(const SourceInfo &);
+ bool emitLTFnPtr(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitLT(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitLT(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -20628,7 +21884,7 @@ case OP_LoadFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitLoadSint8(const SourceInfo &);
+ bool emitLoadUint8(const SourceInfo &);
+ bool emitLoadSint16(const SourceInfo &);
+@@ -20645,7 +21901,27 @@ bool emitLoadFnPtr(const SourceInfo &);
+ bool emitLoadMemberPtr(const SourceInfo &);
+ bool emitLoadFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitLoadSint8(const SourceInfo &);
++bool emitLoadUint8(const SourceInfo &);
++bool emitLoadSint16(const SourceInfo &);
++bool emitLoadUint16(const SourceInfo &);
++bool emitLoadSint32(const SourceInfo &);
++bool emitLoadUint32(const SourceInfo &);
++bool emitLoadSint64(const SourceInfo &);
++bool emitLoadUint64(const SourceInfo &);
++bool emitLoadIntAP(const SourceInfo &);
++bool emitLoadIntAPS(const SourceInfo &);
++bool emitLoadBool(const SourceInfo &);
++bool emitLoadPtr(const SourceInfo &);
++bool emitLoadFnPtr(const SourceInfo &);
++bool emitLoadMemberPtr(const SourceInfo &);
++bool emitLoadFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitLoad(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitLoad(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -20971,7 +22247,24 @@ case OP_LoadPopFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitLoadPopSint8(const SourceInfo &);
++bool emitLoadPopUint8(const SourceInfo &);
++bool emitLoadPopSint16(const SourceInfo &);
++bool emitLoadPopUint16(const SourceInfo &);
++bool emitLoadPopSint32(const SourceInfo &);
++bool emitLoadPopUint32(const SourceInfo &);
++bool emitLoadPopSint64(const SourceInfo &);
++bool emitLoadPopUint64(const SourceInfo &);
++bool emitLoadPopIntAP(const SourceInfo &);
++bool emitLoadPopIntAPS(const SourceInfo &);
++bool emitLoadPopBool(const SourceInfo &);
++bool emitLoadPopPtr(const SourceInfo &);
++bool emitLoadPopFnPtr(const SourceInfo &);
++bool emitLoadPopMemberPtr(const SourceInfo &);
++bool emitLoadPopFloat(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitLoadPopSint8(const SourceInfo &);
+ bool emitLoadPopUint8(const SourceInfo &);
+ bool emitLoadPopSint16(const SourceInfo &);
+@@ -20988,7 +22281,10 @@ bool emitLoadPopFnPtr(const SourceInfo &);
+ bool emitLoadPopMemberPtr(const SourceInfo &);
+ bool emitLoadPopFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitLoadPop(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitLoadPop(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -21174,7 +22470,10 @@ case OP_Memcpy:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitMemcpy(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitMemcpy(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -21305,7 +22604,20 @@ case OP_MulBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitMulSint8(const SourceInfo &);
++bool emitMulUint8(const SourceInfo &);
++bool emitMulSint16(const SourceInfo &);
++bool emitMulUint16(const SourceInfo &);
++bool emitMulSint32(const SourceInfo &);
++bool emitMulUint32(const SourceInfo &);
++bool emitMulSint64(const SourceInfo &);
++bool emitMulUint64(const SourceInfo &);
++bool emitMulIntAP(const SourceInfo &);
++bool emitMulIntAPS(const SourceInfo &);
++bool emitMulBool(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitMulSint8(const SourceInfo &);
+ bool emitMulUint8(const SourceInfo &);
+ bool emitMulSint16(const SourceInfo &);
+@@ -21318,7 +22630,10 @@ bool emitMulIntAP(const SourceInfo &);
+ bool emitMulIntAPS(const SourceInfo &);
+ bool emitMulBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitMul(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitMul(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -21565,7 +22880,20 @@ case OP_MulcFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitMulcSint8(const SourceInfo &);
++bool emitMulcUint8(const SourceInfo &);
++bool emitMulcSint16(const SourceInfo &);
++bool emitMulcUint16(const SourceInfo &);
++bool emitMulcSint32(const SourceInfo &);
++bool emitMulcUint32(const SourceInfo &);
++bool emitMulcSint64(const SourceInfo &);
++bool emitMulcUint64(const SourceInfo &);
++bool emitMulcIntAP(const SourceInfo &);
++bool emitMulcIntAPS(const SourceInfo &);
++bool emitMulcFloat(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitMulcSint8(const SourceInfo &);
+ bool emitMulcUint8(const SourceInfo &);
+ bool emitMulcSint16(const SourceInfo &);
+@@ -21578,7 +22906,10 @@ bool emitMulcIntAP(const SourceInfo &);
+ bool emitMulcIntAPS(const SourceInfo &);
+ bool emitMulcFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitMulc(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitMulc(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -21726,7 +23057,10 @@ case OP_Mulf:
+   OS << "\t" << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitMulf( llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitMulf( llvm::RoundingMode , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -21897,7 +23231,7 @@ case OP_NEFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitNESint8(const SourceInfo &);
+ bool emitNEUint8(const SourceInfo &);
+ bool emitNESint16(const SourceInfo &);
+@@ -21914,7 +23248,27 @@ bool emitNEFnPtr(const SourceInfo &);
+ bool emitNEMemberPtr(const SourceInfo &);
+ bool emitNEFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitNESint8(const SourceInfo &);
++bool emitNEUint8(const SourceInfo &);
++bool emitNESint16(const SourceInfo &);
++bool emitNEUint16(const SourceInfo &);
++bool emitNESint32(const SourceInfo &);
++bool emitNEUint32(const SourceInfo &);
++bool emitNESint64(const SourceInfo &);
++bool emitNEUint64(const SourceInfo &);
++bool emitNEIntAP(const SourceInfo &);
++bool emitNEIntAPS(const SourceInfo &);
++bool emitNEBool(const SourceInfo &);
++bool emitNEPtr(const SourceInfo &);
++bool emitNEFnPtr(const SourceInfo &);
++bool emitNEMemberPtr(const SourceInfo &);
++bool emitNEFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitNE(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitNE(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -22100,7 +23454,10 @@ case OP_NarrowPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitNarrowPtr(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitNarrowPtr(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -22241,7 +23598,7 @@ case OP_NegFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitNegSint8(const SourceInfo &);
+ bool emitNegUint8(const SourceInfo &);
+ bool emitNegSint16(const SourceInfo &);
+@@ -22255,7 +23612,24 @@ bool emitNegIntAPS(const SourceInfo &);
+ bool emitNegBool(const SourceInfo &);
+ bool emitNegFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitNegSint8(const SourceInfo &);
++bool emitNegUint8(const SourceInfo &);
++bool emitNegSint16(const SourceInfo &);
++bool emitNegUint16(const SourceInfo &);
++bool emitNegSint32(const SourceInfo &);
++bool emitNegUint32(const SourceInfo &);
++bool emitNegSint64(const SourceInfo &);
++bool emitNegUint64(const SourceInfo &);
++bool emitNegIntAP(const SourceInfo &);
++bool emitNegIntAPS(const SourceInfo &);
++bool emitNegBool(const SourceInfo &);
++bool emitNegFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitNeg(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitNeg(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -22412,7 +23786,10 @@ case OP_NoRet:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitNoRet(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitNoRet(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -22466,12 +23843,20 @@ case OP_NullMemberPtr:
+   OS << "\t" << ReadArg<const Descriptor *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitNullPtr( const Descriptor * , const SourceInfo &);
++bool emitNullFnPtr( const Descriptor * , const SourceInfo &);
++bool emitNullMemberPtr( const Descriptor * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitNullPtr( const Descriptor * , const SourceInfo &);
+ bool emitNullFnPtr( const Descriptor * , const SourceInfo &);
+ bool emitNullMemberPtr( const Descriptor * , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitNull(PrimType, const Descriptor *, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitNull(PrimType, const Descriptor *, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -22638,7 +24023,19 @@ case OP_OffsetOfIntAPS:
+   OS << "\t" << ReadArg<const OffsetOfExpr *>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitOffsetOfSint8( const OffsetOfExpr * , const SourceInfo &);
++bool emitOffsetOfUint8( const OffsetOfExpr * , const SourceInfo &);
++bool emitOffsetOfSint16( const OffsetOfExpr * , const SourceInfo &);
++bool emitOffsetOfUint16( const OffsetOfExpr * , const SourceInfo &);
++bool emitOffsetOfSint32( const OffsetOfExpr * , const SourceInfo &);
++bool emitOffsetOfUint32( const OffsetOfExpr * , const SourceInfo &);
++bool emitOffsetOfSint64( const OffsetOfExpr * , const SourceInfo &);
++bool emitOffsetOfUint64( const OffsetOfExpr * , const SourceInfo &);
++bool emitOffsetOfIntAP( const OffsetOfExpr * , const SourceInfo &);
++bool emitOffsetOfIntAPS( const OffsetOfExpr * , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitOffsetOfSint8( const OffsetOfExpr * , const SourceInfo &);
+ bool emitOffsetOfUint8( const OffsetOfExpr * , const SourceInfo &);
+ bool emitOffsetOfSint16( const OffsetOfExpr * , const SourceInfo &);
+@@ -22650,7 +24047,10 @@ bool emitOffsetOfUint64( const OffsetOfExpr * , const SourceInfo &);
+ bool emitOffsetOfIntAP( const OffsetOfExpr * , const SourceInfo &);
+ bool emitOffsetOfIntAPS( const OffsetOfExpr * , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitOffsetOf(PrimType, const OffsetOfExpr *, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitOffsetOf(PrimType, const OffsetOfExpr *, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -22927,7 +24327,7 @@ case OP_PopFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitPopSint8(const SourceInfo &);
+ bool emitPopUint8(const SourceInfo &);
+ bool emitPopSint16(const SourceInfo &);
+@@ -22944,7 +24344,27 @@ bool emitPopFnPtr(const SourceInfo &);
+ bool emitPopMemberPtr(const SourceInfo &);
+ bool emitPopFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitPopSint8(const SourceInfo &);
++bool emitPopUint8(const SourceInfo &);
++bool emitPopSint16(const SourceInfo &);
++bool emitPopUint16(const SourceInfo &);
++bool emitPopSint32(const SourceInfo &);
++bool emitPopUint32(const SourceInfo &);
++bool emitPopSint64(const SourceInfo &);
++bool emitPopUint64(const SourceInfo &);
++bool emitPopIntAP(const SourceInfo &);
++bool emitPopIntAPS(const SourceInfo &);
++bool emitPopBool(const SourceInfo &);
++bool emitPopPtr(const SourceInfo &);
++bool emitPopFnPtr(const SourceInfo &);
++bool emitPopMemberPtr(const SourceInfo &);
++bool emitPopFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitPop(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitPop(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -23131,7 +24551,10 @@ case OP_PtrPtrCast:
+   OS << "\t" << ReadArg<bool>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitPtrPtrCast( bool , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitPtrPtrCast( bool , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -23162,7 +24585,10 @@ case OP_RVOPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitRVOPtr(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitRVOPtr(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -23283,7 +24709,7 @@ case OP_RemIntAPS:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitRemSint8(const SourceInfo &);
+ bool emitRemUint8(const SourceInfo &);
+ bool emitRemSint16(const SourceInfo &);
+@@ -23295,7 +24721,22 @@ bool emitRemUint64(const SourceInfo &);
+ bool emitRemIntAP(const SourceInfo &);
+ bool emitRemIntAPS(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitRemSint8(const SourceInfo &);
++bool emitRemUint8(const SourceInfo &);
++bool emitRemSint16(const SourceInfo &);
++bool emitRemUint16(const SourceInfo &);
++bool emitRemSint32(const SourceInfo &);
++bool emitRemUint32(const SourceInfo &);
++bool emitRemSint64(const SourceInfo &);
++bool emitRemUint64(const SourceInfo &);
++bool emitRemIntAP(const SourceInfo &);
++bool emitRemIntAPS(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitRem(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitRem(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -23647,7 +25088,7 @@ case OP_RetFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitRetSint8(const SourceInfo &);
+ bool emitRetUint8(const SourceInfo &);
+ bool emitRetSint16(const SourceInfo &);
+@@ -23668,7 +25109,31 @@ template<PrimType>
+ bool emitRet(const SourceInfo &);
+ #endif
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitRetSint8(const SourceInfo &);
++bool emitRetUint8(const SourceInfo &);
++bool emitRetSint16(const SourceInfo &);
++bool emitRetUint16(const SourceInfo &);
++bool emitRetSint32(const SourceInfo &);
++bool emitRetUint32(const SourceInfo &);
++bool emitRetSint64(const SourceInfo &);
++bool emitRetUint64(const SourceInfo &);
++bool emitRetIntAP(const SourceInfo &);
++bool emitRetIntAPS(const SourceInfo &);
++bool emitRetBool(const SourceInfo &);
++bool emitRetPtr(const SourceInfo &);
++bool emitRetFnPtr(const SourceInfo &);
++bool emitRetMemberPtr(const SourceInfo &);
++bool emitRetFloat(const SourceInfo &);
++#if defined(GET_EVAL_PROTO)
++template<PrimType>
++bool emitRet(const SourceInfo &);
++#endif
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitRet(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitRet(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -23857,7 +25322,10 @@ case OP_RetValue:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitRetValue(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitRetValue(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -23886,7 +25354,10 @@ case OP_RetVoid:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitRetVoid(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitRetVoid(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -24065,7 +25536,24 @@ case OP_SetFieldFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitSetFieldSint8( uint32_t , const SourceInfo &);
++bool emitSetFieldUint8( uint32_t , const SourceInfo &);
++bool emitSetFieldSint16( uint32_t , const SourceInfo &);
++bool emitSetFieldUint16( uint32_t , const SourceInfo &);
++bool emitSetFieldSint32( uint32_t , const SourceInfo &);
++bool emitSetFieldUint32( uint32_t , const SourceInfo &);
++bool emitSetFieldSint64( uint32_t , const SourceInfo &);
++bool emitSetFieldUint64( uint32_t , const SourceInfo &);
++bool emitSetFieldIntAP( uint32_t , const SourceInfo &);
++bool emitSetFieldIntAPS( uint32_t , const SourceInfo &);
++bool emitSetFieldBool( uint32_t , const SourceInfo &);
++bool emitSetFieldPtr( uint32_t , const SourceInfo &);
++bool emitSetFieldFnPtr( uint32_t , const SourceInfo &);
++bool emitSetFieldMemberPtr( uint32_t , const SourceInfo &);
++bool emitSetFieldFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitSetFieldSint8( uint32_t , const SourceInfo &);
+ bool emitSetFieldUint8( uint32_t , const SourceInfo &);
+ bool emitSetFieldSint16( uint32_t , const SourceInfo &);
+@@ -24082,7 +25570,10 @@ bool emitSetFieldFnPtr( uint32_t , const SourceInfo &);
+ bool emitSetFieldMemberPtr( uint32_t , const SourceInfo &);
+ bool emitSetFieldFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitSetField(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitSetField(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -24423,7 +25914,7 @@ case OP_SetGlobalFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitSetGlobalSint8( uint32_t , const SourceInfo &);
+ bool emitSetGlobalUint8( uint32_t , const SourceInfo &);
+ bool emitSetGlobalSint16( uint32_t , const SourceInfo &);
+@@ -24440,7 +25931,27 @@ bool emitSetGlobalFnPtr( uint32_t , const SourceInfo &);
+ bool emitSetGlobalMemberPtr( uint32_t , const SourceInfo &);
+ bool emitSetGlobalFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitSetGlobalSint8( uint32_t , const SourceInfo &);
++bool emitSetGlobalUint8( uint32_t , const SourceInfo &);
++bool emitSetGlobalSint16( uint32_t , const SourceInfo &);
++bool emitSetGlobalUint16( uint32_t , const SourceInfo &);
++bool emitSetGlobalSint32( uint32_t , const SourceInfo &);
++bool emitSetGlobalUint32( uint32_t , const SourceInfo &);
++bool emitSetGlobalSint64( uint32_t , const SourceInfo &);
++bool emitSetGlobalUint64( uint32_t , const SourceInfo &);
++bool emitSetGlobalIntAP( uint32_t , const SourceInfo &);
++bool emitSetGlobalIntAPS( uint32_t , const SourceInfo &);
++bool emitSetGlobalBool( uint32_t , const SourceInfo &);
++bool emitSetGlobalPtr( uint32_t , const SourceInfo &);
++bool emitSetGlobalFnPtr( uint32_t , const SourceInfo &);
++bool emitSetGlobalMemberPtr( uint32_t , const SourceInfo &);
++bool emitSetGlobalFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitSetGlobal(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitSetGlobal(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -24781,7 +26292,7 @@ case OP_SetLocalFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitSetLocalSint8( uint32_t , const SourceInfo &);
+ bool emitSetLocalUint8( uint32_t , const SourceInfo &);
+ bool emitSetLocalSint16( uint32_t , const SourceInfo &);
+@@ -24802,7 +26313,31 @@ template<PrimType>
+ bool emitSetLocal(uint32_t, const SourceInfo &);
+ #endif
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitSetLocalSint8( uint32_t , const SourceInfo &);
++bool emitSetLocalUint8( uint32_t , const SourceInfo &);
++bool emitSetLocalSint16( uint32_t , const SourceInfo &);
++bool emitSetLocalUint16( uint32_t , const SourceInfo &);
++bool emitSetLocalSint32( uint32_t , const SourceInfo &);
++bool emitSetLocalUint32( uint32_t , const SourceInfo &);
++bool emitSetLocalSint64( uint32_t , const SourceInfo &);
++bool emitSetLocalUint64( uint32_t , const SourceInfo &);
++bool emitSetLocalIntAP( uint32_t , const SourceInfo &);
++bool emitSetLocalIntAPS( uint32_t , const SourceInfo &);
++bool emitSetLocalBool( uint32_t , const SourceInfo &);
++bool emitSetLocalPtr( uint32_t , const SourceInfo &);
++bool emitSetLocalFnPtr( uint32_t , const SourceInfo &);
++bool emitSetLocalMemberPtr( uint32_t , const SourceInfo &);
++bool emitSetLocalFloat( uint32_t , const SourceInfo &);
++#if defined(GET_EVAL_PROTO)
++template<PrimType>
++bool emitSetLocal(uint32_t, const SourceInfo &);
++#endif
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitSetLocal(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitSetLocal(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -25141,7 +26676,24 @@ case OP_SetParamFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitSetParamSint8( uint32_t , const SourceInfo &);
++bool emitSetParamUint8( uint32_t , const SourceInfo &);
++bool emitSetParamSint16( uint32_t , const SourceInfo &);
++bool emitSetParamUint16( uint32_t , const SourceInfo &);
++bool emitSetParamSint32( uint32_t , const SourceInfo &);
++bool emitSetParamUint32( uint32_t , const SourceInfo &);
++bool emitSetParamSint64( uint32_t , const SourceInfo &);
++bool emitSetParamUint64( uint32_t , const SourceInfo &);
++bool emitSetParamIntAP( uint32_t , const SourceInfo &);
++bool emitSetParamIntAPS( uint32_t , const SourceInfo &);
++bool emitSetParamBool( uint32_t , const SourceInfo &);
++bool emitSetParamPtr( uint32_t , const SourceInfo &);
++bool emitSetParamFnPtr( uint32_t , const SourceInfo &);
++bool emitSetParamMemberPtr( uint32_t , const SourceInfo &);
++bool emitSetParamFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitSetParamSint8( uint32_t , const SourceInfo &);
+ bool emitSetParamUint8( uint32_t , const SourceInfo &);
+ bool emitSetParamSint16( uint32_t , const SourceInfo &);
+@@ -25158,7 +26710,10 @@ bool emitSetParamFnPtr( uint32_t , const SourceInfo &);
+ bool emitSetParamMemberPtr( uint32_t , const SourceInfo &);
+ bool emitSetParamFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitSetParam(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitSetParam(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -25499,7 +27054,7 @@ case OP_SetThisFieldFloat:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitSetThisFieldSint8( uint32_t , const SourceInfo &);
+ bool emitSetThisFieldUint8( uint32_t , const SourceInfo &);
+ bool emitSetThisFieldSint16( uint32_t , const SourceInfo &);
+@@ -25516,7 +27071,27 @@ bool emitSetThisFieldFnPtr( uint32_t , const SourceInfo &);
+ bool emitSetThisFieldMemberPtr( uint32_t , const SourceInfo &);
+ bool emitSetThisFieldFloat( uint32_t , const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitSetThisFieldSint8( uint32_t , const SourceInfo &);
++bool emitSetThisFieldUint8( uint32_t , const SourceInfo &);
++bool emitSetThisFieldSint16( uint32_t , const SourceInfo &);
++bool emitSetThisFieldUint16( uint32_t , const SourceInfo &);
++bool emitSetThisFieldSint32( uint32_t , const SourceInfo &);
++bool emitSetThisFieldUint32( uint32_t , const SourceInfo &);
++bool emitSetThisFieldSint64( uint32_t , const SourceInfo &);
++bool emitSetThisFieldUint64( uint32_t , const SourceInfo &);
++bool emitSetThisFieldIntAP( uint32_t , const SourceInfo &);
++bool emitSetThisFieldIntAPS( uint32_t , const SourceInfo &);
++bool emitSetThisFieldBool( uint32_t , const SourceInfo &);
++bool emitSetThisFieldPtr( uint32_t , const SourceInfo &);
++bool emitSetThisFieldFnPtr( uint32_t , const SourceInfo &);
++bool emitSetThisFieldMemberPtr( uint32_t , const SourceInfo &);
++bool emitSetThisFieldFloat( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitSetThisField(PrimType, uint32_t, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitSetThisField(PrimType, uint32_t, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -26692,7 +28267,109 @@ case OP_ShlIntAPSIntAPS:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitShlSint8Sint8(const SourceInfo &);
++bool emitShlSint8Uint8(const SourceInfo &);
++bool emitShlSint8Sint16(const SourceInfo &);
++bool emitShlSint8Uint16(const SourceInfo &);
++bool emitShlSint8Sint32(const SourceInfo &);
++bool emitShlSint8Uint32(const SourceInfo &);
++bool emitShlSint8Sint64(const SourceInfo &);
++bool emitShlSint8Uint64(const SourceInfo &);
++bool emitShlSint8IntAP(const SourceInfo &);
++bool emitShlSint8IntAPS(const SourceInfo &);
++bool emitShlUint8Sint8(const SourceInfo &);
++bool emitShlUint8Uint8(const SourceInfo &);
++bool emitShlUint8Sint16(const SourceInfo &);
++bool emitShlUint8Uint16(const SourceInfo &);
++bool emitShlUint8Sint32(const SourceInfo &);
++bool emitShlUint8Uint32(const SourceInfo &);
++bool emitShlUint8Sint64(const SourceInfo &);
++bool emitShlUint8Uint64(const SourceInfo &);
++bool emitShlUint8IntAP(const SourceInfo &);
++bool emitShlUint8IntAPS(const SourceInfo &);
++bool emitShlSint16Sint8(const SourceInfo &);
++bool emitShlSint16Uint8(const SourceInfo &);
++bool emitShlSint16Sint16(const SourceInfo &);
++bool emitShlSint16Uint16(const SourceInfo &);
++bool emitShlSint16Sint32(const SourceInfo &);
++bool emitShlSint16Uint32(const SourceInfo &);
++bool emitShlSint16Sint64(const SourceInfo &);
++bool emitShlSint16Uint64(const SourceInfo &);
++bool emitShlSint16IntAP(const SourceInfo &);
++bool emitShlSint16IntAPS(const SourceInfo &);
++bool emitShlUint16Sint8(const SourceInfo &);
++bool emitShlUint16Uint8(const SourceInfo &);
++bool emitShlUint16Sint16(const SourceInfo &);
++bool emitShlUint16Uint16(const SourceInfo &);
++bool emitShlUint16Sint32(const SourceInfo &);
++bool emitShlUint16Uint32(const SourceInfo &);
++bool emitShlUint16Sint64(const SourceInfo &);
++bool emitShlUint16Uint64(const SourceInfo &);
++bool emitShlUint16IntAP(const SourceInfo &);
++bool emitShlUint16IntAPS(const SourceInfo &);
++bool emitShlSint32Sint8(const SourceInfo &);
++bool emitShlSint32Uint8(const SourceInfo &);
++bool emitShlSint32Sint16(const SourceInfo &);
++bool emitShlSint32Uint16(const SourceInfo &);
++bool emitShlSint32Sint32(const SourceInfo &);
++bool emitShlSint32Uint32(const SourceInfo &);
++bool emitShlSint32Sint64(const SourceInfo &);
++bool emitShlSint32Uint64(const SourceInfo &);
++bool emitShlSint32IntAP(const SourceInfo &);
++bool emitShlSint32IntAPS(const SourceInfo &);
++bool emitShlUint32Sint8(const SourceInfo &);
++bool emitShlUint32Uint8(const SourceInfo &);
++bool emitShlUint32Sint16(const SourceInfo &);
++bool emitShlUint32Uint16(const SourceInfo &);
++bool emitShlUint32Sint32(const SourceInfo &);
++bool emitShlUint32Uint32(const SourceInfo &);
++bool emitShlUint32Sint64(const SourceInfo &);
++bool emitShlUint32Uint64(const SourceInfo &);
++bool emitShlUint32IntAP(const SourceInfo &);
++bool emitShlUint32IntAPS(const SourceInfo &);
++bool emitShlSint64Sint8(const SourceInfo &);
++bool emitShlSint64Uint8(const SourceInfo &);
++bool emitShlSint64Sint16(const SourceInfo &);
++bool emitShlSint64Uint16(const SourceInfo &);
++bool emitShlSint64Sint32(const SourceInfo &);
++bool emitShlSint64Uint32(const SourceInfo &);
++bool emitShlSint64Sint64(const SourceInfo &);
++bool emitShlSint64Uint64(const SourceInfo &);
++bool emitShlSint64IntAP(const SourceInfo &);
++bool emitShlSint64IntAPS(const SourceInfo &);
++bool emitShlUint64Sint8(const SourceInfo &);
++bool emitShlUint64Uint8(const SourceInfo &);
++bool emitShlUint64Sint16(const SourceInfo &);
++bool emitShlUint64Uint16(const SourceInfo &);
++bool emitShlUint64Sint32(const SourceInfo &);
++bool emitShlUint64Uint32(const SourceInfo &);
++bool emitShlUint64Sint64(const SourceInfo &);
++bool emitShlUint64Uint64(const SourceInfo &);
++bool emitShlUint64IntAP(const SourceInfo &);
++bool emitShlUint64IntAPS(const SourceInfo &);
++bool emitShlIntAPSint8(const SourceInfo &);
++bool emitShlIntAPUint8(const SourceInfo &);
++bool emitShlIntAPSint16(const SourceInfo &);
++bool emitShlIntAPUint16(const SourceInfo &);
++bool emitShlIntAPSint32(const SourceInfo &);
++bool emitShlIntAPUint32(const SourceInfo &);
++bool emitShlIntAPSint64(const SourceInfo &);
++bool emitShlIntAPUint64(const SourceInfo &);
++bool emitShlIntAPIntAP(const SourceInfo &);
++bool emitShlIntAPIntAPS(const SourceInfo &);
++bool emitShlIntAPSSint8(const SourceInfo &);
++bool emitShlIntAPSUint8(const SourceInfo &);
++bool emitShlIntAPSSint16(const SourceInfo &);
++bool emitShlIntAPSUint16(const SourceInfo &);
++bool emitShlIntAPSSint32(const SourceInfo &);
++bool emitShlIntAPSUint32(const SourceInfo &);
++bool emitShlIntAPSSint64(const SourceInfo &);
++bool emitShlIntAPSUint64(const SourceInfo &);
++bool emitShlIntAPSIntAP(const SourceInfo &);
++bool emitShlIntAPSIntAPS(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitShlSint8Sint8(const SourceInfo &);
+ bool emitShlSint8Uint8(const SourceInfo &);
+ bool emitShlSint8Sint16(const SourceInfo &);
+@@ -26794,7 +28471,10 @@ bool emitShlIntAPSUint64(const SourceInfo &);
+ bool emitShlIntAPSIntAP(const SourceInfo &);
+ bool emitShlIntAPSIntAPS(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitShl(PrimType, PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitShl(PrimType, PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -28871,7 +30551,7 @@ case OP_ShrIntAPSIntAPS:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitShrSint8Sint8(const SourceInfo &);
+ bool emitShrSint8Uint8(const SourceInfo &);
+ bool emitShrSint8Sint16(const SourceInfo &);
+@@ -28973,7 +30653,112 @@ bool emitShrIntAPSUint64(const SourceInfo &);
+ bool emitShrIntAPSIntAP(const SourceInfo &);
+ bool emitShrIntAPSIntAPS(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitShrSint8Sint8(const SourceInfo &);
++bool emitShrSint8Uint8(const SourceInfo &);
++bool emitShrSint8Sint16(const SourceInfo &);
++bool emitShrSint8Uint16(const SourceInfo &);
++bool emitShrSint8Sint32(const SourceInfo &);
++bool emitShrSint8Uint32(const SourceInfo &);
++bool emitShrSint8Sint64(const SourceInfo &);
++bool emitShrSint8Uint64(const SourceInfo &);
++bool emitShrSint8IntAP(const SourceInfo &);
++bool emitShrSint8IntAPS(const SourceInfo &);
++bool emitShrUint8Sint8(const SourceInfo &);
++bool emitShrUint8Uint8(const SourceInfo &);
++bool emitShrUint8Sint16(const SourceInfo &);
++bool emitShrUint8Uint16(const SourceInfo &);
++bool emitShrUint8Sint32(const SourceInfo &);
++bool emitShrUint8Uint32(const SourceInfo &);
++bool emitShrUint8Sint64(const SourceInfo &);
++bool emitShrUint8Uint64(const SourceInfo &);
++bool emitShrUint8IntAP(const SourceInfo &);
++bool emitShrUint8IntAPS(const SourceInfo &);
++bool emitShrSint16Sint8(const SourceInfo &);
++bool emitShrSint16Uint8(const SourceInfo &);
++bool emitShrSint16Sint16(const SourceInfo &);
++bool emitShrSint16Uint16(const SourceInfo &);
++bool emitShrSint16Sint32(const SourceInfo &);
++bool emitShrSint16Uint32(const SourceInfo &);
++bool emitShrSint16Sint64(const SourceInfo &);
++bool emitShrSint16Uint64(const SourceInfo &);
++bool emitShrSint16IntAP(const SourceInfo &);
++bool emitShrSint16IntAPS(const SourceInfo &);
++bool emitShrUint16Sint8(const SourceInfo &);
++bool emitShrUint16Uint8(const SourceInfo &);
++bool emitShrUint16Sint16(const SourceInfo &);
++bool emitShrUint16Uint16(const SourceInfo &);
++bool emitShrUint16Sint32(const SourceInfo &);
++bool emitShrUint16Uint32(const SourceInfo &);
++bool emitShrUint16Sint64(const SourceInfo &);
++bool emitShrUint16Uint64(const SourceInfo &);
++bool emitShrUint16IntAP(const SourceInfo &);
++bool emitShrUint16IntAPS(const SourceInfo &);
++bool emitShrSint32Sint8(const SourceInfo &);
++bool emitShrSint32Uint8(const SourceInfo &);
++bool emitShrSint32Sint16(const SourceInfo &);
++bool emitShrSint32Uint16(const SourceInfo &);
++bool emitShrSint32Sint32(const SourceInfo &);
++bool emitShrSint32Uint32(const SourceInfo &);
++bool emitShrSint32Sint64(const SourceInfo &);
++bool emitShrSint32Uint64(const SourceInfo &);
++bool emitShrSint32IntAP(const SourceInfo &);
++bool emitShrSint32IntAPS(const SourceInfo &);
++bool emitShrUint32Sint8(const SourceInfo &);
++bool emitShrUint32Uint8(const SourceInfo &);
++bool emitShrUint32Sint16(const SourceInfo &);
++bool emitShrUint32Uint16(const SourceInfo &);
++bool emitShrUint32Sint32(const SourceInfo &);
++bool emitShrUint32Uint32(const SourceInfo &);
++bool emitShrUint32Sint64(const SourceInfo &);
++bool emitShrUint32Uint64(const SourceInfo &);
++bool emitShrUint32IntAP(const SourceInfo &);
++bool emitShrUint32IntAPS(const SourceInfo &);
++bool emitShrSint64Sint8(const SourceInfo &);
++bool emitShrSint64Uint8(const SourceInfo &);
++bool emitShrSint64Sint16(const SourceInfo &);
++bool emitShrSint64Uint16(const SourceInfo &);
++bool emitShrSint64Sint32(const SourceInfo &);
++bool emitShrSint64Uint32(const SourceInfo &);
++bool emitShrSint64Sint64(const SourceInfo &);
++bool emitShrSint64Uint64(const SourceInfo &);
++bool emitShrSint64IntAP(const SourceInfo &);
++bool emitShrSint64IntAPS(const SourceInfo &);
++bool emitShrUint64Sint8(const SourceInfo &);
++bool emitShrUint64Uint8(const SourceInfo &);
++bool emitShrUint64Sint16(const SourceInfo &);
++bool emitShrUint64Uint16(const SourceInfo &);
++bool emitShrUint64Sint32(const SourceInfo &);
++bool emitShrUint64Uint32(const SourceInfo &);
++bool emitShrUint64Sint64(const SourceInfo &);
++bool emitShrUint64Uint64(const SourceInfo &);
++bool emitShrUint64IntAP(const SourceInfo &);
++bool emitShrUint64IntAPS(const SourceInfo &);
++bool emitShrIntAPSint8(const SourceInfo &);
++bool emitShrIntAPUint8(const SourceInfo &);
++bool emitShrIntAPSint16(const SourceInfo &);
++bool emitShrIntAPUint16(const SourceInfo &);
++bool emitShrIntAPSint32(const SourceInfo &);
++bool emitShrIntAPUint32(const SourceInfo &);
++bool emitShrIntAPSint64(const SourceInfo &);
++bool emitShrIntAPUint64(const SourceInfo &);
++bool emitShrIntAPIntAP(const SourceInfo &);
++bool emitShrIntAPIntAPS(const SourceInfo &);
++bool emitShrIntAPSSint8(const SourceInfo &);
++bool emitShrIntAPSUint8(const SourceInfo &);
++bool emitShrIntAPSSint16(const SourceInfo &);
++bool emitShrIntAPSUint16(const SourceInfo &);
++bool emitShrIntAPSSint32(const SourceInfo &);
++bool emitShrIntAPSUint32(const SourceInfo &);
++bool emitShrIntAPSSint64(const SourceInfo &);
++bool emitShrIntAPSUint64(const SourceInfo &);
++bool emitShrIntAPSIntAP(const SourceInfo &);
++bool emitShrIntAPSIntAPS(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitShr(PrimType, PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitShr(PrimType, PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -30060,7 +31845,10 @@ case OP_SizelessVectorElementSize:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitSizelessVectorElementSize(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitSizelessVectorElementSize(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -30231,7 +32019,7 @@ case OP_StoreFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitStoreSint8(const SourceInfo &);
+ bool emitStoreUint8(const SourceInfo &);
+ bool emitStoreSint16(const SourceInfo &);
+@@ -30248,7 +32036,27 @@ bool emitStoreFnPtr(const SourceInfo &);
+ bool emitStoreMemberPtr(const SourceInfo &);
+ bool emitStoreFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitStoreSint8(const SourceInfo &);
++bool emitStoreUint8(const SourceInfo &);
++bool emitStoreSint16(const SourceInfo &);
++bool emitStoreUint16(const SourceInfo &);
++bool emitStoreSint32(const SourceInfo &);
++bool emitStoreUint32(const SourceInfo &);
++bool emitStoreSint64(const SourceInfo &);
++bool emitStoreUint64(const SourceInfo &);
++bool emitStoreIntAP(const SourceInfo &);
++bool emitStoreIntAPS(const SourceInfo &);
++bool emitStoreBool(const SourceInfo &);
++bool emitStorePtr(const SourceInfo &);
++bool emitStoreFnPtr(const SourceInfo &);
++bool emitStoreMemberPtr(const SourceInfo &);
++bool emitStoreFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitStore(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitStore(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -30534,7 +32342,7 @@ case OP_StoreBitFieldBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitStoreBitFieldSint8(const SourceInfo &);
+ bool emitStoreBitFieldUint8(const SourceInfo &);
+ bool emitStoreBitFieldSint16(const SourceInfo &);
+@@ -30547,7 +32355,23 @@ bool emitStoreBitFieldIntAP(const SourceInfo &);
+ bool emitStoreBitFieldIntAPS(const SourceInfo &);
+ bool emitStoreBitFieldBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitStoreBitFieldSint8(const SourceInfo &);
++bool emitStoreBitFieldUint8(const SourceInfo &);
++bool emitStoreBitFieldSint16(const SourceInfo &);
++bool emitStoreBitFieldUint16(const SourceInfo &);
++bool emitStoreBitFieldSint32(const SourceInfo &);
++bool emitStoreBitFieldUint32(const SourceInfo &);
++bool emitStoreBitFieldSint64(const SourceInfo &);
++bool emitStoreBitFieldUint64(const SourceInfo &);
++bool emitStoreBitFieldIntAP(const SourceInfo &);
++bool emitStoreBitFieldIntAPS(const SourceInfo &);
++bool emitStoreBitFieldBool(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitStoreBitField(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitStoreBitField(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -30794,7 +32618,20 @@ case OP_StoreBitFieldPopBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitStoreBitFieldPopSint8(const SourceInfo &);
++bool emitStoreBitFieldPopUint8(const SourceInfo &);
++bool emitStoreBitFieldPopSint16(const SourceInfo &);
++bool emitStoreBitFieldPopUint16(const SourceInfo &);
++bool emitStoreBitFieldPopSint32(const SourceInfo &);
++bool emitStoreBitFieldPopUint32(const SourceInfo &);
++bool emitStoreBitFieldPopSint64(const SourceInfo &);
++bool emitStoreBitFieldPopUint64(const SourceInfo &);
++bool emitStoreBitFieldPopIntAP(const SourceInfo &);
++bool emitStoreBitFieldPopIntAPS(const SourceInfo &);
++bool emitStoreBitFieldPopBool(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitStoreBitFieldPopSint8(const SourceInfo &);
+ bool emitStoreBitFieldPopUint8(const SourceInfo &);
+ bool emitStoreBitFieldPopSint16(const SourceInfo &);
+@@ -30807,7 +32644,10 @@ bool emitStoreBitFieldPopIntAP(const SourceInfo &);
+ bool emitStoreBitFieldPopIntAPS(const SourceInfo &);
+ bool emitStoreBitFieldPopBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitStoreBitFieldPop(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitStoreBitFieldPop(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -31094,7 +32934,7 @@ case OP_StorePopFloat:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitStorePopSint8(const SourceInfo &);
+ bool emitStorePopUint8(const SourceInfo &);
+ bool emitStorePopSint16(const SourceInfo &);
+@@ -31111,7 +32951,27 @@ bool emitStorePopFnPtr(const SourceInfo &);
+ bool emitStorePopMemberPtr(const SourceInfo &);
+ bool emitStorePopFloat(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitStorePopSint8(const SourceInfo &);
++bool emitStorePopUint8(const SourceInfo &);
++bool emitStorePopSint16(const SourceInfo &);
++bool emitStorePopUint16(const SourceInfo &);
++bool emitStorePopSint32(const SourceInfo &);
++bool emitStorePopUint32(const SourceInfo &);
++bool emitStorePopSint64(const SourceInfo &);
++bool emitStorePopUint64(const SourceInfo &);
++bool emitStorePopIntAP(const SourceInfo &);
++bool emitStorePopIntAPS(const SourceInfo &);
++bool emitStorePopBool(const SourceInfo &);
++bool emitStorePopPtr(const SourceInfo &);
++bool emitStorePopFnPtr(const SourceInfo &);
++bool emitStorePopMemberPtr(const SourceInfo &);
++bool emitStorePopFloat(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitStorePop(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitStorePop(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -31397,7 +33257,7 @@ case OP_SubBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitSubSint8(const SourceInfo &);
+ bool emitSubUint8(const SourceInfo &);
+ bool emitSubSint16(const SourceInfo &);
+@@ -31410,7 +33270,23 @@ bool emitSubIntAP(const SourceInfo &);
+ bool emitSubIntAPS(const SourceInfo &);
+ bool emitSubBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitSubSint8(const SourceInfo &);
++bool emitSubUint8(const SourceInfo &);
++bool emitSubSint16(const SourceInfo &);
++bool emitSubUint16(const SourceInfo &);
++bool emitSubSint32(const SourceInfo &);
++bool emitSubUint32(const SourceInfo &);
++bool emitSubSint64(const SourceInfo &);
++bool emitSubUint64(const SourceInfo &);
++bool emitSubIntAP(const SourceInfo &);
++bool emitSubIntAPS(const SourceInfo &);
++bool emitSubBool(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitSub(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitSub(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -31657,7 +33533,7 @@ case OP_SubOffsetBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
+ bool emitSubOffsetSint8(const SourceInfo &);
+ bool emitSubOffsetUint8(const SourceInfo &);
+ bool emitSubOffsetSint16(const SourceInfo &);
+@@ -31670,7 +33546,23 @@ bool emitSubOffsetIntAP(const SourceInfo &);
+ bool emitSubOffsetIntAPS(const SourceInfo &);
+ bool emitSubOffsetBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_LINK_PROTO
++bool emitSubOffsetSint8(const SourceInfo &);
++bool emitSubOffsetUint8(const SourceInfo &);
++bool emitSubOffsetSint16(const SourceInfo &);
++bool emitSubOffsetUint16(const SourceInfo &);
++bool emitSubOffsetSint32(const SourceInfo &);
++bool emitSubOffsetUint32(const SourceInfo &);
++bool emitSubOffsetSint64(const SourceInfo &);
++bool emitSubOffsetUint64(const SourceInfo &);
++bool emitSubOffsetIntAP(const SourceInfo &);
++bool emitSubOffsetIntAPS(const SourceInfo &);
++bool emitSubOffsetBool(const SourceInfo &);
++#endif
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitSubOffset(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitSubOffset(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -31907,7 +33799,19 @@ case OP_SubPtrIntAPS:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitSubPtrSint8(const SourceInfo &);
++bool emitSubPtrUint8(const SourceInfo &);
++bool emitSubPtrSint16(const SourceInfo &);
++bool emitSubPtrUint16(const SourceInfo &);
++bool emitSubPtrSint32(const SourceInfo &);
++bool emitSubPtrUint32(const SourceInfo &);
++bool emitSubPtrSint64(const SourceInfo &);
++bool emitSubPtrUint64(const SourceInfo &);
++bool emitSubPtrIntAP(const SourceInfo &);
++bool emitSubPtrIntAPS(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitSubPtrSint8(const SourceInfo &);
+ bool emitSubPtrUint8(const SourceInfo &);
+ bool emitSubPtrSint16(const SourceInfo &);
+@@ -31919,7 +33823,10 @@ bool emitSubPtrUint64(const SourceInfo &);
+ bool emitSubPtrIntAP(const SourceInfo &);
+ bool emitSubPtrIntAPS(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitSubPtr(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitSubPtr(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -32057,7 +33964,10 @@ case OP_Subf:
+   OS << "\t" << ReadArg<llvm::RoundingMode>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitSubf( llvm::RoundingMode , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitSubf( llvm::RoundingMode , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -32088,7 +33998,10 @@ case OP_This:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitThis(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitThis(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -32119,7 +34032,10 @@ case OP_ToMemberPtr:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitToMemberPtr(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitToMemberPtr(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -32150,7 +34066,10 @@ case OP_Unsupported:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitUnsupported(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitUnsupported(const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -32261,7 +34180,18 @@ case OP_ZeroBool:
+   OS << "\t" << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitZeroSint8(const SourceInfo &);
++bool emitZeroUint8(const SourceInfo &);
++bool emitZeroSint16(const SourceInfo &);
++bool emitZeroUint16(const SourceInfo &);
++bool emitZeroSint32(const SourceInfo &);
++bool emitZeroUint32(const SourceInfo &);
++bool emitZeroSint64(const SourceInfo &);
++bool emitZeroUint64(const SourceInfo &);
++bool emitZeroBool(const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitZeroSint8(const SourceInfo &);
+ bool emitZeroUint8(const SourceInfo &);
+ bool emitZeroSint16(const SourceInfo &);
+@@ -32272,7 +34202,10 @@ bool emitZeroSint64(const SourceInfo &);
+ bool emitZeroUint64(const SourceInfo &);
+ bool emitZeroBool(const SourceInfo &);
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++[[nodiscard]] bool emitZero(PrimType, const SourceInfo &I);
++#endif
++#ifdef GET_LINK_PROTO
+ [[nodiscard]] bool emitZero(PrimType, const SourceInfo &I);
+ #endif
+ #if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)
+@@ -32400,7 +34333,10 @@ case OP_ZeroIntAP:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitZeroIntAP( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitZeroIntAP( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -32432,7 +34368,10 @@ case OP_ZeroIntAPS:
+   OS << "\t" << ReadArg<uint32_t>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitZeroIntAPS( uint32_t , const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitZeroIntAPS( uint32_t , const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -32464,7 +34403,10 @@ case OP_ConstIntAP:
+   OS << "\t" << ReadArg<IntegralAP<false>>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstIntAP(const IntegralAP<false> &, const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstIntAP(const IntegralAP<false> &, const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+@@ -32496,7 +34438,10 @@ case OP_ConstIntAPS:
+   OS << "\t" << ReadArg<IntegralAP<true>>(P, PC) << " " << "\n";
+   continue;
+ #endif
+-#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)
++#ifdef GET_EVAL_PROTO
++bool emitConstIntAPS(const IntegralAP<true> &, const SourceInfo &);
++#endif
++#ifdef GET_LINK_PROTO
+ bool emitConstIntAPS(const IntegralAP<true> &, const SourceInfo &);
+ #endif
+ #ifdef GET_LINK_IMPL
+diff --git a/src/clang/utils/TableGen/ClangOpcodesEmitter.cpp b/src/clang/utils/TableGen/ClangOpcodesEmitter.cpp
+index 120e1e2..7e0714e 100644
+--- a/src/clang/utils/TableGen/ClangOpcodesEmitter.cpp
++++ b/src/clang/utils/TableGen/ClangOpcodesEmitter.cpp
+@@ -44,7 +44,8 @@ private:
+   void EmitEmitter(raw_ostream &OS, StringRef N, const Record *R);
+ 
+   /// Emits the prototype.
+-  void EmitProto(raw_ostream &OS, StringRef N, const Record *R);
++  void EmitProto(raw_ostream &OS, StringRef N, const Record *R,
++                 StringRef Macro);
+ 
+   /// Emits the prototype to dispatch from a type.
+   void EmitGroup(raw_ostream &OS, StringRef N, const Record *R);
+@@ -93,7 +94,8 @@ void ClangOpcodesEmitter::run(raw_ostream &OS) {
+     EmitEnum(OS, N, Opcode);
+     EmitInterp(OS, N, Opcode);
+     EmitDisasm(OS, N, Opcode);
+-    EmitProto(OS, N, Opcode);
++    EmitProto(OS, N, Opcode, "GET_EVAL_PROTO");
++    EmitProto(OS, N, Opcode, "GET_LINK_PROTO");
+     EmitGroup(OS, N, Opcode);
+     EmitEmitter(OS, N, Opcode);
+     EmitEval(OS, N, Opcode);
+@@ -225,8 +227,8 @@ void ClangOpcodesEmitter::EmitEmitter(raw_ostream &OS, StringRef N,
+ }
+ 
+ void ClangOpcodesEmitter::EmitProto(raw_ostream &OS, StringRef N,
+-                                    const Record *R) {
+-  OS << "#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)\n";
++                                    const Record *R, StringRef Macro) {
++  OS << "#ifdef " << Macro << "\n";
+   auto Args = R->getValueAsListOfDefs("Args");
+   Enumerate(R, N, [&OS, &Args](ArrayRef<const Record *> TS, const Twine &ID) {
+     OS << "bool emit" << ID << "(";
+@@ -273,14 +275,16 @@ void ClangOpcodesEmitter::EmitGroup(raw_ostream &OS, StringRef N,
+   Twine EmitFuncName = "emit" + N;
+ 
+   // Emit the prototype of the group emitter in the header.
+-  OS << "#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)\n";
+-  OS << "[[nodiscard]] bool " << EmitFuncName << "(";
+-  for (size_t I = 0, N = Types->size(); I < N; ++I)
+-    OS << "PrimType, ";
+-  for (auto *Arg : Args)
+-    OS << Arg->getValueAsString("Name") << ", ";
+-  OS << "const SourceInfo &I);\n";
+-  OS << "#endif\n";
++  for (StringRef Macro : {"GET_EVAL_PROTO", "GET_LINK_PROTO"}) {
++    OS << "#ifdef " << Macro << "\n";
++    OS << "[[nodiscard]] bool " << EmitFuncName << "(";
++    for (size_t I = 0, N = Types->size(); I < N; ++I)
++      OS << "PrimType, ";
++    for (auto *Arg : Args)
++      OS << Arg->getValueAsString("Name") << ", ";
++    OS << "const SourceInfo &I);\n";
++    OS << "#endif\n";
++  }
+ 
+   // Emit the dispatch implementation in the source.
+   OS << "#if defined(GET_EVAL_IMPL) || defined(GET_LINK_IMPL)\n";

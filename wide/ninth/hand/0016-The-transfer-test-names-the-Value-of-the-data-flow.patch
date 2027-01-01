@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 13:12:25 -0500
+Subject: [PATCH 16/16] The transfer test names the Value of the data flow
+
+---
+ src/clang/unittests/Analysis/FlowSensitive/TransferTest.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/clang/unittests/Analysis/FlowSensitive/TransferTest.cpp b/src/clang/unittests/Analysis/FlowSensitive/TransferTest.cpp
+index 1ce8e78..b0adf3e 100644
+--- a/src/clang/unittests/Analysis/FlowSensitive/TransferTest.cpp
++++ b/src/clang/unittests/Analysis/FlowSensitive/TransferTest.cpp
+@@ -40,6 +40,7 @@ namespace {
+ using namespace clang;
+ using namespace dataflow;
+ using namespace test;
++using dataflow::Value;
+ using ::testing::Eq;
+ using ::testing::IsNull;
+ using ::testing::Ne;

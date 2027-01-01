@@ -1,0 +1,472 @@
+diff --git a/src/clang/include/clang/Analysis/CallGraph.h b/src/clang/include/clang/Analysis/CallGraph.h
+index 78f8d11..ce06da5 100644
+--- a/src/clang/include/clang/Analysis/CallGraph.h
++++ b/src/clang/include/clang/Analysis/CallGraph.h
+@@ -29,7 +29,7 @@
+ 
+ namespace clang {
+ 
+-class CallGraphNode;
++class CallGraphNode_clang;
+ class Decl;
+ class DeclContext;
+ class Stmt;
+@@ -39,21 +39,21 @@ class Stmt;
+ /// The call graph extends itself with the given declarations by implementing
+ /// the recursive AST visitor, which constructs the graph by visiting the given
+ /// declarations.
+-class CallGraph : public RecursiveASTVisitor<CallGraph> {
+-  friend class CallGraphNode;
++class CallGraph_clang : public RecursiveASTVisitor<CallGraph_clang> {
++  friend class CallGraphNode_clang;
+ 
+   using FunctionMapTy =
+-      llvm::DenseMap<const Decl *, std::unique_ptr<CallGraphNode>>;
++      llvm::DenseMap<const Decl *, std::unique_ptr<CallGraphNode_clang>>;
+ 
+   /// FunctionMap owns all CallGraphNodes.
+   FunctionMapTy FunctionMap;
+ 
+   /// This is a virtual root node that has edges to all the functions.
+-  CallGraphNode *Root;
++  CallGraphNode_clang *Root;
+ 
+ public:
+-  CallGraph();
+-  ~CallGraph();
++  CallGraph_clang();
++  ~CallGraph_clang();
+ 
+   /// Populate the call graph with the functions in the given
+   /// declaration.
+@@ -72,11 +72,11 @@ public:
+   static bool includeCalleeInGraph(const Decl *D);
+ 
+   /// Lookup the node for the given declaration.
+-  CallGraphNode *getNode(const Decl *) const;
++  CallGraphNode_clang *getNode(const Decl *) const;
+ 
+   /// Lookup the node for the given declaration. If none found, insert
+   /// one into the graph.
+-  CallGraphNode *getOrInsertNode(Decl *);
++  CallGraphNode_clang *getOrInsertNode(Decl *);
+ 
+   using iterator = FunctionMapTy::iterator;
+   using const_iterator = FunctionMapTy::const_iterator;
+@@ -93,13 +93,13 @@ public:
+ 
+   /// Get the virtual root of the graph, all the functions available externally
+   /// are represented as callees of the node.
+-  CallGraphNode *getRoot() const { return Root; }
++  CallGraphNode_clang *getRoot() const { return Root; }
+ 
+   /// Iterators through all the nodes of the graph that have no parent. These
+   /// are the unreachable nodes, which are either unused or are due to us
+   /// failing to add a call edge due to the analysis imprecision.
+-  using nodes_iterator = llvm::SetVector<CallGraphNode *>::iterator;
+-  using const_nodes_iterator = llvm::SetVector<CallGraphNode *>::const_iterator;
++  using nodes_iterator = llvm::SetVector<CallGraphNode_clang *>::iterator;
++  using const_nodes_iterator = llvm::SetVector<CallGraphNode_clang *>::const_iterator;
+ 
+   void print(raw_ostream &os) const;
+   void dump() const;
+@@ -144,20 +144,20 @@ private:
+   void addNodeForDecl(Decl *D, bool IsGlobal);
+ };
+ 
+-class CallGraphNode {
++class CallGraphNode_clang {
+ public:
+   struct CallRecord {
+-    CallGraphNode *Callee;
++    CallGraphNode_clang *Callee;
+     Expr *CallExpr;
+ 
+     CallRecord() = default;
+ 
+-    CallRecord(CallGraphNode *Callee_, Expr *CallExpr_)
++    CallRecord(CallGraphNode_clang *Callee_, Expr *CallExpr_)
+         : Callee(Callee_), CallExpr(CallExpr_) {}
+ 
+     // The call destination is the only important data here,
+     // allow to transparently unwrap into it.
+-    operator CallGraphNode *() const { return Callee; }
++    operator CallGraphNode_clang *() const { return Callee; }
+   };
+ 
+ private:
+@@ -168,7 +168,7 @@ private:
+   SmallVector<CallRecord, 5> CalledFunctions;
+ 
+ public:
+-  CallGraphNode(Decl *D) : FD(D) {}
++  CallGraphNode_clang(Decl *D) : FD(D) {}
+ 
+   using iterator = SmallVectorImpl<CallRecord>::iterator;
+   using const_iterator = SmallVectorImpl<CallRecord>::const_iterator;
+@@ -204,8 +204,8 @@ public:
+ 
+ // NOTE: we are comparing based on the callee only. So different call records
+ // (with different call expressions) to the same callee will compare equal!
+-inline bool operator==(const CallGraphNode::CallRecord &LHS,
+-                       const CallGraphNode::CallRecord &RHS) {
++inline bool operator==(const CallGraphNode_clang::CallRecord &LHS,
++                       const CallGraphNode_clang::CallRecord &RHS) {
+   return LHS.Callee == RHS.Callee;
+ }
+ 
+@@ -214,102 +214,102 @@ inline bool operator==(const CallGraphNode::CallRecord &LHS,
+ namespace llvm {
+ 
+ // Specialize DenseMapInfo for clang::CallGraphNode::CallRecord.
+-template <> struct DenseMapInfo<clang::CallGraphNode::CallRecord> {
+-  static inline clang::CallGraphNode::CallRecord getEmptyKey() {
+-    return clang::CallGraphNode::CallRecord(
+-        DenseMapInfo<clang::CallGraphNode *>::getEmptyKey(),
++template <> struct DenseMapInfo<clang::CallGraphNode_clang::CallRecord> {
++  static inline clang::CallGraphNode_clang::CallRecord getEmptyKey() {
++    return clang::CallGraphNode_clang::CallRecord(
++        DenseMapInfo<clang::CallGraphNode_clang *>::getEmptyKey(),
+         DenseMapInfo<clang::Expr *>::getEmptyKey());
+   }
+ 
+-  static inline clang::CallGraphNode::CallRecord getTombstoneKey() {
+-    return clang::CallGraphNode::CallRecord(
+-        DenseMapInfo<clang::CallGraphNode *>::getTombstoneKey(),
++  static inline clang::CallGraphNode_clang::CallRecord getTombstoneKey() {
++    return clang::CallGraphNode_clang::CallRecord(
++        DenseMapInfo<clang::CallGraphNode_clang *>::getTombstoneKey(),
+         DenseMapInfo<clang::Expr *>::getTombstoneKey());
+   }
+ 
+-  static unsigned getHashValue(const clang::CallGraphNode::CallRecord &Val) {
++  static unsigned getHashValue(const clang::CallGraphNode_clang::CallRecord &Val) {
+     // NOTE: we are comparing based on the callee only.
+     // Different call records with the same callee will compare equal!
+-    return DenseMapInfo<clang::CallGraphNode *>::getHashValue(Val.Callee);
++    return DenseMapInfo<clang::CallGraphNode_clang *>::getHashValue(Val.Callee);
+   }
+ 
+-  static bool isEqual(const clang::CallGraphNode::CallRecord &LHS,
+-                      const clang::CallGraphNode::CallRecord &RHS) {
++  static bool isEqual(const clang::CallGraphNode_clang::CallRecord &LHS,
++                      const clang::CallGraphNode_clang::CallRecord &RHS) {
+     return LHS == RHS;
+   }
+ };
+ 
+ // Graph traits for iteration, viewing.
+-template <> struct GraphTraits<clang::CallGraphNode*> {
+-  using NodeType = clang::CallGraphNode;
+-  using NodeRef = clang::CallGraphNode *;
++template <> struct GraphTraits<clang::CallGraphNode_clang*> {
++  using NodeType = clang::CallGraphNode_clang;
++  using NodeRef = clang::CallGraphNode_clang *;
+   using ChildIteratorType = NodeType::iterator;
+ 
+-  static NodeType *getEntryNode(clang::CallGraphNode *CGN) { return CGN; }
++  static NodeType *getEntryNode(clang::CallGraphNode_clang *CGN) { return CGN; }
+   static ChildIteratorType child_begin(NodeType *N) { return N->begin();  }
+   static ChildIteratorType child_end(NodeType *N) { return N->end(); }
+ };
+ 
+-template <> struct GraphTraits<const clang::CallGraphNode*> {
+-  using NodeType = const clang::CallGraphNode;
+-  using NodeRef = const clang::CallGraphNode *;
++template <> struct GraphTraits<const clang::CallGraphNode_clang*> {
++  using NodeType = const clang::CallGraphNode_clang;
++  using NodeRef = const clang::CallGraphNode_clang *;
+   using ChildIteratorType = NodeType::const_iterator;
+ 
+-  static NodeType *getEntryNode(const clang::CallGraphNode *CGN) { return CGN; }
++  static NodeType *getEntryNode(const clang::CallGraphNode_clang *CGN) { return CGN; }
+   static ChildIteratorType child_begin(NodeType *N) { return N->begin();}
+   static ChildIteratorType child_end(NodeType *N) { return N->end(); }
+ };
+ 
+-template <> struct GraphTraits<clang::CallGraph*>
+-  : public GraphTraits<clang::CallGraphNode*> {
+-  static NodeType *getEntryNode(clang::CallGraph *CGN) {
++template <> struct GraphTraits<clang::CallGraph_clang*>
++  : public GraphTraits<clang::CallGraphNode_clang*> {
++  static NodeType *getEntryNode(clang::CallGraph_clang *CGN) {
+     return CGN->getRoot();  // Start at the external node!
+   }
+ 
+-  static clang::CallGraphNode *
+-  CGGetValue(clang::CallGraph::const_iterator::value_type &P) {
++  static clang::CallGraphNode_clang *
++  CGGetValue(clang::CallGraph_clang::const_iterator::value_type &P) {
+     return P.second.get();
+   }
+ 
+   // nodes_iterator/begin/end - Allow iteration over all nodes in the graph
+   using nodes_iterator =
+-      mapped_iterator<clang::CallGraph::iterator, decltype(&CGGetValue)>;
++      mapped_iterator<clang::CallGraph_clang::iterator, decltype(&CGGetValue)>;
+ 
+-  static nodes_iterator nodes_begin(clang::CallGraph *CG) {
++  static nodes_iterator nodes_begin(clang::CallGraph_clang *CG) {
+     return nodes_iterator(CG->begin(), &CGGetValue);
+   }
+ 
+-  static nodes_iterator nodes_end  (clang::CallGraph *CG) {
++  static nodes_iterator nodes_end  (clang::CallGraph_clang *CG) {
+     return nodes_iterator(CG->end(), &CGGetValue);
+   }
+ 
+-  static unsigned size(clang::CallGraph *CG) { return CG->size(); }
++  static unsigned size(clang::CallGraph_clang *CG) { return CG->size(); }
+ };
+ 
+-template <> struct GraphTraits<const clang::CallGraph*> :
+-  public GraphTraits<const clang::CallGraphNode*> {
+-  static NodeType *getEntryNode(const clang::CallGraph *CGN) {
++template <> struct GraphTraits<const clang::CallGraph_clang*> :
++  public GraphTraits<const clang::CallGraphNode_clang*> {
++  static NodeType *getEntryNode(const clang::CallGraph_clang *CGN) {
+     return CGN->getRoot();
+   }
+ 
+-  static clang::CallGraphNode *
+-  CGGetValue(clang::CallGraph::const_iterator::value_type &P) {
++  static clang::CallGraphNode_clang *
++  CGGetValue(clang::CallGraph_clang::const_iterator::value_type &P) {
+     return P.second.get();
+   }
+ 
+   // nodes_iterator/begin/end - Allow iteration over all nodes in the graph
+   using nodes_iterator =
+-      mapped_iterator<clang::CallGraph::const_iterator, decltype(&CGGetValue)>;
++      mapped_iterator<clang::CallGraph_clang::const_iterator, decltype(&CGGetValue)>;
+ 
+-  static nodes_iterator nodes_begin(const clang::CallGraph *CG) {
++  static nodes_iterator nodes_begin(const clang::CallGraph_clang *CG) {
+     return nodes_iterator(CG->begin(), &CGGetValue);
+   }
+ 
+-  static nodes_iterator nodes_end(const clang::CallGraph *CG) {
++  static nodes_iterator nodes_end(const clang::CallGraph_clang *CG) {
+     return nodes_iterator(CG->end(), &CGGetValue);
+   }
+ 
+-  static unsigned size(const clang::CallGraph *CG) { return CG->size(); }
++  static unsigned size(const clang::CallGraph_clang *CG) { return CG->size(); }
+ };
+ 
+ } // namespace llvm
+diff --git a/src/clang/lib/Analysis/CallGraph.cpp b/src/clang/lib/Analysis/CallGraph.cpp
+index f892980..08dd6e1 100644
+--- a/src/clang/lib/Analysis/CallGraph.cpp
++++ b/src/clang/lib/Analysis/CallGraph.cpp
+@@ -44,11 +44,11 @@ namespace {
+ /// A helper class, which walks the AST and locates all the call sites in the
+ /// given function body.
+ class CGBuilder : public StmtVisitor<CGBuilder> {
+-  CallGraph *G;
+-  CallGraphNode *CallerNode;
++  CallGraph_clang *G;
++  CallGraphNode_clang *CallerNode;
+ 
+ public:
+-  CGBuilder(CallGraph *g, CallGraphNode *N) : G(g), CallerNode(N) {}
++  CGBuilder(CallGraph_clang *g, CallGraphNode_clang *N) : G(g), CallerNode(N) {}
+ 
+   void VisitStmt(Stmt *S) { VisitChildren(S); }
+ 
+@@ -68,7 +68,7 @@ public:
+ 
+   void addCalledDecl(Decl *D, Expr *CallExpr) {
+     if (G->includeCalleeInGraph(D)) {
+-      CallGraphNode *CalleeNode = G->getOrInsertNode(D);
++      CallGraphNode_clang *CalleeNode = G->getOrInsertNode(D);
+       CallerNode->addCallee({CalleeNode, CallExpr});
+     }
+   }
+@@ -137,7 +137,7 @@ public:
+ 
+ } // namespace
+ 
+-void CallGraph::addNodesForBlocks(DeclContext *D) {
++void CallGraph_clang::addNodesForBlocks(DeclContext *D) {
+   if (BlockDecl *BD = dyn_cast<BlockDecl>(D))
+     addNodeForDecl(BD, true);
+ 
+@@ -146,13 +146,13 @@ void CallGraph::addNodesForBlocks(DeclContext *D) {
+       addNodesForBlocks(DC);
+ }
+ 
+-CallGraph::CallGraph() {
++CallGraph_clang::CallGraph_clang() {
+   Root = getOrInsertNode(nullptr);
+ }
+ 
+-CallGraph::~CallGraph() = default;
++CallGraph_clang::~CallGraph_clang() = default;
+ 
+-bool CallGraph::includeInGraph(const Decl *D) {
++bool CallGraph_clang::includeInGraph(const Decl *D) {
+   assert(D);
+   if (!D->hasBody())
+     return false;
+@@ -160,7 +160,7 @@ bool CallGraph::includeInGraph(const Decl *D) {
+   return includeCalleeInGraph(D);
+ }
+ 
+-bool CallGraph::includeCalleeInGraph(const Decl *D) {
++bool CallGraph_clang::includeCalleeInGraph(const Decl *D) {
+   if (const FunctionDecl *FD = dyn_cast<FunctionDecl>(D)) {
+     // We skip function template definitions, as their semantics is
+     // only determined when they are instantiated.
+@@ -175,11 +175,11 @@ bool CallGraph::includeCalleeInGraph(const Decl *D) {
+   return true;
+ }
+ 
+-void CallGraph::addNodeForDecl(Decl* D, bool IsGlobal) {
++void CallGraph_clang::addNodeForDecl(Decl* D, bool IsGlobal) {
+   assert(D);
+ 
+   // Allocate a new node, mark it as root, and process its calls.
+-  CallGraphNode *Node = getOrInsertNode(D);
++  CallGraphNode_clang *Node = getOrInsertNode(D);
+ 
+   // Process all the calls by this function as well.
+   CGBuilder builder(this, Node);
+@@ -194,36 +194,36 @@ void CallGraph::addNodeForDecl(Decl* D, bool IsGlobal) {
+   }
+ }
+ 
+-CallGraphNode *CallGraph::getNode(const Decl *F) const {
++CallGraphNode_clang *CallGraph_clang::getNode(const Decl *F) const {
+   FunctionMapTy::const_iterator I = FunctionMap.find(F);
+   if (I == FunctionMap.end()) return nullptr;
+   return I->second.get();
+ }
+ 
+-CallGraphNode *CallGraph::getOrInsertNode(Decl *F) {
++CallGraphNode_clang *CallGraph_clang::getOrInsertNode(Decl *F) {
+   if (F && !isa<ObjCMethodDecl>(F))
+     F = F->getCanonicalDecl();
+ 
+-  std::unique_ptr<CallGraphNode> &Node = FunctionMap[F];
++  std::unique_ptr<CallGraphNode_clang> &Node = FunctionMap[F];
+   if (Node)
+     return Node.get();
+ 
+-  Node = std::make_unique<CallGraphNode>(F);
++  Node = std::make_unique<CallGraphNode_clang>(F);
+   // Make Root node a parent of all functions to make sure all are reachable.
+   if (F)
+     Root->addCallee({Node.get(), /*Call=*/nullptr});
+   return Node.get();
+ }
+ 
+-void CallGraph::print(raw_ostream &OS) const {
++void CallGraph_clang::print(raw_ostream &OS) const {
+   OS << " --- Call graph Dump --- \n";
+ 
+   // We are going to print the graph in reverse post order, partially, to make
+   // sure the output is deterministic.
+-  llvm::ReversePostOrderTraversal<const CallGraph *> RPOT(this);
+-  for (llvm::ReversePostOrderTraversal<const CallGraph *>::rpo_iterator
++  llvm::ReversePostOrderTraversal<const CallGraph_clang *> RPOT(this);
++  for (llvm::ReversePostOrderTraversal<const CallGraph_clang *>::rpo_iterator
+          I = RPOT.begin(), E = RPOT.end(); I != E; ++I) {
+-    const CallGraphNode *N = *I;
++    const CallGraphNode_clang *N = *I;
+ 
+     OS << "  Function: ";
+     if (N == Root)
+@@ -232,7 +232,7 @@ void CallGraph::print(raw_ostream &OS) const {
+       N->print(OS);
+ 
+     OS << " calls: ";
+-    for (CallGraphNode::const_iterator CI = N->begin(),
++    for (CallGraphNode_clang::const_iterator CI = N->begin(),
+                                        CE = N->end(); CI != CE; ++CI) {
+       assert(CI->Callee != Root && "No one can call the root node.");
+       CI->Callee->print(OS);
+@@ -243,32 +243,32 @@ void CallGraph::print(raw_ostream &OS) const {
+   OS.flush();
+ }
+ 
+-LLVM_DUMP_METHOD void CallGraph::dump() const {
++LLVM_DUMP_METHOD void CallGraph_clang::dump() const {
+   print(llvm::errs());
+ }
+ 
+-void CallGraph::viewGraph() const {
++void CallGraph_clang::viewGraph() const {
+   llvm::ViewGraph(this, "CallGraph");
+ }
+ 
+-void CallGraphNode::print(raw_ostream &os) const {
++void CallGraphNode_clang::print(raw_ostream &os) const {
+   if (const NamedDecl *ND = dyn_cast_or_null<NamedDecl>(FD))
+       return ND->printQualifiedName(os);
+   os << "< >";
+ }
+ 
+-LLVM_DUMP_METHOD void CallGraphNode::dump() const {
++LLVM_DUMP_METHOD void CallGraphNode_clang::dump() const {
+   print(llvm::errs());
+ }
+ 
+ namespace llvm {
+ 
+ template <>
+-struct DOTGraphTraits<const CallGraph*> : public DefaultDOTGraphTraits {
++struct DOTGraphTraits<const CallGraph_clang*> : public DefaultDOTGraphTraits {
+   DOTGraphTraits (bool isSimple = false) : DefaultDOTGraphTraits(isSimple) {}
+ 
+-  static std::string getNodeLabel(const CallGraphNode *Node,
+-                                  const CallGraph *CG) {
++  static std::string getNodeLabel(const CallGraphNode_clang *Node,
++                                  const CallGraph_clang *CG) {
+     if (CG->getRoot() == Node) {
+       return "< root >";
+     }
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/DebugCheckers.cpp b/src/clang/lib/StaticAnalyzer/Checkers/DebugCheckers.cpp
+index 04bbe85..c4e7a43 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/DebugCheckers.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/DebugCheckers.cpp
+@@ -212,7 +212,7 @@ class CallGraphViewer : public Checker< check::ASTDecl<TranslationUnitDecl> > {
+ public:
+   void checkASTDecl(const TranslationUnitDecl *TU, AnalysisManager& mgr,
+                     BugReporter &BR) const {
+-    CallGraph CG;
++    CallGraph_clang CG;
+     CG.addToCallGraph(const_cast<TranslationUnitDecl*>(TU));
+     CG.viewGraph();
+   }
+@@ -236,7 +236,7 @@ class CallGraphDumper : public Checker< check::ASTDecl<TranslationUnitDecl> > {
+ public:
+   void checkASTDecl(const TranslationUnitDecl *TU, AnalysisManager& mgr,
+                     BugReporter &BR) const {
+-    CallGraph CG;
++    CallGraph_clang CG;
+     CG.addToCallGraph(const_cast<TranslationUnitDecl*>(TU));
+     CG.dump();
+   }
+diff --git a/src/clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp b/src/clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp
+index 9f9fcdf..680487d 100644
+--- a/src/clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp
++++ b/src/clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp
+@@ -440,7 +440,7 @@ void AnalysisConsumer::HandleDeclsCallGraph(const unsigned LocalTUDeclsSize) {
+   // Note: CallGraph can trigger deserialization of more items from a pch
+   // (though HandleInterestingDecl); triggering additions to LocalTUDecls.
+   // We rely on random access to add the initially processed Decls to CG.
+-  CallGraph CG;
++  CallGraph_clang CG;
+   for (unsigned i = 0 ; i < LocalTUDeclsSize ; ++i) {
+     CG.addToCallGraph(LocalTUDecls[i]);
+   }
+@@ -453,7 +453,7 @@ void AnalysisConsumer::HandleDeclsCallGraph(const unsigned LocalTUDeclsSize) {
+   // often.
+   SetOfConstDecls Visited;
+   SetOfConstDecls VisitedAsTopLevel;
+-  llvm::ReversePostOrderTraversal<clang::CallGraph*> RPOT(&CG);
++  llvm::ReversePostOrderTraversal<clang::CallGraph_clang*> RPOT(&CG);
+   for (auto &N : RPOT) {
+     NumFunctionTopLevel++;
+ 

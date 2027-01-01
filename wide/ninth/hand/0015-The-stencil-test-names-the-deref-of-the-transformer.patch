@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 10:55:28 -0500
+Subject: [PATCH 15/15] The stencil test names the deref of the transformer
+
+---
+ src/clang/unittests/Tooling/StencilTest.cpp | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/clang/unittests/Tooling/StencilTest.cpp b/src/clang/unittests/Tooling/StencilTest.cpp
+index 26257cf..7f4b45f 100644
+--- a/src/clang/unittests/Tooling/StencilTest.cpp
++++ b/src/clang/unittests/Tooling/StencilTest.cpp
+@@ -285,17 +285,17 @@ TEST_F(StencilTest, ExpressionOpUnbound) {
+ 
+ TEST_F(StencilTest, DerefPointer) {
+   StringRef Id = "id";
+-  testExpr(Id, "int *x; x;", deref(Id), "*x");
++  testExpr(Id, "int *x; x;", transformer::deref(Id), "*x");
+ }
+ 
+ TEST_F(StencilTest, DerefBinOp) {
+   StringRef Id = "id";
+-  testExpr(Id, "int *x; x + 1;", deref(Id), "*(x + 1)");
++  testExpr(Id, "int *x; x + 1;", transformer::deref(Id), "*(x + 1)");
+ }
+ 
+ TEST_F(StencilTest, DerefAddressExpr) {
+   StringRef Id = "id";
+-  testExpr(Id, "int x; &x;", deref(Id), "x");
++  testExpr(Id, "int x; &x;", transformer::deref(Id), "x");
+ }
+ 
+ TEST_F(StencilTest, AddressOfValue) {
+@@ -673,7 +673,7 @@ TEST(StencilToStringTest, ExpressionOp) {
+ }
+ 
+ TEST(StencilToStringTest, DerefOp) {
+-  auto S = deref("Id");
++  auto S = transformer::deref("Id");
+   StringRef Expected = R"repr(deref("Id"))repr";
+   EXPECT_EQ(S->toString(), Expected);
+ }
+-- 
+2.47.3
+

@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 03:03:40 -0500
+Subject: [PATCH 7/7] The diagnostic consumers of the list are called with
+ their namespace
+
+---
+ src/clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp b/src/clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp
+index 03bc408..9f9fcdf 100644
+--- a/src/clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp
++++ b/src/clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp
+@@ -161,7 +161,7 @@ public:
+       break;
+ #define ANALYSIS_DIAGNOSTICS(NAME, CMDFLAG, DESC, CREATEFN)                    \
+   case PD_##NAME:                                                              \
+-    CREATEFN(Opts.getDiagOpts(), PathConsumers, OutDir, PP, CTU,              \
++    ento::CREATEFN(Opts.getDiagOpts(), PathConsumers, OutDir, PP, CTU,        \
+              MacroExpansions);                                                 \
+     break;
+ #include "clang/StaticAnalyzer/Core/Analyses.def"
