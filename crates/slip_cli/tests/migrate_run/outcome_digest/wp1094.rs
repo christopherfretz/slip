@@ -106,8 +106,9 @@ extern \"C\" int named() asm(\"_ZL4callI3$_0Eiv\");\n";
 /// A false equal of the front end before its WP-6977. An alias stays, and nothing counted it:
 /// `made<Second>` is handed over before the one block of the source, and before the first of
 /// two in the image, while the name of `size<First>` is taken before the second. The front
-/// end's own code numbers the two closures the other way then. Clang takes both numbers where
-/// it instantiates, so its program has the same value: for Clang the image is right.
+/// end's own compiler numbers the two closures the other way then: the source returns 1 and
+/// the image 2. Clang gives `made<Second>` the number 0 in both, so its program has the same
+/// value: for Clang the image is right.
 #[test]
 fn limit_wp1094_a_name_taken_after_a_hand_over_is_unknown() {
     let main = format!(
