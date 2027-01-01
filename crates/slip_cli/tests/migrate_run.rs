@@ -3124,6 +3124,9 @@ mod unnamed_namespace_uses;
 mod unparsed_units;
 #[path = "migrate_run/unplaced_ends.rs"]
 mod unplaced_ends;
+
+#[path = "migrate_run/unplanned_qualifier.rs"]
+mod unplanned_qualifier;
 #[path = "migrate_run/unreached_asm.rs"]
 mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
@@ -3148,6 +3151,9 @@ mod wp1074_directive_not_pinned;
 #[path = "migrate_run/wp1075_two_stay_seeds.rs"]
 mod wp1075_two_stay_seeds;
 
+#[path = "migrate_run/wp1076_block_directive.rs"]
+mod wp1076_block_directive;
+
 #[path = "migrate_run/wp1077_braces_in_a_fragment.rs"]
 mod wp1077_braces_in_a_fragment;
 
@@ -3159,3 +3165,9 @@ mod wp1089_argument_held_across_readers;
 
 #[path = "migrate_run/wp1091_a_list_per_judgment.rs"]
 mod wp1091_a_list_per_judgment;
+
+#[path = "migrate_run/wp1105_names_in_a_macro_body.rs"]
+mod wp1105_names_in_a_macro_body;
+
+#[path = "migrate_run/wp1107_own_readers.rs"]
+mod wp1107_own_readers;

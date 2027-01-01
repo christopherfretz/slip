@@ -313,6 +313,29 @@ int g(int x) { switch (x) { CASE(second) return 1; } return 0; }
         judged: 1,
         end: Published(&["using namespace llvm; namespace mason { } using namespace ::mason;", "#define CASE(x) case ::mason::Intrinsic::x:"]),
     },
+    Case {
+        name: "body-names-a-base-class",
+        main: r#"#include "h.h"
+using namespace llvm;
+DEF(Z);
+int main() { Z z; z.v = 3; return z.v; }
+"#,
+        extra: &[(
+            "h.h",
+            "#pragma once
+namespace llvm { namespace detail {
+#if 1
+struct Q;
+#endif
+} }
+namespace llvm { namespace detail { struct H { int v; }; } }
+#define DEF(N) struct N : llvm::detail::H {}
+",
+        )],
+        policy: "",
+        judged: 2,
+        end: Published(&["#define DEF(N) struct N : ::mason::detail::H {}", "using namespace ::mason;"]),
+    },
 ];
 
 /// Another declaration takes the rooted name of a body.
@@ -338,7 +361,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&[
             "m.cpp: diagnostic: redefinition of 'detail' as different kind of symbol x2",
         ]),
@@ -365,7 +388,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&[
             "m.cpp: diagnostic: redefinition of 'detail' as different kind of symbol x2",
             "m.cpp: diagnostic: reference to 'detail' is ambiguous",
@@ -397,7 +420,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
@@ -421,7 +444,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
@@ -446,7 +469,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
@@ -511,7 +534,7 @@ int g() { return TAKE(3); }
             ),
         ],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["k.cpp: finding: Changed"]),
     },
     Case {
@@ -546,7 +569,7 @@ int g() { return 3; }
             ),
         ],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["k.cpp: finding: Changed"]),
     },
     Case {
@@ -647,32 +670,6 @@ namespace alt { namespace detail { inline int Take(int e) { return 77; } } }
         policy: "",
         judged: 2,
         end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
-    },
-    Case {
-        name: "body-names-a-base-class",
-        main: r#"#include "h.h"
-using namespace llvm;
-DEF(Z);
-int main() { Z z; z.v = 3; return z.v; }
-"#,
-        extra: &[(
-            "h.h",
-            "#pragma once
-namespace llvm { namespace detail {
-#if 1
-struct Q;
-#endif
-} }
-namespace llvm { namespace detail { struct H { int v; }; } }
-#define DEF(N) struct N : llvm::detail::H {}
-",
-        )],
-        policy: "",
-        judged: 2,
-        end: Rejected(&[
-            "m.cpp: diagnostic: no member named 'v' in 'Z' x2",
-            "m.cpp: diagnostic: use of undeclared identifier 'llvm'",
-        ]),
     },
     Case {
         name: "body-token-would-join-a-colon",
