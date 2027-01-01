@@ -289,16 +289,17 @@ fn wp1078_a_rooted_name_does_not_join_the_colon_before_the_splice() {
     listed(&case("joins", define, main, &[]), UNDECLARED, ("t.h", 10, 21));
 }
 
-/// The macro is used in the namespace that moves and that its name goes through, so the front
-/// end is asked for a certificate, and it gives none for a text with a splice. With a blank
-/// after the splice the same program is published.
+/// The macro is used in the namespace that moves and that its name goes through. The front end
+/// gives no certificate for a text with a splice, and none is needed: the name is proposed and
+/// the judge decides (WP-1113). A blank after the splice makes no difference.
 #[test]
-fn gap_wp1078_a_name_after_a_splice_in_a_macro_used_where_it_moves() {
+fn wp1078_a_name_after_a_splice_in_a_macro_used_where_it_moves() {
     let main = "#include \"t.h\"\nnamespace legacy { namespace app { int use() { return OUT; } } }
 int main() { return legacy::app::use(); }\n";
     let of =
         |before: &str| format!("#define OUT \\\n{before}legacy::app::trace::Sink::the().out()\n");
-    listed(&case("inside", &of(""), main, &[]), UNDECLARED, ("t.h", 10, 13));
+    let first = case("inside", &of(""), main, &[]);
+    published(&first, &["::acme::app::trace::Sink::the().out()"], 3);
     let blank = case("inside-blank", &of(" "), main, &[]);
     published(&blank, &[" ::acme::app::trace::Sink::the().out()"], 3);
 }

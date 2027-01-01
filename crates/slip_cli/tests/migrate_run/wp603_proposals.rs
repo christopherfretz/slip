@@ -2068,7 +2068,7 @@ namespace llvm { namespace DET { inline int Take(long e) { return int(e); } } }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
+        end: Published(&["TO-BE-READ"]),
     },
     Case {
         name: "macro-opens-the-inner-namespace",
