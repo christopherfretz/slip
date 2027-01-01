@@ -1,4 +1,4 @@
-all of clang, twenty names renamed, 15 hand edits, tool main 19368c69db91 reviewed (front end 4e74e6cc8194), 1,242 units, 64 CPUs, one judgment: **THE RUN IS NOT OVER**: the judgment began at minute 49.7; 566 of 1,242 readers are judged at its minute 20
+all of clang, twenty names renamed, 15 hand edits, tool main 19368c69db91 reviewed (front end 4e74e6cc8194), 1,242 units, 64 CPUs, one judgment: **THE RUN IS NOT OVER**: the judgment began at minute 49.7 and is done at minute 95.4; 1,242 of 1,242 readers are judged
 
 | | Sixth pass | This pass |
 |---|---|---|
@@ -26,3 +26,15 @@ all of clang, twenty names renamed, 15 hand edits, tool main 19368c69db91 review
 - **`Gnu.cpp` has no verdict again, with the same two digests as in the sixth pass** (`82b14fb4ff63` in the map, `37c25f656f6a` in the job).
 - Every worker process has judged exactly one reader.
 - 35 to 40 workers run at once (sixth pass: at most 24).
+
+## At the end of the judgment: 1,242 readers
+
+| Readers | The image | Verdict of the comparison | Outcome digest |
+|---|---|---|---|
+| 1,222 | parses | mismatch | equal |
+| 10 | parses | verified | equal |
+| 7 | parses | mismatch | equal in the core |
+| 2 | parses | none: the source's digest changed (`Gnu.cpp`, `ParsedAttr.cpp`) | equal |
+| 1 | does not parse (`TransferTest.cpp:219`) | none | unknown |
+
+No digest is different. The two readers without a verdict are the sixth pass's two, each with the sixth pass's two values.
