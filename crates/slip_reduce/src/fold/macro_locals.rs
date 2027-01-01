@@ -190,6 +190,15 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_user_with_owned_text_follows_the_declarations() {
+        let mut both = calls(&[(A, true), (B, false)]);
+        assert_eq!(both.follow(&|key| *key == A).len(), 2);
+        assert_eq!(both.keep(&|key| *key == A), [(B, F)]);
+        let ties = [(A, F, LOCAL), (A, E, LOCAL), (F, B, USER), (E, B, USER)];
+        assert_eq!(both.ties(&|_| true), ties);
+    }
+
+    #[test]
     fn a_declaration_that_stays_by_itself_is_left_as_it_is() {
         let mut own = calls(&[(A, true)]);
         assert_eq!(own.follow(&|key| *key == F), []);

@@ -1,7 +1,8 @@
 //! WP-1123 (`spec/landed/migrate/WP-1123.md`). What a read-only macro writes for one file
 //! alone goes with the units that name it. It stays for one that stays and names it in the
 //! text of the macro, and if another is to move then, the call is an item and nothing is
-//! published. Otherwise it moves, and a user that stays has the path written.
+//! published. Otherwise it moves, and a user that stays has the path written where its text
+//! takes one.
 use super::conflict_list::{at, items, what};
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
@@ -43,6 +44,10 @@ int main() { return legacy::proj::rx::Util::read(); }
 "#;
 /// A second user of the macro's declarations, for which nothing says that it stays.
 const PEEK: &str = "int peek() { return TOPIC()[0] == 'U' ? 0 : 1; }\n";
+/// A directive of the old namespace for the new one, for the end of a read-only header.
+const DIRECTIVE: &str = "namespace acme { namespace proj { namespace rx { } } }
+namespace legacy { namespace proj { namespace rx { using namespace acme::proj::rx; } } }
+";
 const STAY: &str = "stay legacy::proj::rx::Util\n";
 const STAY_PEEK: &str = "stay legacy::proj::rx::peek()";
 
@@ -244,13 +249,25 @@ impl Ran {
     /// Nothing is published though every reader accepts the image. The one item is at the
     /// call and proposes `steps`.
     fn split(&self, place: (&str, u64, u64), staying: &str, kept: &str, steps: &[&str]) {
+        self.split_of(&format!("{ENUM}, {SLOT}"), place, staying, kept, steps);
+    }
+
+    /// [`Self::split`] where the macro writes `locals`.
+    fn split_of(
+        &self,
+        locals: &str,
+        place: (&str, u64, u64),
+        staying: &str,
+        kept: &str,
+        steps: &[&str],
+    ) {
         assert_eq!((self.end(), &*self.patch), ((1, "conflicts"), ""), "{}", self.said);
         let list = json::parse(file(&self.root, "conflicts.json").as_bytes()).unwrap();
         let [item] = items(&list) else { panic!("{list:?}") };
         assert_eq!(what(item), ["spelling", "macro_locals_split", "gap", "refused"]);
         assert_eq!(at(item), place);
         let message = format!(
-            "this call of a read-only macro writes {ENUM}, {SLOT} for this file alone. {staying} \
+            "this call of a read-only macro writes {locals} for this file alone. {staying} \
              names them and stays, and {kept} names them and is to move. One call is in one \
              namespace: with a `stay` of what is to move, all of it stays. A second call of the \
              macro in the part that moves is an edit by hand"
@@ -402,6 +419,10 @@ fn gap_wp1123_text_without_a_unit_names_them() {
     ran.undeclared(("m.cpp", 9, 22), &["stay_spreads", "sema_undeclared_var_use"]);
     let ran = program("assert-macro-moves", &with_assert("TOPIC()", "", ASSERT), TOPIC, "");
     assert_eq!(ran.published(), []);
+    // A `static` function stays as well, and the assert gets the path.
+    let ran = program("assert-static", &with_assert("TOPIC()", "", ASSERT), STATIC, STAY);
+    assert_eq!(ran.published(), [HELD, ("legacy::proj::rx::topic_slot(int)", LOCAL)]);
+    assert!(ran.patch.contains("rx::topic_slot(0)) > 0"), "{}", ran.patch);
 }
 
 /// A limit. `g` is in the global namespace and names them through the macro. It is not under
@@ -427,15 +448,74 @@ int main() { return legacy::proj::rx::Util::read() + g(); }",
 /// would find the declarations also if they moved with `peek`. The plan does not know that.
 #[test]
 fn gap_wp1123_a_directive_that_still_finds_them() {
-    let directive = "namespace acme { namespace proj { namespace rx { } } }
-namespace legacy { namespace proj { namespace rx { using namespace acme::proj::rx; } } }
-";
-    let topic = TOPIC.to_owned() + directive;
+    let topic = TOPIC.to_owned() + DIRECTIVE;
     let main = with_peek(MAIN);
     let ran = program("directive", &main, &topic, STAY);
     ran.split(("m.cpp", 6, 1), HELD.0, "legacy::proj::rx::peek()", &[STAY_PEEK]);
     let ran = program("directive-declared", &main, &topic, &format!("{STAY}{STAY_PEEK}\n"));
     assert_eq!(ran.published().len(), 4);
+}
+
+/// A limit. With the directive of [`gap_wp1123_a_directive_that_still_finds_them`] and an
+/// assert that moves. Main publishes this: all but `Util` moves, and both texts find the
+/// declarations. Here they stay for `Util`, the assert does not find them, and no item has
+/// a step.
+#[test]
+fn gap_wp1123_a_directive_and_an_assert() {
+    let topic = TOPIC.to_owned() + DIRECTIVE;
+    let block =
+        format!("}} }} }}\nnamespace legacy {{ namespace proj {{ namespace rx {{\n{ASSERT}");
+    let ran = program("directive-assert", &with_assert("TOPIC()", "", &block), &topic, STAY);
+    ran.undeclared(("m.cpp", 11, 22), &["stay_spreads", "sema_undeclared_var_use"]);
+}
+
+/// A limit. The macro's call in `Util::read` has an argument of a type that moves, so it
+/// would find the declarations by that argument also after they moved with `peek`. Main
+/// publishes this. Here the call is an item, and with its step the run publishes.
+#[test]
+fn gap_wp1123_the_macro_finds_them_by_their_argument() {
+    let topic = "#pragma once
+#define SET_HELP() static int help(int v, ...) { return v; } \\
+  template <class T> static int help(T, int v) { return v; }
+#define HELP(x) help(x, 0)
+";
+    let util = UTIL.replace("read(); };", "read(); }; struct Tag {};");
+    let main = "#include \"dep/topic.h\"
+#include \"util.h\"
+namespace legacy { namespace proj { namespace rx {
+SET_HELP()
+int Util::read() { return HELP(Tag{}); }
+int peek() { return HELP(Tag{}); }
+} } }
+int main() { return legacy::proj::rx::Util::read() + legacy::proj::rx::peek(); }
+";
+    let files = [("dep/topic.h", topic), ("util.h", &*util)];
+    let ran = run("argument", main, &files, STAY);
+    let locals = "legacy::proj::rx::help, legacy::proj::rx::help(int, ...)";
+    ran.split_of(locals, ("m.cpp", 5, 1), HELD.0, "legacy::proj::rx::peek()", &[STAY_PEEK]);
+    let ran = run("argument-declared", main, &files, &format!("{STAY}{STAY_PEEK}\n"));
+    assert_eq!(ran.published().len(), 4);
+}
+
+/// A limit. `Util::read` has the name in owned text, as an argument of a read-only macro. So
+/// it holds nothing and they move, but that text takes no path to a member of an unnamed
+/// namespace. The step is a `stay` of the function, and with it the run publishes.
+#[test]
+fn gap_wp1123_owned_text_that_takes_no_path() {
+    let topic = TOPIC.to_owned() + "#define ID(x) x\n";
+    let main = MAIN.replace("TOPIC()", "ID(topic_slot(0))");
+    let ran = program("argument-text", &main, &topic, STAY);
+    assert_eq!((ran.end(), &*ran.patch), ((1, "conflicts"), ""), "{}", ran.said);
+    let list = json::parse(file(&ran.root, "conflicts.json").as_bytes()).unwrap();
+    let [item] = items(&list) else { panic!("{list:?}") };
+    assert_eq!(what(item)[..2], ["spelling", "sema_undeclared_var_use"]);
+    assert_eq!(at(item), ("m.cpp", 7, 31));
+    let [step] = rows(item, "resolutions") else { panic!("{item:?}") };
+    let line = format!("stay {SLOT}");
+    assert_eq!(get_str(step, "line"), Some(&*line));
+
+    let ran = program("argument-text-declared", &main, &topic, &format!("{STAY}{line}\n"));
+    assert_eq!(ran.published().len(), 3);
 }
 
 /// Two users are to move. The steps that the run proposes for its steps file are both
