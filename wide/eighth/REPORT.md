@@ -124,9 +124,9 @@ The front end's unit was narrowed while the run went on. The run above has the f
 
 - `Gnu.cpp`: has its verdict in the first run, and its outcome digest is equal (4,032 groups).
 - `ParsedAttr.cpp`: in the first run its image does not parse (see below), which hides the question. So the small move: accepted. The control shows that this move does reach the fault: "pre-image: its digests are not those of the map shard (first: derived `AttrParsedAttrImpl.inc`; 1 differ)".
-- 99 of 148 here against 148 of 148 in the main run. The same 148 units with the run's own front end are under way, to say whether the smaller set of units or the front end makes the difference.
+- 99 of 148 here against 148 of 148 in the main run. That is the smaller set of units, not the front end: the same 148 units with the run's own front end (`3ff0b5617254`) also give 99, 32, 17 and 0, and the same 408 items. In all 148 the stored verdict and outcome digest are the same, apart from the digest that has the front end's path in it.
 
-**Digests of the unchanged source**, as the survey stored them, for the 148 units that both runs have: 79,356 of 79,356 groups are equal (class, file, digest, count; the path of the front end's own headers taken out). (`presrc.py`.) The digest of a whole unit has that path in it and cannot be compared. The digests of the *moved* text were not compared: the two runs moved different sets of files.
+**Digests of the unchanged source**, as the survey stored them, for the 148 units that both runs have: 79,356 of 79,356 groups are equal (class, file, digest, count; the path of the front end's own headers taken out). (`presrc.py`.) The digest of a whole unit has that path in it and cannot be compared. Of the *moved* text, compared between the two runs over the same 148 units: 69,128 of 69,128 groups equal, in the 131 units that parse. Against the main run the moved text was not compared, because it moved more files.
 
 | Read both ways with each tool (`../seventh/twoways`) | The map's options | and `odr_uses` | All options of a judging job |
 |---|---|---|---|
