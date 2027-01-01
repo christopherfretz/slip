@@ -1600,6 +1600,9 @@ impl Judged<'_> {
         let refusal = self.m.verdict.emitted.get(&reader);
         if reason == "diagnostic" {
             row.error = about.map(|about| about.number);
+            // WP-1126: what stays can cure an error that no spelling of its name does.
+            let notes = row.error.and_then(|number| self.m.notes.get(&(reader, number)));
+            row.subjects.extend(notes.into_iter().flat_map(|notes| &notes.movers));
             if !nothing {
                 row.class = Class::Spelling;
             }

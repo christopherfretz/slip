@@ -3190,3 +3190,6 @@ mod wp1122_untried_spelling;
 
 #[path = "migrate_run/wp1121_verify_estimate.rs"]
 mod wp1121_verify_estimate;
+
+#[path = "migrate_run/wp1126_error_at_a_kept_name.rs"]
+mod wp1126_error_at_a_kept_name;
