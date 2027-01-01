@@ -3629,8 +3629,7 @@ replacement is:
 | An out-of-line qualified redeclaration or definition (`void N::f() {}`, `void S::f() {}`, `int S::v = 0;`) | role `redecl` (and declaration extents) | spelled (joins to literal when also in declaration extents) |
 | An overriding function. It is a subject by a link (§9.2) | as the first row | literal |
 | A non-dependent name in a template pattern, resolved at the definition | the table | spelled |
-| A class, wherever it is named as a type: a type specifier (`T x;`, `new T`, `sizeof(T)`, `V<T>`, `operator T()`, `catch (T&)`), a qualifier (`T::m`), a base specifier, a member initializer that names the base or the class itself, an elaborated type (`struct T`), a friend class that the next row does not take, the injected class name (WP-944) | roles `type`, `nns`, `base`, `mem-init`, `elaborated`, `redecl`, `spec-target`, `expr` | spelled |
-| A class in a friend declaration with a class-key and no qualifier, `friend class T;`, that is looked up in the innermost enclosing namespace (WP-1101, below) | role `elaborated`, or declaration extents where it is the first mention | literal, with the class as its subject |
+| A class, wherever it is named as a type: a type specifier (`T x;`, `new T`, `sizeof(T)`, `V<T>`, `operator T()`, `catch (T&)`), a qualifier (`T::m`), a base specifier, a member initializer that names the base or the class itself, an elaborated type (`struct T`), a friend class, the injected class name (WP-944) | roles `type`, `nns`, `base`, `mem-init`, `elaborated`, `redecl`, `spec-target`, `expr` | spelled |
 | The name of a constructor or a destructor of a class that is a subject: in the class, out of line, of a constructor template | declaration extents | literal, with the class as its subject |
 | The same name in a reference: `p->~T()`, `using T::T;` (no follower: it names a class and no overload set) | roles `member`, `using-decl` | literal, with the class as its subject (of a destructor call the entry of role `type` at the same token names the class) |
 | The same name in a friend declaration, `friend T::T();`, `friend T::~T();`, which declares nothing and whose entry has no referent | Kiln's written form of the friend (`kiln/spec/ast.md` §23) | literal, with the class as its subject |
@@ -3643,16 +3642,6 @@ replacement is:
 | An enumeration (WP-1065), wherever it is named: a type specifier, a cast, a template argument, `sizeof`, a qualifier (`E::A`), an elaborated type (`enum E x;`), `using enum E;`; its declarations, opaque ones too, are literal as in the first row | roles `type`, `nns`, `elaborated`, `redecl`, `using-decl` | spelled |
 | A namespace (WP-998), in every opening of it: `namespace N {`, each part of `namespace a::N::b {`, `inline namespace N {` | declaration extents | literal, with the namespace as its subject |
 | A namespace (WP-998), wherever it is named: a qualifier at any depth, the namespace of a using-directive, the target of an alias | roles `nns`, `using-directive`, `ns-alias` | spelled |
-
-**A friend that may be the first mention (WP-1101).** `friend class T;` declares
-`T` in the innermost enclosing namespace when no earlier declaration is there
-([namespace.memdef]/3), and names the declared `T` otherwise. So one line of a
-header is a declaration in one observer and a reference in another, with one
-key. Its piece must be the same in both (§5.3, identity is strict). It is the
-piece of a declaration's name, a literal: an observer in which the line declares
-`T` has no reference there, and an obligation that no observer can answer fails
-the run (`verify.md` §10.3, `unseen`). The rule reads the front end's binding of
-the friend, never the bytes: `spec/landed/edits/WP-1101.md`.
 
 **Role × target kind table (WP-149).** Rename reads every written-reference
 role Kiln records (`slip_kiln::written::written_refs`, with `operator` and
@@ -3667,8 +3656,7 @@ notes for widening):
 A **class** that the request's kind allows (WP-944; under an older kind every
 role refuses, as in the last column) is served in `type`, `nns`, `base`,
 `mem-init`, `elaborated`, `redecl`, `spec-target`, `expr` and `member`: edit
-(`spelled`, joined to `literal` with a declaration's own name; `literal` for a
-friend that may be the first mention, above). `using-decl`
+(`spelled`, joined to `literal` with a declaration's own name). `using-decl`
 is edited when it names the class (`using T::T;`) or served by the
 follower's row of §9.2 (`using n::T;`). It is refused (`unsupported_role`) in
 `template`, which Kiln never records for a class that is no template, and in

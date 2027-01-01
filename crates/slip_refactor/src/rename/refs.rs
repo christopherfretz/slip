@@ -7,9 +7,6 @@
 //!   `replace` with a spelled piece, `K` the key id of the referent's
 //!   origin (`Claims::finish` joins it to a literal when `decls::claim`
 //!   also claims the same token).
-//! - `friend class X;` is a literal, as the name of any declaration is
-//!   (WP-1101): in a reader in which the line is the first mention of `X`
-//!   it declares the class, and has no reference.
 //! - `Role::UsingDecl` is served by `followers::using_declaration` (and
 //!   `decls::claim` for non-relevant ones) on the matching
 //!   `DeclNameKind::UsingDeclaration` row (§9.2, §9.3), because a
@@ -132,11 +129,6 @@ pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
         HashSet::new()
     };
 
-    // `friend class X;` declares `X` in the reader in which it is the first
-    // mention, where `decls::claim` claims it: one edit in every reader.
-    let declaring: HashSet<(u32, u32)> =
-        if classes { written::declaring_class_friends(ctx.unit) } else { HashSet::new() };
-
     for r in hits {
         if by_alias.contains(&span_key(r.name))
             && decls::special_member_class(ast, super::origin_of(ctx, r.referent)).is_some()
@@ -169,13 +161,7 @@ pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
             a => a,
         };
         match action {
-            Action::Edit => {
-                let declares = kind == Some(KeyKind::Class)
-                    && r.role == Role::Elaborated
-                    && declaring.contains(&span_key(r.name));
-                let written = if declares { Written::Literal } else { written };
-                ctx.claims.replace(&ctx.sites, r.name, &[id], written);
-            }
+            Action::Edit => ctx.claims.replace(&ctx.sites, r.name, &[id], written),
             Action::UsingDecl | Action::Refuse => {
                 ctx.claims.refuse(&ctx.sites, r.name, &[id], Reason::UnsupportedRole);
                 ctx.claims.report(

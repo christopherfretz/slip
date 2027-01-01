@@ -68,7 +68,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::Unit;
 use crate::kiln::ast::decl::{DeclKind, FriendKind, FriendTarget};
-use crate::kiln::ast::friend_form::{FriendBindingRule, FriendFormFlags, FriendFormKind};
+use crate::kiln::ast::friend_form::{FriendFormFlags, FriendFormKind};
 use crate::kiln::ast::ids::TemplateNameId;
 use crate::kiln::ast::names::{DeclNameKind as NameKind, DeclNameView};
 use crate::kiln::ast::templates::SpecKind;
@@ -1149,37 +1149,6 @@ pub fn befriended_special_members(unit: &Unit<'_>) -> HashMap<u32, DeclId> {
         }
     }
     out
-}
-
-/// The names of class friends that declare what they name
-/// (`friend class X;`), by span: the entries of role `elaborated` that the
-/// front end gives to a `Friend` whose name it looked up in the innermost
-/// enclosing namespace alone ([namespace.memdef]/3; Kiln's
-/// `FriendBindingRule::InnermostNamespace`, Kiln `spec/ast.md` §23.7). In a
-/// unit that declares no such class before it, the same line is the class's
-/// first declaration: no entry of the table, and a row of [`decl_names`].
-///
-/// Absent: a friend without a class-key (`friend X;`), a qualified one, and one
-/// that names a class of an enclosing class, of an inline namespace or through
-/// a using-declaration. None of them is the first declaration of that class in
-/// any unit.
-pub fn declaring_class_friends(unit: &Unit<'_>) -> HashSet<(u32, u32)> {
-    let ast = unit.ast();
-    let table = &ast.written_refs;
-    table
-        .iter()
-        .filter(|&(id, e)| {
-            e.role == Role::Elaborated
-                && table.declared(id).is_some_and(|fd| {
-                    if ast.decls.get(fd).kind() != DeclKind::Friend {
-                        return false;
-                    }
-                    let binding = ast.friend_binding(fd);
-                    binding.rule == FriendBindingRule::InnermostNamespace && binding.via.is_none()
-                })
-        })
-        .map(|(_, e)| span_key(e.range))
-        .collect()
 }
 
 /// The identifier type `ty` is written with, read from its sugar: a
