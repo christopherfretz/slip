@@ -97,3 +97,15 @@ Each name is now on one line, and the line break is before the name or after it.
 - Why: LLVM has a class of each name. The first clash is seen by one unit (1 item of the seventh pass); the second by none, and
   the moved program would not link.
 - Missing ability: to compare with what the program is linked with, and not only with what the units read.
+
+## 19, for the next pass. `Opcodes.inc` and `clang/utils/TableGen/ClangOpcodesEmitter.cpp`: a section for each macro
+
+`hand/next/0019`. Not in this run. The 247 sections `#if defined(GET_EVAL_PROTO) || defined(GET_LINK_PROTO)` of the generated
+file become two sections each, `#ifdef GET_EVAL_PROTO` and `#ifdef GET_LINK_PROTO`, with the same lines. The generator writes
+them that way.
+
+- Why: two headers include the file inside a class, and two units read both. So they read each line twice, no answer comes for
+  the 2,173 names there, and the image is refused as a whole (`small/section-twice-in-a-unit`).
+- Checked: it applies after the 18; what each of the four macros leaves of the file is the same as before; the edited
+  generator, compiled and linked, writes exactly the edited file.
+- Missing ability: to answer for a place that one unit reads twice.

@@ -1,0 +1,131 @@
+{
+ "id": "bfb2fb1f4aa5e1f7",
+ "class": "proof",
+ "kind": "Changed",
+ "label": "gap",
+ "state": "open",
+ "order": 1,
+ "blocks": "refused",
+ "readers": {
+  "count": 302,
+  "first": [
+   "src/clang/examples/AnnotateFunctions/AnnotateFunctions.cpp",
+   "src/clang/examples/CallSuperAttribute/CallSuperAttrInfo.cpp",
+   "src/clang/examples/LLVMPrintFunctionNames/LLVMPrintFunctionNames.cpp",
+   "src/clang/examples/PluginsOrder/PluginsOrder.cpp",
+   "src/clang/examples/PrintFunctionNames/PrintFunctionNames.cpp"
+  ],
+  "witness": "src/clang/lib/Format/WhitespaceManager.cpp"
+ },
+ "place": {
+  "file": "src/llvm/include/llvm/ADT/PagedVector.h",
+  "line": 152,
+  "column": 13
+ },
+ "symbol": null,
+ "message": "Changed: llvm::PagedVector::clear()",
+ "entities": [
+  {
+   "name": "llvm::PagedVector::clear()",
+   "kind": null,
+   "key": "4d839e253c8da94c337e4c07e4ddf698c09518e445163d10e18114d742932fe1",
+   "role": "enclosing",
+   "side": "read_only",
+   "owned": null
+  },
+  {
+   "name": "clang::ASTNodeTraverser",
+   "kind": "class_template",
+   "key": "0862adef7cd7e203de94bb40bbd827f4d540299b202cae96e362b417c3f377c7",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  },
+  {
+   "name": "clang::ast_matchers::gtest_allow_ignore_ImportOpenCLPipe",
+   "kind": "variable",
+   "key": "0cd96616e10dbb15d1e0d7287c242cee2d632a6173b5ff205221af8d7dd150c5",
+   "role": "near",
+   "side": "moves",
+   "owned": true,
+   "local_to": "src/clang/unittests/AST/ASTImporterTest.cpp"
+  },
+  {
+   "name": "clang::dataflow::MapLattice",
+   "kind": "class_template",
+   "key": "40edd737b81994ef4663962522e2a159fa980ce531c6e24798e42740fbf0316c",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  },
+  {
+   "name": "clang::detail::isSameMethod",
+   "kind": "function_template",
+   "key": "4115726605a321eafdfa4a58ef62e309786472fde219881c382d60e8b59b96be",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  },
+  {
+   "name": "clang::ast_matchers::ExtendWithOptions",
+   "kind": "function_template",
+   "key": "427b6132079f891d936cc44fa53910de7d7c2ad75c6e1a68f571bdd738a2b833",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  },
+  {
+   "name": "clang::dataflow::ASTMatchSwitchBuilder",
+   "kind": "class_template",
+   "key": "4b2114440fed93ac5884406ad05064ccf5332d147215ae2f83914d814bb767a5",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  },
+  {
+   "name": "clang::extractapi::DeclarationFragmentsBuilder",
+   "kind": "class",
+   "key": "4c9f5532a1bb5b4ea3c99575c7a6cbea9bf5665047d3bca6059cacea23ad5885",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  },
+  {
+   "name": "clang::transformer::applyFirst",
+   "kind": "function_template",
+   "key": "5b7c869f90ba941851bf46d0fee4509f9062c96606c4787ab5e0f894ff0f8c28",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  },
+  {
+   "name": "clang::dataflow::operator<<",
+   "kind": "function_template",
+   "key": "649680fd96ff04d5c3fed1a64bf4b15fe37e41e6156a3c5be50f78a972ad47f5",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  },
+  {
+   "name": "clang::dataflow::operator<<",
+   "kind": "function_template",
+   "key": "6b375d9ef4e8d5d1bd29e9078ea884f2f7c9d91651400848f06824e416381bfd",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  },
+  {
+   "name": "clang::finalize",
+   "kind": "function_template",
+   "key": "6b4c65ae2cc99ed923d250879934c6fc8f9382feafc8f27e6c1f914ce5507266",
+   "role": "near",
+   "side": "moves",
+   "owned": true
+  }
+ ],
+ "entities_omitted": 9,
+ "evidence": "98df3df8163fe19642b9aa2ade7c2f9d1ccc0fd176a78dfa30e4f03b9687e4da",
+ "tried": [],
+ "resolutions": [],
+ "step": "none, a gap of the tool (proof)"
+}

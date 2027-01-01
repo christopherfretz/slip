@@ -1,0 +1,71 @@
+== control-two-sections: exit 0
+   decided_by_records: 1
+   decided_by_digest: 1
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 0
+judged control: published, 1 judgment(s)
+== section-of-its-own: exit 1
+   decided_by_records: 1
+   decided_by_digest: 1
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 2
+   why_stopped: the judgments that `--judge-rounds` allows are used up; with more the search goes on
+   open slot: ops.inc 2 Info
+   open slot: ops.inc 5 Info
+   open slot: ops.inc 8 Info
+   open slot: ops.inc 11 Info
+migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=tru
+conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of summary.json
+2 cause(s) in rounds/conflicts.json
+== section-one-class: exit 1
+   decided_by_records: 0
+   decided_by_digest: 0
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 1
+   why_stopped: the judgments that `--judge-rounds` allows are used up; with more the search goes on
+   open slot: ops.inc 2 Info
+   open slot: ops.inc 5 Info
+migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, 0 ownership issues, 0 failed spellings, 0 movers, 2 stayers, old_spelling_aliases=tru
+conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of summary.json
+1 cause(s) in rounds/conflicts.json
+== section-twice-in-a-unit: exit 1
+   decided_by_records: 1
+   decided_by_digest: 1
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 2
+   why_stopped: the judgments that `--judge-rounds` allows are used up; with more the search goes on
+   open slot: ops.inc 2 Info
+   open slot: ops.inc 5 Info
+   open slot: ops.inc 8 Info
+migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=tru
+conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of summary.json
+2 cause(s) in rounds/conflicts.json
+== section-twice-only: exit 1
+   decided_by_records: 0
+   decided_by_digest: 0
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 1
+   why_stopped: the judgments that `--judge-rounds` allows are used up; with more the search goes on
+   open slot: both.cpp 3 legacy::interp::Link
+   open slot: both.cpp 3 legacy::interp::Eval
+migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=tru
+conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of summary.json
+1 cause(s) in rounds/conflicts.json
+== section-two-units: exit 1
+   decided_by_records: 0
+   decided_by_digest: 0
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 2
+   why_stopped: the judgments that `--judge-rounds` allows are used up; with more the search goes on
+   open slot: ops.inc 2 Info
+   open slot: ops.inc 5 Info
+   open slot: ops.inc 8 Info
+migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=tru
+conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of summary.json
+2 cause(s) in rounds/conflicts.json
