@@ -7,12 +7,13 @@ Every figure is `tool main 19368c69db91, reviewed`, from ONE run. The 15 hand ed
 | What is left | Blocks | Cure |
 |---|---|---|
 | `TransferTest.cpp`: `Value` is ambiguous | 1 reader, 40 items | hand edit `hand/next/0016`, one line |
-| `toAPValue.cpp`: `APSInt` finds the class and no longer its alias | 1 reader, 187 items | hand edit `hand/next/0017`, four places |
+| `toAPValue.cpp`: `APSInt` finds the class and no longer its alias | 1 reader, 187 items | hand edit `hand/next/0017`, four places; more judgments should do it too |
 | `clang::CallGraph` and `llvm::CallGraph` would be one class | the image, 1 item | the two renames in `hand/next/0018` |
 | `Gnu.cpp` and `ParsedAttr.cpp`: no verdict | 2 readers, 2 items | none by hand: a defect of the front end, section (e) |
 
 - **The two readers without a verdict would stop every run.** The cause is found: a judging job reads the source with one more recording option than the map, and that changes a type that the digest contains.
 - **Beyond what the tool can see:** `clang::CallGraphNode` has a namesake in LLVM too, and both define `print() const`. No unit of clang reads LLVM's, so the tool says nothing, and the moved tree would not link (section (d), 3).
+- **Of six older hand edits, 2, 9, 13 and 14 look needless with more judgments;** 10 and 15 stay (section "Five judgments without six hand edits").
 
 ## (b) Beside the sixth and the fifth pass
 
@@ -230,8 +231,44 @@ The estimate is 3.5 times the same unit's peak in the plain map. Measured, over 
 
 *Reading:* 3.5 is just enough for every unit, and a smaller factor is too small for some. The budget is not used up because the workers do not have their peaks at the same moment.
 
+## Five judgments without six hand edits
+
+**After the run.** Hand edits 2, 9, 10, 13, 14 and 15 were taken back in a copy of the source, and the run's command was used with `--judge-rounds 5` and `--only` the eight units (`five.sh`, a new store). Three more units were needed, because the steps file names things that the eight do not read.
+
+**It ended by itself after 4 of 5 judgments and 7 minutes**, exit 1, stop `rejected` (each spelling was tried): 604 items; 2 of 11 readers accepted, 9 images not parsed.
+
+**With so few units the plan is another one:** 1,202 of 4,641 entities stay, most because their members are defined in units that are not there. So the other errors of this run say nothing about all of clang, and three of the six clashes did not come up. For those, small programs were run with one and with five judgments.
+
+| Hand edit | Place | What the run wrote in the end | In judgment | Needed? |
+|---|---|---|---|---|
+| 2 | `CommentSema.cpp:1018` | `::abs(` | 3 | **n** |
+| 9 | `SemaLookup.cpp:4529` | `::abs(` | 3 | **n** |
+| 13 | `SanitizerArgs.cpp:608`, `646`, `661`, `1229`, `1233`, `1237` | `::toString(` | 3; the reader is accepted at the end | **n** |
+| 13 | `SanitizerArgs.cpp:266` | as it was; no item | - | **n** |
+| 14 | `CXExtractAPI.cpp:103` | `::llvm::json::Value(` | 1 | **n**, by the small program |
+| 14 | `ClangScanDeps.cpp:504`, `632` | as it was; no clash here | - | **n**, by the small program |
+| 10 | `DiagnosticsYamlTest.cpp`, ten places | as it was; no clash here | - | **y**, by the small program |
+| 15 | `StencilTest.cpp:288`, `293`, `298`, `676` | as it was; no clash here | - | **y**, by the small program |
+
+No error of this run names `abs`, `toString`, `Diagnostic`, `Value` or `deref`, so there is no `tried` line of a real place to show. One item says why edit 10 has no clash here: `clang::Diagnostic` itself stays. `TransferTest.cpp` has other errors before `Value`. The readers of edits 2 and 9 do not parse for other reasons, so their `::abs` is written and not accepted.
+
+| Small program | One judgment | Five judgments |
+|---|---|---|
+| `edit-02-abs` (2, 9, and 13 by its kind) | a list | published in the second: `::abs(` |
+| `edit-14-json-value` | a list | published in the second: `neu::json::Value(` |
+| `alias-beside-its-class` (`toAPValue.cpp`, next edit 17) | a list | published in the second: `neu::inner::Int` |
+| `edit-10-diagnostic` | a list | a list after one: `reference to 'Diagnostic' is ambiguous`, `tried: no spelling at this place` |
+| `edit-15-deref` | a list | a list after one: `reference to 'deref' is ambiguous`, `tried: no spelling at this place` |
+| `ambiguous-plain-name` (`TransferTest.cpp`, next edit 16) | a list | a list after one: `reference to 'Value' is ambiguous`, the same `tried` line |
+
+- **So the claim holds for half of the kinds.** A name that the move *hides*, or that is of the new namespace already, gets its qualified form from the second or third judgment on.
+- **It does not hold where a moved name becomes ambiguous:** the search has no spelling for such a place, with any number of judgments.
+- *Reading:* in a run with more judgments hand edits 2, 9, 13, 14 and 17 can go, and 10, 15 and 16 stay until the tool can qualify an ambiguous name that moves.
+- What each image has at every place: `analysis/five/places.txt`. The small programs' ends: `small/judgments-1.txt` and `judgments-5.txt`.
+
 ## (g) What was not measured
 
+- **Five judgments over all of clang.** The check above has 11 units, and for hand edits 10, 14 and 15 only small programs say what happens.
 - A second full run, and a run with the edits of `hand/next/`.
 - A patch of all of clang, and a compile of the moved tree: the run published nothing.
 - Whether `Interpreter` and `LiveVariables` clash when a program is linked, and functions or variables that both sides define. Only classes in headers were searched.
@@ -245,6 +282,7 @@ The estimate is 3.5 times the same unit's peak in the plain map. Measured, over 
 | `HAND-EDITS.md`, `hand/` | the 15 hand edits; 1 to 10 are also in the earlier passes |
 | `hand/next/` | the three edits that this pass asks for; not in the run |
 | `small/` | the small programs; `run.sh SLIP WORK [JUDGMENTS]` |
+| `places.py` | what each image of a run has at given places of the source |
 | `small-array-type/`, `twoways/` | the array of three strings, and the program that reads a unit with and without an option |
 | `analysis/` | every table in full |
 | `tree.sh`, `run.sh`, `five.sh`, `collect.sh` | the source, the run, the run with five judgments, the tables |

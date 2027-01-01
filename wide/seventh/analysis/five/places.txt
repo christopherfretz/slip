@@ -1,0 +1,237 @@
+images: 4
+
+src/clang/lib/AST/CommentSema.cpp
+  1018: unsigned MinPossibleEditDistance = abs((int)Name.size() - (int)Typo.size());
+    image 1: as it was
+    image 2: as it was
+    image 3: unsigned MinPossibleEditDistance = ::abs((int)Name.size() - (int)Typo.size());
+    image 4: unsigned MinPossibleEditDistance = ::abs((int)Name.size() - (int)Typo.size());
+
+src/clang/lib/Sema/SemaLookup.cpp
+  4529: unsigned MinED = abs((int)Name.size() - (int)TypoStr.size());
+    image 1: as it was
+    image 2: as it was
+    image 3: unsigned MinED = ::abs((int)Name.size() - (int)TypoStr.size());
+    image 4: unsigned MinED = ::abs((int)Name.size() - (int)TypoStr.size());
+
+src/clang/unittests/Tooling/DiagnosticsYamlTest.cpp
+  21: using clang::tooling::Diagnostic;
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  46: static Diagnostic makeDiagnostic(StringRef DiagnosticName,
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  51: Diagnostic::Level DiagnosticLevel) {
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  52: return Diagnostic(DiagnosticName,
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  125: Diagnostic::Warning));
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  134: Diagnostic::Warning));
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  138: Diagnostic::Warning));
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  146: Diagnostic::Remark));
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  176: Diagnostic D1 = TUDActual.Diagnostics[0];
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  189: Diagnostic D2 = TUDActual.Diagnostics[1];
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  205: Diagnostic D3 = TUDActual.Diagnostics[2];
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+
+src/clang/lib/Driver/SanitizerArgs.cpp
+  266: << Arg->getSpelling() << toString(S);
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  608: << ("-fno-sanitize-trap=" + toString(S)) << TC.getTriple().str();
+    image 1: as it was
+    image 2: as it was
+    image 3: << ("-fno-sanitize-trap=" + ::toString(S)) << TC.getTriple().str();
+    image 4: << ("-fno-sanitize-trap=" + ::toString(S)) << TC.getTriple().str();
+  646: << Arg->getSpelling() << toString(SetToDiagnose);
+    image 1: as it was
+    image 2: as it was
+    image 3: << Arg->getSpelling() << ::toString(SetToDiagnose);
+    image 4: << Arg->getSpelling() << ::toString(SetToDiagnose);
+  661: << Arg->getSpelling() << toString(SetToDiagnose);
+    image 1: as it was
+    image 2: as it was
+    image 3: << Arg->getSpelling() << ::toString(SetToDiagnose);
+    image 4: << Arg->getSpelling() << ::toString(SetToDiagnose);
+  1229: CmdArgs.push_back(Args.MakeArgString("-fsanitize=" + toString(Sanitizers)));
+    image 1: as it was
+    image 2: as it was
+    image 3: CmdArgs.push_back(Args.MakeArgString("-fsanitize=" + ::toString(Sanitizers)));
+    image 4: CmdArgs.push_back(Args.MakeArgString("-fsanitize=" + ::toString(Sanitizers)));
+  1233: toString(RecoverableSanitizers)));
+    image 1: as it was
+    image 2: as it was
+    image 3: ::toString(RecoverableSanitizers)));
+    image 4: ::toString(RecoverableSanitizers)));
+  1237: Args.MakeArgString("-fsanitize-trap=" + toString(TrapSanitizers)));
+    image 1: as it was
+    image 2: as it was
+    image 3: Args.MakeArgString("-fsanitize-trap=" + ::toString(TrapSanitizers)));
+    image 4: Args.MakeArgString("-fsanitize-trap=" + ::toString(TrapSanitizers)));
+
+src/clang/tools/clang-scan-deps/ClangScanDeps.cpp
+  504: OS << llvm::formatv("{0:2}\n", Value(std::move(Output)));
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  632: OS << llvm::formatv("{0:2}\n", Value(std::move(Output)));
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+
+src/clang/tools/libclang/CXExtractAPI.cpp
+  103: OS << llvm::formatv("{0}", Value(std::move(Obj)));
+    image 1: OS << llvm::formatv("{0}", ::llvm::json::Value(std::move(Obj)));
+    image 2: OS << llvm::formatv("{0}", ::llvm::json::Value(std::move(Obj)));
+    image 3: OS << llvm::formatv("{0}", ::llvm::json::Value(std::move(Obj)));
+    image 4: OS << llvm::formatv("{0}", ::llvm::json::Value(std::move(Obj)));
+
+src/clang/unittests/Tooling/StencilTest.cpp
+  288: testExpr(Id, "int *x; x;", deref(Id), "*x");
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  293: testExpr(Id, "int *x; x + 1;", deref(Id), "*(x + 1)");
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  298: testExpr(Id, "int x; &x;", deref(Id), "x");
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  676: auto S = deref("Id");
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  677: StringRef Expected = R"repr(deref("Id"))repr";
+    image 1: ::llvm::StringRef Expected = R"repr(deref("Id"))repr";
+    image 2: ::llvm::StringRef Expected = R"repr(deref("Id"))repr";
+    image 3: ::llvm::StringRef Expected = R"repr(deref("Id"))repr";
+    image 4: ::llvm::StringRef Expected = R"repr(deref("Id"))repr";
+
+src/clang/unittests/Analysis/FlowSensitive/TransferTest.cpp
+  40: using namespace clang;
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  41: using namespace dataflow;
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  42: using namespace test;
+    image 1: as it was
+    image 2: as it was
+    image 3: as it was
+    image 4: as it was
+  219: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  244: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  802: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  1086: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  1994: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  4617: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  4649: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  7354: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  7387: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  7420: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  7453: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  7488: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+  7531: const Value *FooVal = Env.getValue(*FooLoc);
+    image 1: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 2: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 3: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);
+    image 4: const llvm::dataflow::Value *FooVal = Env.getValue(*FooLoc);

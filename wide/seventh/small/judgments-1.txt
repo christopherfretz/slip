@@ -1,0 +1,14 @@
+== alias-beside-its-class: exit 1
+== ambiguous-plain-name: exit 1
+== clash-no-unit-sees: exit 0
+judged control: published, 1 judgment(s)
+-int legacy::Node::print() const { return 0; }
+-int main() { legacy::Graph_legacy g; return g.n.print(); }
++int neu::Node::print() const { return 0; }
++int main() { neu::Graph_legacy g; return g.n.print(); }
+-namespace legacy { struct Node { int print() const; }; struct Graph_legacy { Node n; }; }
++namespace neu { struct Node { int print() const; }; struct Graph_legacy { Node n; }; }
+== edit-02-abs: exit 1
+== edit-10-diagnostic: exit 1
+== edit-14-json-value: exit 1
+== edit-15-deref: exit 1

@@ -1,0 +1,37 @@
+== alias-beside-its-class: exit 0
+judged control: published, 2 judgment(s)
+-using namespace legacy;
+-using namespace legacy::inner;
+-int main() { Here h; Int i; Other o; return i.v + o.i.v; }
++using namespace neu;
++using namespace neu::inner;
++int main() { Here h; neu::inner::Int i; Other o; return i.v + o.i.v; }
+-namespace legacy { struct Here {}; namespace inner { using Int = neu::Int; struct Other { Int i; }; } }
++namespace neu { struct Here {}; namespace inner { using Int = neu::Int; struct Other { Int i; }; } }
+== ambiguous-plain-name: exit 1
+== clash-no-unit-sees: exit 0
+judged control: published, 1 judgment(s)
+-int legacy::Node::print() const { return 0; }
+-int main() { legacy::Graph_legacy g; return g.n.print(); }
++int neu::Node::print() const { return 0; }
++int main() { neu::Graph_legacy g; return g.n.print(); }
+-namespace legacy { struct Node { int print() const; }; struct Graph_legacy { Node n; }; }
++namespace neu { struct Node { int print() const; }; struct Graph_legacy { Node n; }; }
+== edit-02-abs: exit 0
+judged control: published, 2 judgment(s)
+-namespace legacy { int distance(int a, int b) { return abs(a - b); } }
+-int main() { return legacy::distance(1, 1); }
++namespace neu { int distance(int a, int b) { return ::abs(a - b); } }
++int main() { return neu::distance(1, 1); }
+-namespace legacy { struct Here {}; int distance(int a, int b); }
++namespace neu { struct Here {}; int distance(int a, int b); }
+== edit-10-diagnostic: exit 1
+== edit-14-json-value: exit 0
+judged control: published, 2 judgment(s)
+-using namespace legacy;
++using namespace neu;
+-  return Value(h.h).b;
++  return neu::json::Value(h.h).b;
+-namespace legacy { struct Here { int h = 0; }; }
++namespace neu { struct Here { int h = 0; }; }
+== edit-15-deref: exit 1
