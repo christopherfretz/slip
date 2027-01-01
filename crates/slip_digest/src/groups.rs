@@ -46,7 +46,7 @@ pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Total
     }
     let any_alts = written.iter().any(|u| !u.alternates().is_empty());
     let differing: Option<Vec<GroupSum>> = match detail {
-        Detail::Differing(sums) => {
+        Detail::Differing(sums) | Detail::GroupsAndOthers(_, sums) => {
             let mut v = sums.to_vec();
             v.sort();
             Some(v)
@@ -270,6 +270,10 @@ fn keep_units(
         Detail::None => false,
         Detail::All => true,
         Detail::Groups(list) => list.iter().any(|(c, f)| *c == g.class && *f == g.file),
+        Detail::GroupsAndOthers(list, _) => {
+            list.iter().any(|(c, f)| *c == g.class && *f == g.file)
+                || differing.is_some_and(|v| v.binary_search(&g.sum()).is_err())
+        }
         Detail::Differing(_) => {
             g.indeterminate > 0
                 || differing.is_none_or(|v| {
