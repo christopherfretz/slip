@@ -210,11 +210,6 @@ fn renamed_key(set: &EditSet) -> slip_model::edits::KeyId {
         .expect("a spelled piece")
 }
 
-/// The key of the subject a refused set's first refusal names.
-fn refused_key(set: &EditSet) -> slip_model::edits::KeyId {
-    set.refusals.iter().find_map(|r| r.subject).expect("a refusal of the subject")
-}
-
 fn spelled(set: &EditSet, text: &str) -> Piece {
     Piece::Spelled { key: renamed_key(set), text: text.as_bytes().to_vec() }
 }
@@ -406,72 +401,38 @@ fn wp285_viability_is_changed() {
 
 /// `#` in a nested macro whose stringized tokens come from another macro's
 /// body (`CHECK(CALL)`, `CALL` expanded before `STR(e)` stringizes it),
-/// reached through plain argument hops. The rename refuses the site
-/// (`macro_body`). A hand-built set that edits the body's `f` with a claim
-/// is accepted by outcome: the made string is the spelling of the
-/// argument's tokens, the edited token is the claimed name, and its claim
-/// holds in this expansion on both sides (§4.4; the same under a
-/// namespace rule). The declaration's edit is literal, so the run has
-/// one obligation, the body's.
+/// reached through plain argument hops. The rename edits the body's `f`
+/// with a claim (WP-1103; before it, this set was built by hand) and is
+/// accepted by outcome: the made string is the spelling of the argument's
+/// tokens, the edited token is the claimed name, and its claim holds in
+/// this expansion on both sides (§4.4; the same under a namespace rule).
+/// The declaration's edit is literal, so the run has one obligation, the
+/// body's.
 #[test]
 fn wp285_nested_body_claimed_body_token_is_by_outcome() {
-    let (r, set) = nested_body_set(&[]);
-    assert_by_outcome(&r, &r.check(&set), "w()", 1);
+    let r = rename(NESTED_BODY, "right");
+    assert_by_outcome(&r, &r.out, "w()", 1);
+    let set = r.set();
+    let at = r.at(&set, "f(k)==3", 0);
+    let body = set.edits.iter().find(|e| (e.file, e.lo, e.hi) == (at.0, at.1, at.1 + 1));
+    let body = body.expect("the edit in the body of `CALL`");
+    assert_eq!((body.tiers, &body.pieces), (tiers::T2, &vec![spelled(&set, "renamed")]));
+    assert_eq!(set.edits.len(), 2, "the body's and the declaration's");
 }
 
 /// The wrong twin of [`wp285_nested_body_claimed_body_token_is_by_outcome`]:
-/// the same hand-built set, and also `3` in `CALL`'s body, a token no
-/// claim names, edited to `(3)` by a literal edit. The value is the same;
-/// the made string is not (`f(k)==(3)`), and the changed bytes are outside
-/// every mark: `w()` is `changed`.
+/// the same set, and also `3` in `CALL`'s body, a token no claim names,
+/// edited to `(3)` by a literal edit. The value is the same; the made
+/// string is not (`f(k)==(3)`), and the changed bytes are outside every
+/// mark: `w()` is `changed`.
 #[test]
 fn wp285_nested_body_unclaimed_body_token_is_changed() {
-    let (r, set) = nested_body_set(&[("==3", 2, 3, "(3)")]);
-    assert_refused(&r, &r.check(&set), "changed", "w()");
-}
-
-/// The rename of `gstr-any/nested-body` (refused, `macro_body`) and a
-/// hand-built set: the declaration's `f` edited by a literal, the body's
-/// `f` of `CALL` by a piece spelled for the refused subject (its claim),
-/// and, for each `(needle, lo, hi, text)` of `extra`, bytes `lo..hi` of the
-/// first `needle` in `pre/m.cpp` edited by the literal `text`.
-fn nested_body_set(extra: &[(&str, usize, usize, &str)]) -> (Renamed, EditSet) {
-    let r = rename(NESTED_BODY, if extra.is_empty() { "hand-built" } else { "hand-built-wrong" });
-    let shown = r.shown(&r.out);
-    assert!(r.out.stdout.lines().any(|l| l == "state refused"), "{shown}");
-    assert!(r.out.stdout.contains("refusal site_refused macro_body: "), "{shown}");
+    let r = rename(NESTED_BODY, "wrong");
     let mut set = r.set();
-    let at = r.at(&set, "f(k)==3", 0);
-    let at = (at.0, at.1, at.1 + 1);
-    let mut decl = r.at(&set, "f(int x)", 0);
-    decl.2 = decl.1 + 1;
-    // The refused set has no edit: build all of them from nothing.
-    let key = refused_key(&set);
-    set.state = slip_model::editset::SetState::Accepted;
-    set.refusals.clear();
-    let body = Piece::Spelled { key, text: b"renamed".to_vec() };
-    let mut places = vec![(decl, literal("renamed")), (at, body)];
-    for &(needle, lo, hi, text) in extra {
-        let found = r.at(&set, needle, 0);
-        places.push(((found.0, found.1 + lo as u64, found.1 + hi as u64), literal(text)));
-    }
-    for (place, piece) in places {
-        set.edits.push(Edit {
-            file: place.0,
-            lo: place.1,
-            hi: place.2,
-            pieces: vec![piece],
-            subjects: vec![],
-            tiers: tiers::T0,
-            macro_site: None,
-            notes: vec![],
-            observers: 1,
-            votes: 1,
-            first: vec![],
-        });
-    }
-    set.edits.sort_by_key(|e| (e.file, e.lo));
-    (r, set)
+    let at = r.at(&set, "==3", 0);
+    put(&mut set, (at.0, at.1 + 2, at.1 + 3), vec![literal("(3)")]);
+    assert_eq!(set.edits.len(), 3, "the rename's two and the wrong one");
+    assert_refused(&r, &r.check(&set), "changed", "w()");
 }
 
 /// 4.7 row 8: G-pat stays behind the namespace rule. The rename adds
