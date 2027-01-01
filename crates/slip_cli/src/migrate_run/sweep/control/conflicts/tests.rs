@@ -223,6 +223,17 @@ fn with<R>(
     p: &Projection,
     test: impl FnOnce(&Judged<'_>) -> R,
 ) -> R {
+    with_judge(false, m, table, p, test)
+}
+
+/// [`with`], where the digest is the judge if `digest_judges`.
+fn with_judge<R>(
+    digest_judges: bool,
+    m: &Measured,
+    table: &Physical,
+    p: &Projection,
+    test: impl FnOnce(&Judged<'_>) -> R,
+) -> R {
     let (image, movers) = (no_edits(), BTreeSet::from([MOVER, OTHER]));
     with_basis("wp945-judged", |basis| {
         test(&Judged {
@@ -239,7 +250,7 @@ fn with<R>(
             root: Root::default(),
             accepted: false,
             for_texts: &[],
-            digest_judges: false,
+            digest_judges,
             spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
@@ -803,6 +814,68 @@ fn wp1057_a_refusal_that_names_nothing_leaves_no_place() {
     let (item, _) = of_symbols(symbols(1, true), Some(digest));
     assert_eq!((item.row.class.label(), &*item.row.kind), ("gap", "digest_unknown"));
     assert_eq!(item.row.at, None, "{item:?}");
+}
+
+/// The `also differs:` lines of the one item of readers whose digests have these rows that
+/// differ, each a name and a file, and then one row that is not known.
+fn also_differs(readers: &[Vec<(String, String)>]) -> Vec<String> {
+    let row = |name: &str, file: &str, verdict| OutcomeRow {
+        file: file.into(),
+        verdict,
+        kind: RowKind::Function,
+        ..named(name, 7)
+    };
+    let mut m = nothing();
+    for (n, differ) in (1..).zip(readers) {
+        let differ = differ.iter().map(|(name, file)| row(name, file, RowVerdict::Different));
+        let rows = differ.chain([row("old::open", "/src/t.h", RowVerdict::Unknown)]).collect();
+        let said =
+            OutcomeDigest { unit: UnitVerdict::Different, rows, ..OutcomeDigest::unknown("") };
+        let mut refusal = Refusal::default();
+        refusal.digest = Digested::of(&said, false).beside();
+        m.verdict.emitted.insert(reader(n), refusal);
+    }
+    let refused = m.verdict.emitted.keys().copied().collect();
+    let item = with_judge(true, &m, &Physical::default(), &Projection::default(), |judged| {
+        let mut rows = Vec::new();
+        judged.under_digest(&refused, &mut rows).unwrap();
+        fields(judged, rows)
+    });
+    let lines = digest::lines(&item);
+    let also = lines.iter().filter_map(|line| line.strip_prefix("also differs: "));
+    also.map(|of| of.strip_prefix("function old::").unwrap_or(of).to_owned()).collect()
+}
+
+/// `spec/landed/migrate/WP-1092.md` §3: an item names ten of the entities that differ in
+/// its readers beside the first, and counts all. An entity of two readers is one, two of one
+/// name in two files are two, and a row that is not known does not differ.
+#[test]
+fn wp1092_an_item_names_ten_of_what_also_differs() {
+    let readers: Vec<_> = (1..=6)
+        .map(|n| {
+            let (own, more) = (format!("/src/{n}.cpp"), format!("old::more_{n}"));
+            let all = [
+                ("old::shared", "/src/t.h"),
+                ("old::twin", &own),
+                (&more, &own),
+                ("old::beside", "/src/t.h"),
+            ];
+            all.map(|(name, file)| (name.to_owned(), file.to_owned())).to_vec()
+        })
+        .collect();
+    let also = also_differs(&readers);
+    // `beside`, and two of each reader.
+    let first =
+        ["twin", "more_1", "beside", "twin", "more_2", "twin", "more_3", "twin", "more_4", "twin"];
+    assert_eq!(also, [&first[..], &["13 in all"]].concat());
+}
+
+/// §3, known limit. A digest keeps the first five rows, and what is in a later one is neither
+/// named nor counted.
+#[test]
+fn limit_wp1092_what_differs_in_the_sixth_row_is_not_named() {
+    let rows = (0..7).map(|n| (format!("old::f{n}"), "/src/t.h".to_owned())).collect();
+    assert_eq!(also_differs(&[rows]), ["f1", "f2", "f3", "f4", "4 in all"]);
 }
 
 /// The symbols are in neither the id nor the evidence of an item.
