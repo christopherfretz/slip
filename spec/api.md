@@ -1124,7 +1124,8 @@ kinds of piece:
 
    (a) **Two different edits of one range conflict.** A second request
    that replaces exactly `r` with different pieces is a different edit
-   of the same range; both are rejected. So in version 0 a wrap,
+   of the same range; both are rejected (but a literal and a spelled
+   piece of one entity are one edit, `spec/edits.md` §5.3). So in version 0 a wrap,
    `replace(extent_of(call), cat("g(", copy(call), ")"))`, cannot be
    combined with an exchange that moves the same call.
 
