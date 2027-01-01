@@ -3185,3 +3185,6 @@ mod wp1121_verify_estimate;
 
 #[path = "migrate_run/wp1129_clash_with_a_unit_of_the_database.rs"]
 mod wp1129_clash_with_a_unit_of_the_database;
+
+#[path = "migrate_run/zz_wp1129_refused_command.rs"]
+mod zz_wp1129_refused_command;
