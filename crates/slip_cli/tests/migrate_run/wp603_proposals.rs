@@ -338,7 +338,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&[
             "m.cpp: diagnostic: redefinition of 'detail' as different kind of symbol x2",
         ]),
@@ -365,7 +365,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&[
             "m.cpp: diagnostic: redefinition of 'detail' as different kind of symbol x2",
             "m.cpp: diagnostic: reference to 'detail' is ambiguous",
@@ -397,7 +397,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
@@ -421,7 +421,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
@@ -446,7 +446,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
 ",
         )],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
@@ -511,7 +511,7 @@ int g() { return TAKE(3); }
             ),
         ],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["k.cpp: finding: Changed"]),
     },
     Case {
@@ -546,7 +546,7 @@ int g() { return 3; }
             ),
         ],
         policy: "",
-        judged: 2,
+        judged: 1,
         end: Rejected(&["k.cpp: finding: Changed"]),
     },
     Case {

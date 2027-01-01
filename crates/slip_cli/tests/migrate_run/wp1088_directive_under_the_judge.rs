@@ -13,8 +13,9 @@ use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 use super::*;
 
-const OPTIONS: [&str; 3] = ["--judged-control", "--outcome-digest", "only"];
-const RES: (&str, &str) = ("res.h", "#pragma once\nnamespace acme { struct Resident {}; }\n");
+pub(super) const OPTIONS: [&str; 3] = ["--judged-control", "--outcome-digest", "only"];
+pub(super) const RES: (&str, &str) =
+    ("res.h", "#pragma once\nnamespace acme { struct Resident {}; }\n");
 const LIB_H: (&str, &str) =
     ("lib.h", "#pragma once\nnamespace legacy { struct Widget { int n; }; int twice(int); }\n");
 const LIB: (&str, &str) = (
@@ -32,7 +33,13 @@ int main() { Widget w{1}; return twice(w.n) - 2; }
 
 /// The first image is published, `stayers` declarations stay, and the program has the
 /// value 0 before and after, with each compiler. Only one judgment is allowed.
-fn published(tag: &str, main: &str, files: &[(&str, &str)], steps: &str, stayers: usize) -> Run {
+pub(super) fn published(
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    steps: &str,
+    stayers: usize,
+) -> Run {
     let tag = format!("wp1088-{tag}");
     let run = migrate_limited("1", &["-std=c++23"], &tag, main, files, steps, &OPTIONS);
     assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
@@ -42,22 +49,22 @@ fn published(tag: &str, main: &str, files: &[(&str, &str)], steps: &str, stayers
     run
 }
 
-fn judgments(summary: &Value) -> u64 {
+pub(super) fn judgments(summary: &Value) -> u64 {
     get_u64(report(summary).get("judged_control").unwrap(), "judgments").unwrap()
 }
 
 /// The lines that the patch writes in `path`, without their mark.
-fn written<'a>(run: &'a Run, path: &str) -> Vec<&'a str> {
+pub(super) fn written<'a>(run: &'a Run, path: &str) -> Vec<&'a str> {
     let from = run.patch.split("--- ").find(|part| part.starts_with(&format!("{path}\n")));
     let lines = from.unwrap_or_default().lines().skip(2);
     lines.filter_map(|line| line.strip_prefix('+')).collect()
 }
 
 /// Class, kind and label of an item, with its file and line.
-type Item = ([&'static str; 3], &'static str, u64);
+pub(super) type Item = ([&'static str; 3], &'static str, u64);
 
 /// Nothing is published after `judged` judgments of at most `rounds`, and the list is `want`.
-fn refused(
+pub(super) fn refused(
     tag: &str,
     files: &[(&str, &str)],
     main: &str,
