@@ -179,20 +179,27 @@ impl Sides {
         self.stays(ctx, k) && self.declared_in(ctx, k).is_some_and(|path| path.starts_with(ns))
     }
 
-    /// WP-1114: Kiln's exact list for a directive that nominates `ns` has a declaration
-    /// that stays, in `ns` or below it. The list holds only declarations under `--from`, so
-    /// where `ns` is that root, one that the fold does not know is there too.
+    /// WP-1114: Kiln's list for a directive that nominates `ns` does not clear it of a part
+    /// that stays. It has a known stayer that is declared in `ns` or below it; or what only
+    /// the list shows to be declared under `--from`: a key that the fold does not know, an
+    /// unkeyed declaration, a namespace that does not wholly move; or it is not exact.
     fn witnessed_stayer(
         &self,
         ctx: &FoldContext<'_>,
         ns: &[Vec<u8>],
         list: &DirectiveWitnessRecord,
     ) -> bool {
-        let DirectiveWitnessRecord::Exact { keys, .. } = list else { return false };
-        keys.iter().any(|k| match self.declared_in(ctx, k) {
-            Some(_) => self.stays_in(ctx, ns, k),
-            None => ns == ctx.rule.from,
-        })
+        let DirectiveWitnessRecord::Exact { keys, namespaces, unkeyed } = list else {
+            return true;
+        };
+        *unkeyed
+            || keys.iter().any(|k| self.declared_in(ctx, k).is_none() || self.stays_in(ctx, ns, k))
+            || namespaces.iter().any(|p| !self.ns_moves(p))
+    }
+
+    /// Something that moves is declared in `ns` or below it, and no stayer is.
+    fn ns_moves(&self, ns: &[Vec<u8>]) -> bool {
+        self.ns_stays(ns) == (false, false) && !self.movers_below(ns, 1).is_empty()
     }
 
     /// The moving units declared in `ns` or below it, least keys first, at most
@@ -256,7 +263,7 @@ pub type StaysIn<'a> = dyn Fn(&[Vec<u8>], &Digest) -> bool + 'a;
 /// stays, and `Retarget` otherwise. `ns_stays` and `movers_below`, which are corpus-wide,
 /// are not read for it. What is declared in the nominee shows such a part where it `stays`.
 /// What is found through the directive can be declared elsewhere, so it shows one only
-/// where it `stays_in` the nominee, or where the observer has a `witnessed_stayer`
+/// where it `stays_in` the nominee, or where the observer's list has a `witnessed_stayer`
 /// (WP-1114). `stays_in` is read for nothing else.
 /// `movers_below`: some unit declared in the nominated namespace, or in one nested
 /// in it, moves (corpus-wide, the converged stay set).
@@ -429,8 +436,7 @@ pub struct SeenDirective<'a> {
     /// Kiln's witnesses of the directive in this observer under the converged
     /// stay set (WP-255).
     pub witnesses: Witnesses,
-    /// WP-1114: Kiln's list is exact and has a declaration that stays, in the nominated
-    /// namespace or below it.
+    /// WP-1114: Kiln's list does not clear the nominated namespace of a part that stays.
     pub witnessed_stayer: bool,
     /// WP-266: up to eight members in or below the nominee declared after the
     /// directive in this observer.
@@ -526,9 +532,7 @@ impl FoldRule for U1Directives {
             DirectiveWitnessRecord::Exact { keys, namespaces, unkeyed } => Witnesses::Exact {
                 all_move: !unkeyed
                     && keys.iter().all(|k| !stays(k))
-                    && namespaces
-                        .iter()
-                        .all(|p| ns_stays(p) == (false, false) && !movers_below(p, 1).is_empty()),
+                    && namespaces.iter().all(|p| sides.ns_moves(p)),
             },
         };
         let mut entries = Vec::new();
@@ -785,7 +789,7 @@ mod tests {
             ] {
                 assert_eq!(of(declared)[1], Keep, "{found:?}");
             }
-            // So does one that only Kiln's exact list shows to be declared there.
+            // So does one that only Kiln's list shows to be declared there.
             assert_eq!(of(SeenDirective { witnessed_stayer: true, ..row }), [Pair, Keep]);
         }
         // The list has what a lookup found and did not select, too. That alone keeps nothing.
