@@ -562,7 +562,6 @@ impl Engine<'_, '_> {
             self.p.flush(self.basis, round, &self.counts, None)?;
         }
         let publishes = only.is_none() && judged.publishes();
-        let front_end = self.said(&basis, round, &image.overlay)?;
         let misnamed = self.misnamed(&judged.blame.failures, &judged.unheard, &requests, &rows);
         let answers = (&slots[..], &checked.sites[..]);
         let unread = unread(&image.unkeyed, &image.choices, answers, &judged.unheard);
@@ -571,9 +570,8 @@ impl Engine<'_, '_> {
         let unverified = unverified
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
-        let settled = settled(std::mem::take(&mut judged.settled), &requests);
         let evidence = Measured {
-            settled,
+            settled: settled(std::mem::take(&mut judged.settled), &requests),
             but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
             by_rows,
             overruled: readers.iter().filter(|(_, r)| r.overruled).map(|(&id, _)| id).collect(),
@@ -599,7 +597,7 @@ impl Engine<'_, '_> {
             unchanged: report.identical().clone(),
             image: image_of(image.overlay.edits, image.overlay.files.clone()),
             reach: report.edit_reach(),
-            front_end,
+            front_end: self.said(&basis, round, &image.overlay)?,
         };
         Ok(protocol::Judgment { evidence, readers })
     }

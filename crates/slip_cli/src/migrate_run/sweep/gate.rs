@@ -105,7 +105,7 @@ impl Projection {
         self.tag_diagnostics(context.table, &verdict, overlay, &evidence.diagnosed, &mut blame);
         self.directive_diagnostics(context, &verdict, overlay, &evidence.diagnosed, judged);
         let mut refuted = withdraw::Refuted::default();
-        let mut bindings = BTreeMap::new();
+        let (mut bindings, mut settled) = (BTreeMap::new(), BTreeMap::new());
         let found = report.migration_refuted_bindings();
         // Which namespace a directive names is compared by the records of each reader, and
         // where they refuse one its digest has to accept it. The key of a namespace of which
@@ -114,7 +114,6 @@ impl Projection {
         let digest = judged && second::digest_judges(basis.args.outcome_digest);
         let unfound = report.migration_refuted_without_binding();
         let by_digest = |site: &_| digest.then(|| by_digest(site, (&found, &unfound), &verdict));
-        let mut settled = BTreeMap::new();
         for ((at, candidate), answer) in slots.iter().zip(sites).zip(&checked.sites) {
             let mut answer = *answer;
             if unconfirmed(candidate, answer, &lost, basis.tracks) {
