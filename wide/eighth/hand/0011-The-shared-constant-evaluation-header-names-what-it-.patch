@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 10:55:27 -0500
+Subject: [PATCH 11/15] The shared constant-evaluation header names what it
+ uses, without a directive
+
+---
+ src/clang/lib/AST/ExprConstShared.h | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/src/clang/lib/AST/ExprConstShared.h b/src/clang/lib/AST/ExprConstShared.h
+index 2a7088e..9154724 100644
+--- a/src/clang/lib/AST/ExprConstShared.h
++++ b/src/clang/lib/AST/ExprConstShared.h
+@@ -21,7 +21,6 @@ namespace clang {
+ class QualType;
+ class LangOptions;
+ } // namespace clang
+-using namespace clang;
+ /// Values returned by __builtin_classify_type, chosen to match the values
+ /// produced by GCC's builtin.
+ enum class GCCTypeClass {
+@@ -56,8 +55,8 @@ enum class GCCTypeClass {
+   Vector = 19
+ };
+ 
+-GCCTypeClass EvaluateBuiltinClassifyType(QualType T,
+-                                         const LangOptions &LangOpts);
++GCCTypeClass EvaluateBuiltinClassifyType(clang::QualType T,
++                                         const clang::LangOptions &LangOpts);
+ 
+ void HandleComplexComplexMul(llvm::APFloat A, llvm::APFloat B, llvm::APFloat C,
+                              llvm::APFloat D, llvm::APFloat &ResR,
+-- 
+2.47.3
+

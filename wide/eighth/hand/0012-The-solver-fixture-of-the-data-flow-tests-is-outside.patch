@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 10:55:28 -0500
+Subject: [PATCH 12/15] The solver fixture of the data-flow tests is outside
+ the moved namespace
+
+---
+ src/clang/unittests/Analysis/FlowSensitive/SolverTest.h     | 6 ++++--
+ .../Analysis/FlowSensitive/WatchedLiteralsSolverTest.cpp    | 6 ++++--
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/src/clang/unittests/Analysis/FlowSensitive/SolverTest.h b/src/clang/unittests/Analysis/FlowSensitive/SolverTest.h
+index b375344..7f9a217 100644
+--- a/src/clang/unittests/Analysis/FlowSensitive/SolverTest.h
++++ b/src/clang/unittests/Analysis/FlowSensitive/SolverTest.h
+@@ -14,7 +14,9 @@
+ #include "gmock/gmock.h"
+ #include "gtest/gtest.h"
+ 
+-namespace clang::dataflow::test {
++namespace dataflow_solver_test {
++using namespace clang::dataflow;
++using namespace clang::dataflow::test;
+ 
+ namespace {
+ 
+@@ -378,6 +380,6 @@ REGISTER_TYPED_TEST_SUITE_P(
+     ImplicationIsEquivalentToDNF, ImplicationConflict,
+     ReachedLimitsReflectsTimeouts, SimpleButLargeContradiction);
+ 
+-} // namespace clang::dataflow::test
++} // namespace dataflow_solver_test
+ 
+ #endif // LLVM_CLANG_ANALYSIS_FLOW_SENSITIVE_TESTING_SUPPORT_H_
+diff --git a/src/clang/unittests/Analysis/FlowSensitive/WatchedLiteralsSolverTest.cpp b/src/clang/unittests/Analysis/FlowSensitive/WatchedLiteralsSolverTest.cpp
+index d194742..a121afb 100644
+--- a/src/clang/unittests/Analysis/FlowSensitive/WatchedLiteralsSolverTest.cpp
++++ b/src/clang/unittests/Analysis/FlowSensitive/WatchedLiteralsSolverTest.cpp
+@@ -9,7 +9,9 @@
+ #include "clang/Analysis/FlowSensitive/WatchedLiteralsSolver.h"
+ #include "SolverTest.h"
+ 
+-namespace clang::dataflow::test {
++namespace dataflow_solver_test {
++using namespace clang::dataflow;
++using namespace clang::dataflow::test;
+ 
+ template <>
+ WatchedLiteralsSolver
+@@ -23,4 +25,4 @@ INSTANTIATE_TYPED_TEST_SUITE_P(WatchedLiteralsSolverTest, SolverTest,
+                                WatchedLiteralsSolver, );
+ 
+ } // namespace
+-} // namespace clang::dataflow::test
++} // namespace dataflow_solver_test
+-- 
+2.47.3
+

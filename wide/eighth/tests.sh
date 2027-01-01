@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# tests.sh ROOT WORK SECONDS: after build.sh: builds clang's unit tests, then runs the programs for SECONDS at most.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(realpath "$1")" W="$(realpath "$2")" T="$3" B="$(realpath "$1")/build"
+say() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$W/steps.txt"; }
+tm_build make -C "$B" -k --output-sync=target ClangUnitTests > "$W/tests.log" 2>&1; say "make -k ClangUnitTests: exit $?"
+python3 -I "$here/built.py" "$B" "$W/tests.log" "$W/began" tests > "$W/test-objects.md" 2>&1; head -1 "$W/test-objects.md"
+k="$(tm_slots 1024)"
+tm_fixed "$k" sh -c 'exec python3 -I "$@" "${TM_JOBS_SLOTS:-1}"' _ "$here/run-tests.py" "$B" "$W/began" "$W/ran" "$T" > "$W/tests.md" 2>&1
+say "tests: $(head -1 "$W/tests.md")"

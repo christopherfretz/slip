@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 02:52:17 -0500
+Subject: [PATCH 5/5] The declared class SourceMgr of clang is SourceMgr_clang
+
+---
+ src/clang/include/clang/AST/CommentSema.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/clang/include/clang/AST/CommentSema.h b/src/clang/include/clang/AST/CommentSema.h
+index 03f1328..5289750 100644
+--- a/src/clang/include/clang/AST/CommentSema.h
++++ b/src/clang/include/clang/AST/CommentSema.h
+@@ -23,7 +23,7 @@
+ 
+ namespace clang {
+ class Decl;
+-class SourceMgr;
++class SourceMgr_clang;
+ class Preprocessor;
+ 
+ namespace comments {
