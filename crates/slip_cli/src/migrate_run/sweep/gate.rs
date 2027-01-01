@@ -173,11 +173,8 @@ impl Projection {
         let open = |n: usize| slots.get(n).is_some_and(settles);
         let whole = whole(checked, &verdict, slots.len(), observers, open);
         let clean = blame.can_accept() && verdict.accepts() && whole && settled.is_empty();
-        let but_for = blame.only_readers().filter(|_| whole).map(|mut readers| {
-            readers.extend(verdict.rejected.keys().chain(&verdict.unaccepted));
-            readers.extend(settled.values().flatten());
-            readers
-        });
+        let but_for = blame.only_readers().filter(|_| whole);
+        let but_for = but_for.map(|readers| all_refused(readers, &verdict, &settled));
         self.last_round = round;
         Judged {
             verdict,
@@ -192,6 +189,18 @@ impl Projection {
             but_for,
         }
     }
+}
+
+/// The readers for which alone an image is refused: `readers`, those that `verdict` refuses, and
+/// those that refute a place of `settled`.
+fn all_refused(
+    mut readers: BTreeSet<Digest>,
+    verdict: &publication::Verdict,
+    settled: &BTreeMap<Site, BTreeSet<Digest>>,
+) -> BTreeSet<Digest> {
+    readers.extend(verdict.rejected.keys().chain(&verdict.unaccepted));
+    readers.extend(settled.values().flatten());
+    readers
 }
 
 /// WP-1128: the readers that find another entity at `site`, if the outcome digest speaks for
