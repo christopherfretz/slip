@@ -1121,7 +1121,7 @@ number) and the machine's total memory, minus a reserve of the larger of
 
 1. its newest recorded peak in this phase of the plan, times 1.25; else
 2. in a `verify`, its newest recorded peak in the plan's map phase, times
-   `F` = 3.5 (a map takes map records only, because `F` holds for no other
+   `F` = 3.25 (a map takes map records only, because `F` holds for no other
    direction); else
 3. `--estimate-base` (default 512 MiB) plus `--estimate-per-byte` (default
    64) times the main file's size.
@@ -1132,12 +1132,22 @@ phase: a migrate run maps a few of its units again, also just before a `verify`.
 
 Rule 2 is for the first `verify` of a run: the maps before it have measured
 every unit, and the file's size says little about what a unit includes.
-`F` was measured on LLVM's Support library (WP-1030: 157 units, a run with
-`--judged-control --outcome-digest only`): the first `verify` of a unit needs 3.0
-times its peak in the map before it at the median, 3.3 times at the 99th
-percentile. With 3.5, 99 % of the units get an estimate that is at least their
-peak. An estimate that is too high costs a worker's start for some time; one that
-is too low costs the work of a worker that is killed.
+`F` was measured on LLVM's Support library (WP-1121, 2027-01-01: 157 units, a
+run with `--judged-control --outcome-digest only`): the first `verify` of a unit
+needs 2.58 times its peak in the map before it at the median, 3.02 times at the
+99th percentile, 3.08 times at most. With 3.25, each of the 157 units gets an
+estimate that is at least its peak. (WP-1030 measured 3.0 and 3.3 there, and
+took 3.5.) An estimate that is too high costs a worker's start for some time;
+one that is too low costs the work of a worker that is killed.
+
+A `verify` also learns while it runs. Once 32 of its jobs that rule 2 estimated
+have completed with a known peak, each job that rule 2 estimated and that has
+not started yet gets another estimate: its peak in the map times `q`, times
+1.25. `q` is the largest ratio of a completed job's peak to its peak in the map.
+It is at least 1, and at most `F` without its quarter, so that no estimate is
+above that of rule 2. The first `q` can only lower an estimate; after that `q`
+grows with a later job that needed more, and never falls. A job that started
+keeps its estimate, also when it goes back to the queue.
 
 **Reservation.** A running job reserves `r = max(e, its sampled resident
 size)`. `R` is the sum of the reservations of running jobs.
@@ -1188,9 +1198,20 @@ queue of pending jobs, so a requeue at the head is its own act.
   change the rule of the others. An observer whose newest peak is older than
   the 8 records falls to the next rule. The pool chooses the peak
   (`slip_exec::pool`); `estimate` gets one map, in which a map's peak is
-  already multiplied by 14/5 for a `verify`, and adds the quarter to either:
+  already multiplied by 13/5 for a `verify`, and adds the quarter to either:
   `× 1.25` is `p + p / 4`. A record that does not decode has no peak, and
   counts as one of the 8. All arithmetic saturates.
+- **Learning.** The pool computes `q` (`slip_exec::pool`, `verify_ratio`), as a
+  fraction of two peaks. A job counts when it ends as `completed`, with the peak of
+  its run record; one that crashed or was killed does not. Before the 32nd, nothing
+  changes. At the 32nd, and at each later one that raises `q`, the pool calls
+  `estimate_again`, which replaces the estimates of the pending jobs that were never
+  picked; a job that rule 1 or 3 estimated has no peak there and keeps its own. A
+  requeued job keeps its estimate, `2 ×` its last sample after pressure. What runs
+  keeps its reservation. The run's log has a line for the first `q`, and for one
+  more than a tenth above the last that it has: `verify estimate: <q> times the map's
+  peak after <n> jobs (was <the one before>)`. Both factors are without the quarter,
+  and the first one before is that of rule 2.
 - **Pick.** With `B = 0`: the head of the queue (no admission, no caps, no
   decisions). Otherwise nothing while a running job runs alone; then the
   queue is scanned in order: a job that must run alone is admitted only
@@ -1245,6 +1266,7 @@ impl Admission {
     pub fn new<S: BuildHasher>(config: Config, previous: &HashMap<Digest, u64, S>, observers: &[Observer]) -> Admission;
     pub fn config(&self) -> &Config;
     pub fn estimate(&self, job: JobKey) -> u64;                   // current e
+    pub fn estimate_again(&mut self, expected: impl Fn(JobKey) -> Option<u64>);  // pending jobs never picked: peak × 1.25
     pub fn rss_cap(&self) -> Option<u64>;  pub fn address_space_cap(&self) -> Option<u64>;
     pub fn reserved(&self) -> u64;                                // R
     pub fn pending(&self) -> impl Iterator<Item = JobKey>;  pub fn pending_len(&self) -> usize;
@@ -2303,14 +2325,15 @@ to standard output, exiting with status 0.
   (validation of the task's shard, clipping, a panic ending the worker,
   `max_jobs`, `Exit`, bad input), and the fake worker as a child process
   for every behaviour of its table.
-- `crates/slip_exec/tests/admission.rs` — §6, §6.1 with numbers only: the
-  budget formula and its edge cases, the readings' parsers; both estimate
-  rules; the reservation; admission when it fits (equality included), when
-  nothing runs, backfill, the 64-skip guard; caps and their values; a cap
-  kill alone (fails) and beside others (one alone retry, then fails; once
-  only); pressure (newest by start order, `2 ×` the sample, head of the
-  queue, not with one job, alone after three, caps first); `B = 0`;
-  `finished` with retry and `stopping`.
+- `crates/slip_exec/tests/admission.rs` — §6, §6.1 with numbers only:
+  the budget formula and its edge cases, the readings' parsers; both
+  estimate rules; the estimate that replaces that of a job that has not
+  started; the reservation; admission when it fits (equality included),
+  when nothing runs, backfill, the 64-skip guard; caps and their values;
+  a cap kill alone (fails) and beside others (one alone retry, then
+  fails; once only); pressure (newest by start order, `2 ×` the sample,
+  head of the queue, not with one job, alone after three, caps first);
+  `B = 0`; `finished` with retry and `stopping`.
 - `crates/slip_exec/tests/pool.rs` — §5–§7 with `slip-fake-worker` under a
   fake sampler (real `/proc` values, or a constant): every row of §5.4
   (`ok`, `diagnosed`, `fail:`, `panic`, `exit:`, `abort`, `garbage`,
@@ -2324,7 +2347,8 @@ to standard output, exiting with status 0.
   protocol violation, a timeout, a cap kill and a pressure kill
   (`s2_cleaning_*`); `SIGINT` and `SIGTERM` to a re-executed probe running
   the pool (dies by the signal, workers gone, fifo whole, lock and `tmp/`
-  clean, a run record of six `cancelled` jobs, no logs left). Every run is
+  clean, a run record of six `cancelled` jobs, no logs left); a `verify`
+  that learns, or has too few jobs to (`s6_verify_*`). Every run is
   bounded (2 min) and checks that the record validates, accounts for every
   attempt and that the outcomes match the shards (`check_run`).
 - `crates/slip_exec/src/bin/slip-fake-worker.rs` — the test fixture behind

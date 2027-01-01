@@ -120,6 +120,36 @@ fn s6_estimate_from_previous_peak() {
     assert_eq!(a.estimate(0), u64::MAX);
 }
 
+/// §6 "Estimate", what a verify learns: another estimate for the jobs that have not
+/// started changes what is admitted. A running job keeps its reservation.
+#[test]
+fn s6_estimate_again_admits_more_and_leaves_what_runs() {
+    let mut a = admission(1000 * MIB, &[400, 400, 400, 400, 400]);
+    assert_eq!([pick(&mut a), pick(&mut a), pick(&mut a)], [Some(0), Some(1), None]);
+    a.estimate_again(|job| (job != 3).then_some(80 * MIB));
+    let estimates: Vec<u64> = (0..5).map(|job| a.estimate(job) / MIB).collect();
+    assert_eq!(estimates, [400, 400, 100, 400, 100], "times 1.25, and job 3 has no peak");
+    assert_eq!(a.reserved(), 800 * MIB, "what runs keeps what it was admitted with");
+    assert_eq!([pick(&mut a), pick(&mut a), pick(&mut a)], [Some(2), Some(4), None]);
+    assert_eq!(a.reserved(), 1000 * MIB);
+}
+
+/// §6 "Estimate", what a verify learns: a job that is back in the queue keeps its
+/// estimate, `2 ×` its last sample after a pressure kill.
+#[test]
+fn s6_estimate_again_leaves_a_requeued_job() {
+    let mut a = admission(1000 * MIB, &[400, 400, 300, 300]);
+    assert_eq!([pick(&mut a), pick(&mut a)], [Some(0), Some(1)]);
+    let kill = Decision::KillForPressure { job: 1, estimate: 1200 * MIB };
+    assert_eq!(a.on_samples(&[(0, 500 * MIB), (1, 600 * MIB)]), [kill]);
+    a.finished(1, false);
+    // Job 0 crashed: it is back as well, with the estimate that it had.
+    a.finished(0, true);
+    a.estimate_again(|_| Some(80 * MIB));
+    let estimates: Vec<u64> = (0..4).map(|job| a.estimate(job) / MIB).collect();
+    assert_eq!(estimates, [400, 1200, 100, 100]);
+}
+
 /// §6 "Estimate" rule 3: base plus per-byte times the main file's size,
 /// also when the previous peak is 0 ("unknown") or another observer's.
 #[test]
