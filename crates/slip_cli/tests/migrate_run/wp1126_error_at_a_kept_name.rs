@@ -350,7 +350,11 @@ fn at_the_call(ran: &Ran, rounds: &str) -> Vec<String> {
     let want = if rounds == "1" { &all[..1] } else { &all[..] };
     assert_eq!(tried.collect::<Vec<_>>(), want, "{list:?}");
     assert_eq!(judgments(&ran.summary), want.len() as u64, "{}", ran.said);
-    let steps = steps(item);
+    let mut steps = steps(item);
+    if rounds == "1" {
+        // The two that were not tried (WP-1122).
+        assert_eq!(steps.remove(0)[0], Some("rerun"), "{list:?}");
+    }
     assert!(steps.iter().all(|[step, ..]| *step == Some("stay")), "{steps:?}");
     steps.iter().map(|[_, line, _]| line.unwrap().to_owned()).collect()
 }
