@@ -56,8 +56,8 @@ def fate(f):
     return done[f]
 
 
-shown, unknown, readers = collections.Counter(), collections.Counter(), {}
-for (f, _), rs in records.items():
+shown, unknown, readers, kept = collections.Counter(), collections.Counter(), {}, []
+for (f, at), rs in records.items():
     s, u = set(), set()
     for r in rs:
         s |= {w + ': no key' for w, x in zip(WHERE, r[4]) if x == '1'}
@@ -87,6 +87,8 @@ for (f, _), rs in records.items():
                     elif p:
                         listed[fate(f), p] += 1
             cleared[fate(f)] += 1
+    if fate(f) != 'retargeted':
+        kept.append((short(f), at, '; '.join(sorted(s))))
     shown[fate(f), '; '.join(sorted(s)) or 'nothing that stays'] += 1
     for k in u:
         unknown[k] += 1
@@ -95,6 +97,11 @@ for (f, _), rs in records.items():
 print('directives that name `clang` with a record: %d\n\n| Directives | The image | What their records show |\n|---|---|---|' % len(records))
 for (a, s), n in shown.most_common():
     print('| %d | %s | %s |' % (n, a, s))
+print('\nthe kept ones (at most 40):\n')
+for f, at, t in sorted(kept)[:40]:
+    print('* `%s:%d`: %s' % (f, body(f)[:at].count(b'\n') + 1, t))
+held = {t.rsplit(': ', 1)[1] for _, _, t in kept if 'a namespace with a stayer' in t}
+print('\nthe stayers in those namespaces: ' + ', '.join('`%s`' % n for n in sorted(names_that_stay) if n.startswith(tuple(p + '::' for p in held)))[:3000])
 print('\nrecords with something that stays or is not known found through the directive: %s' % dict(cleared))
 print('\nother namespaces in the lists, by records: ' + ', '.join('%s `%s` %d' % (a, p, n) for (a, p), n in listed.most_common(20)))
 plan = max(os.listdir(out + '/store/plans'), key=lambda x: os.path.getmtime(out + '/store/plans/' + x)).split('.')[0]

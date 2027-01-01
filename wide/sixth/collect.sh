@@ -6,7 +6,7 @@
 # DIRECTIVES: the built reader of the directive records (reach/directives.rs).
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-w="$here/.."
+w="$(dirname "$here")"
 ROOT="$(realpath "$1")" OUT="$(realpath "$2")" S="$(realpath "$3")" D="$(realpath -m "$4")" R="${5:-}"
 mkdir -p "$D"
 part() { local f="$D/$1"; shift; "$@" > "$f" 2> "$f.err" || echo "failed: exit $?" >> "$f.err"; sed -i "s|$ROOT/||g; s|$OUT/|OUT/|g; s|$w/|wide/|g" "$f" "$f.err"; [ -s "$f.err" ] || rm -f "$f.err"; }
