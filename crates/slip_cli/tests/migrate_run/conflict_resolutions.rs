@@ -1,7 +1,8 @@
 //! WP-951, `spec/landed/migrate/WP-951.md`: what the list of causes says can be
 //! done about each of them.
 use super::conflict_list::{
-    PICK, T_H, TAKEN, at, entities, id, items, judged, judged_with, run_with, strings, what,
+    PICK, T_H, TAKEN, at, entities, id, items, judged, judged_with, record_kinds, run_with,
+    strings, what,
 };
 use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
@@ -268,9 +269,12 @@ fn wp951_each_step_of_a_collision_removes_it() {
         let files = [("dep/neu.h", dep)];
         let root = test_root(&format!("wp951-shape-{tag}"));
         let (list, _) = judged(&root, &main, &files, ("c++17", "1"));
-        // A using-declaration has an item of its own, with the same entity.
-        let count = if tag == "used" { 3 } else { 1 };
+        // What the records say of a using-declaration, with the same entity, is in the item
+        // of the digest (WP-1084).
+        let count = if tag == "used" { 2 } else { 1 };
         assert_eq!(items(&list).len(), count, "{tag}: {list:?}");
+        let used: Vec<_> = items(&list).iter().skip(1).flat_map(record_kinds).collect();
+        assert_eq!(used, ["Added", "Added", "Removed"][..if tag == "used" { 3 } else { 0 }]);
         let item = &items(&list)[0];
         assert_eq!(what(item)[0], "collision/binding", "{tag}: {item:?}");
         let all = steps(item);

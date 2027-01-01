@@ -320,15 +320,22 @@ fn the_staying_side_has_no_empty_part_either() {
 /// one, and what stays is in the one part that is left.
 #[test]
 fn an_unnamed_namespace_that_only_stays_is_left_out() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
-    let _judge = one_pass::by_compiler();
     let dep = "#pragma once\nnamespace legacy { namespace { struct U { int f(); }; } }\n";
     let header = "#pragma once\nnamespace legacy {\nnamespace { int U::f() { return 3; } }\n\
                   namespace proj { struct Rec { int v; }; }\n}\n";
     let main = "int main() { return legacy::U{}.f() + legacy::proj::Rec{4}.v; }\n";
     let split = "} namespace legacy { namespace { int U::f() { return 3; } } } namespace acme {";
-    Shape { tag: "unnamed", dep, header, main, more: &[] }
-        .becomes(&["namespace acme {", split], |_| ());
+    Shape { tag: "unnamed", dep, header, main, more: &[] }.becomes(
+        &["namespace acme {", split],
+        |image| {
+            let text = |file: &str| fs::read_to_string(image.trees[1].join(file)).unwrap();
+            let after =
+                header.replace("legacy {\nnamespace { int U::f() { return 3; } }", "acme {\n");
+            let after = after.replace("acme {\n\n", &format!("acme {{\n{split}\n"));
+            assert_eq!(text("h.h"), after);
+            assert!(text("m.cpp").ends_with(&main.replace("legacy::proj", "acme::proj")));
+        },
+    );
 }
 
 /// Moves whatever `h.h` does.
@@ -352,9 +359,6 @@ fn beside_other(tag: &str, dep: &str, body: &str, policy: &str, uses: &str) -> j
 /// namespace that is no longer inline. The judge refuses it, and all that the reader reads
 /// would be held. With the cuts inside the map refuses to write the opening again: `h.h`
 /// stays as it is, and the other header moves.
-///
-/// The compiler judges the one with the unnamed namespace: the digest refuses its reader,
-/// `StayInUnnamedNamespace`.
 #[test]
 #[allow(clippy::too_many_lines, reason = "one table of nine programs")]
 fn an_opening_of_an_inline_namespace_is_not_cut_around() {
@@ -456,7 +460,6 @@ fn an_opening_of_an_inline_namespace_is_not_cut_around() {
             "0",
         ),
     ] {
-        let _judge = (tag == "inline-unnamed").then(one_pass::by_compiler);
         let ran = beside_other(tag, dep, &body, policy, uses);
         let patch = ran.patch();
         assert!(patch.contains("+namespace acme { struct Other"), "{tag}: {}", ran.out);

@@ -1,6 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): which qualifiers after `.` or `->` get a proposal from what
 //! the template's definition finds, what the proposal is good for, and where it is wrong.
 use super::emitted_ends::refused as refused_after_a_compile;
+use super::one_pass::by_digest;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, rejected, run, stale};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::refused_an_image;
@@ -291,6 +292,7 @@ fn behind_a_local(declared: &str, base: &str, name: &str) -> String {
 /// with the root moved, and Slip writes the found namespace in full.
 #[test]
 fn wp630_a_known_base_named_through_a_namespace_alias_moves() {
+    let _judge = by_digest();
     let declared = format!("{NESTED}namespace legacy {{ namespace NA = In; }}\n");
     for (carrier, object, source) in [
         ("this", "this->", behind_this(&declared, "legacy::In::Base", "legacy::NA::Base")),
@@ -360,6 +362,7 @@ fn wp630_a_known_base_that_only_a_using_directive_reaches_is_named_from_outside(
 /// the rest and the name stays as written.
 #[test]
 fn wp630_a_known_base_that_stays_keeps_its_name() {
+    let _judge = by_digest();
     let source = "#include \"dep/dep.h\"\nnamespace legacy {\n\
                   template <class T> struct A {};\n\
                   template <class T> struct C : A<T>, In::Base {\n\

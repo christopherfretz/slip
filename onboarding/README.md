@@ -1,6 +1,6 @@
 # Onboarding: procedures for trying Slip on a code base
 
-This branch is Slip's `main` of 2026-12-30 (every unit reviewed on its own) plus this folder.
+This branch is Slip's `main` of 2027-01-01 (every unit reviewed on its own) plus this folder.
 Start with [first-look.md](first-look.md) to build and try it. To run a migration, go on with
 [up-front.md](up-front.md).
 
@@ -44,6 +44,80 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.18, 2027-01-01.** Update as above (**the front end's revision changed again**: do not skip the
+`git submodule update` line), rebuild, and use a new output directory with a new `--store`. A store of an
+older version opens without an error, but no result in it is used again (the digest's scheme changed), and
+a precompiled header that an older build of the front end wrote is void. **No option is new, removed or
+renamed, and no default changed**: the commands and the steps file are those of v0.17. For a run over a
+whole code base read [whole-run-again.md](whole-run-again.md), **rewritten for this version**: two of its
+five settings are gone, and its table says for each known cause whether it is gone or left.
+
+What a run does differently:
+
+- **A run ends by itself with its list when a round of steps makes readers worse.** Before, the search
+  then built one whole image for each step of the round, none of them judged, with no bound: hours on a
+  large run, and a run stopped there left no list. Now that round is the last. The run ends on the image
+  that more readers accept, with `judged_control` `stop` `readers_worse`, exit status 1 and the list. The
+  list's head says `why the search stopped: …`, and `got worse:` names the readers and the steps of the
+  round that each read. `--back-out` still takes such a round apart.
+- **Every judgment leaves its own list**: `conflicts.judgment-<k>.json` and `.txt` in the folder of
+  `--rounds-dir`, written before the search goes on, complete in its items. A stopped run is no longer
+  lost: read the highest with `counts.py --conflicts`.
+- **A reader without a verdict no longer ends the search.** The others are judged on and later judgments
+  are taken; nothing is published while one such reader is left, and it has one item
+  (`gap unattributed (no_verdict)`). Leave no unit out for this reason.
+- **The list under the digest has one item per cause**, with every reader of the cause in it
+  (`readers: <n>`), where it had one item for each finding of the records. An item that no step helps says
+  `step: none, a gap of the tool (<what>)`, and the head counts them: `items without a step: <n> of <all>`.
+  A `stay` is proposed only where it can help. **The ids of items are new**: an id of an older list does not
+  match.
+- **Stays that hold others come first**: one item `gap stay (stay_spreads)` for each entity that stays by
+  a rule of the tool and keeps others with it (friend lines, shared text), the one with most followers at
+  the top. The summary has `stay_roots_total` and `stay_followers_total`.
+- **The front end digests more**: a weak reference to a name that is not declared (libstdc++'s thread
+  header on an older C library: the macro `-D_GLIBCXX_GTHREAD_USE_WEAK=0` in the commands that Slip reads
+  is **no longer needed**); an index sequence of a dependent length in a signature; an unnamed class that
+  its first variable names; an empty `asm` statement; a kept specialization in an unnamed namespace; a
+  `stay` of an entity in an unnamed namespace.
+- **More is written**: a `using namespace` of the old root where the destination is populated (retargeted,
+  decided by the directive's own readers, and kept only by something that stays IN its namespace, no longer
+  by an entity of the destination that a using-declaration of the old root names; inside a function at the
+  second judgment); a namespace that is
+  reopened with a using-directive or a `static_assert` in it; file-local declarations that a read-only
+  macro writes into an owned opening; a declared-only `extern "C"` function beside code that moves; braces
+  that a macro writes in an included list file; a qualified name after a line splice in a macro, or at the
+  start of a continuation line, **also where the macro is used inside the namespace that moves** (the
+  largest cause of the last whole run that was still open); a base
+  class and a dependent call `::old::…` in an owned macro's body; a dependent qualified call where both
+  namespaces declare the entity.
+- **An equal digest accepts a reader whose only differing record has no known place** (a detection idiom
+  that finds one more candidate in the destination and drops it). Such rows are listed: `released by the
+  outcome digest: <n> row(s) … in <m> reader(s)`. `--hold-unseen-rows` holds them.
+- **Newly an item, where an older version published or stayed silent**: a qualified name outside a macro
+  that a line splice cuts right after `::`; `namespace` and the old root's name on two lines joined by a
+  splice (the opening did not move before, and the run said nothing); a macro whose own text says
+  `::old::…` for something a read-only macro writes.
+- **The verify workers keep less memory**: each holds only the rows of its own reader (measured on a
+  generated program of 300 sources: the largest worker 519 -> 68 MiB). The run's own process is as before.
+- **`slip rename`**: a reference in an owned macro's body is edited; a class that a friend line names
+  first is accepted; a name that is also the operand of a feature test (`#if __has_attribute(format)`) is
+  accepted (the "known in this version" of v0.17); where a macro also pastes an edited argument, a `report
+  note:` at the place names the macro and the token it makes, with line and column.
+- **`counts.py`** prints the new numbers: `conflicts items_without_a_step`, `conflicts gap_of_the_tool …`,
+  `conflicts digest_reason …` (the front end's word of each reason, and the readers under it),
+  `conflicts got_worse …`, `conflicts readers_without_a_verdict`, `census stay_roots_total`,
+  `released_by_digest …`.
+- **Text that was wrong** (found on a whole code base): Step 2 of
+  [after-first-verify.md](after-first-verify.md) counted the records, which do not decide under
+  `--outcome-digest only`; it now reads the judgment's own list. A run started under a hard `ulimit -v`
+  fails in every worker (`slip-mem-limit: … cannot modify limit`, exit 125, then `fold_error`): start it
+  without, or with a soft limit ("If something fails" in [up-front.md](up-front.md)).
+- **Known in this version**: a macro whose qualified name is split between its body and an argument, and
+  a splice or comment between the parts of a name in a macro, are refused: write the name whole by hand
+  before the run. A string made from a moved name (`#x`) that no compiled program holds (the message of a
+  passing `static_assert`, a function that no unit emits) can change without a row in
+  `accepted_spelled_text`; the strings a program holds are listed.
+
 **v0.17, 2026-12-31.** Update as above (**the front end's revision changed**: do not skip the
 `git submodule update` line), rebuild, and use a new output directory with a new `--store`: a store, a
 baseline or a precompiled header of an older version is void, because the front end's snapshot format changed.
@@ -72,7 +146,7 @@ change in the next one.
   (`records`: `the preprocessor consumed the name`). Write such a rename from `--candidate-patch` and count
   it apart.
 
-**A procedure for v0.16, added 2026-12-31: [whole-run-again.md](whole-run-again.md).** No source of the
+**A procedure for v0.16, added 2026-12-31: [whole-run-again.md](whole-run-again.md)** (this paragraph is of v0.16; the file is now that of v0.18, see above). No source of the
 tool changed: `git pull --ff-only` for the file and for `mkdb.py`, and **do not rebuild** a build of v0.16.
 It is for a second run over every command of a code base. Its five settings: one macro in the commands that
 Slip reads, against the standard library's weak references (`mkdb.py --add=…`); leave out a unit that had

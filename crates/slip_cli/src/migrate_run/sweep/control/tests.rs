@@ -173,8 +173,10 @@ fn with_engine_and<R>(
         driver: &mut Driver::default(),
         err: &mut Vec::new(),
         movers: movers.iter().copied().collect(),
+        owned: &BTreeSet::new(),
         counts: Counts::default(),
         judges: 0,
+        trial: false,
         budget: 0,
         steps: BTreeMap::new(),
         written: BTreeSet::new(),
@@ -1520,6 +1522,18 @@ fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
     assert!(!slot(22, PAIR_ORDER));
     assert!(!slot(23, (Side::Before, 0)));
     assert!(!slot(23, (Side::After, 0)));
+}
+
+/// WP-1076: what the name of a directive in a block finds is an answer, as for any other name.
+#[test]
+fn wp1076_the_name_of_a_directive_in_a_block_has_an_answer() {
+    let mut table = one_directive();
+    assert!(directive(&table, &at(16)));
+    let Site::Range(name) = at(16) else { unreachable!() };
+    table.in_block.insert(name.clone(), true);
+    assert!(!directive(&table, &at(16)));
+    table.in_block.insert(name, false);
+    assert!(directive(&table, &at(16)));
 }
 
 /// A file whose directive at 0 has its name at 16.

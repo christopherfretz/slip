@@ -229,7 +229,8 @@ impl Driver {
         Ok(round)
     }
 
-    fn judge_passes(&self) -> u64 {
+    /// How many whole images the run has judged, in all of its plans and `--passes`.
+    pub(super) fn judge_passes(&self) -> u64 {
         self.next_round - FIRST_JUDGE_ROUND - self.gate_rounds
     }
 
@@ -400,7 +401,7 @@ impl Basis<'_> {
                 sites,
             },
             BTreeSet::new(),
-            (self.fold, self.tracks),
+            ((self.fold, self.tracks), self.args.judged_control),
         )?;
         if let Some(evidence) = evidence {
             let reports = (&report, &checked);

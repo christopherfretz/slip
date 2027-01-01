@@ -217,6 +217,7 @@ fn clang(unit: &str) -> Command {
 /// holds nothing back: every mover moves, in each of the three programs.
 #[test]
 fn wp636_a_unit_that_reflects_a_type_holds_back_nothing() {
+    // digest accepts: see WP-1063.
     let refused = refused_for(NO_REFLECTION);
     let compiler = oracle::oracle().as_command_word().to_str().unwrap().to_owned();
     let arguments = [&*compiler, "-std=c++26", "-freflection", "-DREFLECT"].map(String::from);

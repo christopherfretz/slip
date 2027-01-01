@@ -16,7 +16,7 @@
 //! argument in kept files into runs of tokens that satisfy a predicate.
 
 use slip_kiln::Unit;
-use slip_kiln::kiln::pp::{DefIx, ExpIx, Fate, PpRecord};
+use slip_kiln::kiln::pp::{DefIx, ExpIx, Fate, PpRecord, SpelledIn};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 
 /// Bound on the made tokens followed from one written token
@@ -115,6 +115,14 @@ pub(crate) fn stringizer(pp: &PpRecord, sm: &SourceManager, made: Loc) -> Option
     Some(pp.exp(exp).def)
 }
 
+/// Whether the `##` that made the token at `made` (a [`Fate::Pasted`] location) joined the
+/// argument token written at `at` to one before it. A path before the name is then no
+/// token (`visit##T`), and behind it nothing changes (`T##Class`).
+pub(crate) fn joined(pp: &PpRecord, sm: &SourceManager, made: Loc, at: Loc) -> bool {
+    let behind = pp.made(sm, made).and_then(|made| made.operands.get(1..)).unwrap_or_default();
+    behind.iter().any(|&operand| pp.spelled_in(sm, operand) == SpelledIn::Arg(at))
+}
+
 /// Whether no copy of the token written at `at` reaches the parser or a
 /// directive: it has fates, each is `Dropped`, or a made token (`#`, `##`)
 /// whose own fates (`PpRecord::fates_of_made`) reach nothing in turn. An
@@ -134,6 +142,12 @@ pub(crate) fn reaches_nothing(pp: &PpRecord, sm: &SourceManager, at: Loc) -> boo
             | Fate::Unrecorded => return false,
         }
     }
+    any && made_reach_nothing(pp, sm, made)
+}
+
+/// Whether the made tokens `made`, and what is made of them, reach nothing,
+/// as [`reaches_nothing`] asks of a written one.
+pub(crate) fn made_reach_nothing(pp: &PpRecord, sm: &SourceManager, mut made: Vec<Loc>) -> bool {
     let mut followed = 0;
     while let Some(m) = made.pop() {
         followed += 1;
@@ -156,7 +170,7 @@ pub(crate) fn reaches_nothing(pp: &PpRecord, sm: &SourceManager, at: Loc) -> boo
             return false;
         }
     }
-    any
+    true
 }
 
 /// The runs of each macro argument's written tokens in a file `keep`

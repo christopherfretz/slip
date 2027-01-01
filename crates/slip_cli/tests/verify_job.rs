@@ -1019,7 +1019,16 @@ fn r2_digests_not_those_of_the_map_shard() {
     d.tu = tu_digest(&d.groups);
     tree.put_map(&o, &m);
     let v = tree.verify(&o);
-    assert_eq!(reason(&v), "pre-image: its digests are not those of the map shard");
+    let of = |digest| format!("{digest} (1 units, 0 indeterminate)");
+    let sound = tree.map(&o).digests.unwrap().groups[0].digest;
+    let said = format!(
+        "pre-image: its digests are not those of the map shard (first: declared {file}; \
+         1 differ)\ndeclared {file}: {} in the map shard, {} in this job",
+        of(Digest([5; 32])),
+        of(sound),
+        file = tree.subject.join("a.cpp").display()
+    );
+    assert_eq!(reason(&v), said);
     assert_eq!(counter(&v, "verify.reparsed"), Some(1));
     check_post_shard(&v);
 }
@@ -1048,10 +1057,20 @@ fn r2_digests_that_differ_in_a_definition() {
     assert_eq!(left.len(), right.len());
     let differ = left.iter().zip(&right).filter(|(a, b)| a.digest != b.digest).count();
     assert_eq!(differ, 1, "the group of the variable's definition");
-    map.digests = newer.digests;
+    map.digests = newer.digests.map(|mut digests| {
+        // The names of the groups are those of this tree.
+        for (group, of) in digests.groups.iter_mut().zip(&left) {
+            group.file.clone_from(&of.file);
+        }
+        digests.tu = tu_digest(&digests.groups);
+        digests
+    });
     tree.put_map(&observer, &map);
     let v = tree.verify(&observer);
-    assert_eq!(reason(&v), "pre-image: its digests are not those of the map shard");
+    let first = "pre-image: its digests are not those of the map shard (first: ";
+    let said: Vec<_> = reason(&v).lines().collect();
+    assert!(said[0].starts_with(first) && said[0].ends_with("; 1 differ)"), "{said:?}");
+    assert_eq!(said.len(), 2, "{said:?}");
     check_post_shard(&v);
 }
 

@@ -18,6 +18,7 @@
 
 mod differing;
 mod expansions;
+mod map_digests;
 pub(crate) mod outcome_digest;
 mod pre_cache;
 mod source_keys;
@@ -232,9 +233,15 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     }
     let files = params.declared.files();
     let observer = &job.observer;
+    if !params.image.has_roles_of(observer.id) {
+        // The verdict would not say that it was made with them.
+        return Err(format!("the image has the roles of another reader than {}", observer.id));
+    }
 
     // Step 0: the pre shard.
-    let pre = read_pre(store, job, params.pre)?;
+    let mut pre = read_pre(store, job, params.pre)?;
+    let stored = pre.as_mut().and_then(|p| p.shard.digests.as_mut());
+    map_digests::spoil(stored, &observer.main.path);
     let pre_digests = pre
         .as_ref()
         .filter(|p| p.shard.outcome.status == Status::Ok)
@@ -2036,9 +2043,9 @@ fn pre_image(
         Err(reason) => return Ok(Err(reason)),
     };
     // R2.
-    let stored = pre.shard.digests.as_ref().map(without_units);
-    if stored.as_ref() != Some(&without_units(&pre_parsed.digests)) {
-        return Ok(Err("pre-image: its digests are not those of the map shard".to_owned()));
+    let stored = pre.shard.digests.as_ref();
+    if let Some(reason) = map_digests::differ(stored, &pre_parsed.digests) {
+        return Ok(Err(reason));
     }
     Ok(Ok((comparison, pre_side, pre_parsed)))
 }
@@ -3338,16 +3345,6 @@ fn first_difference<'a>(left: &'a [FileRef], right: &'a [FileRef]) -> Option<&'a
     }
 }
 
-/// Guard R2's view of a `digests` section: everything but the unit lists.
-fn without_units(d: &Digests) -> Digests {
-    Digests {
-        scheme: d.scheme,
-        tu: d.tu,
-        groups: d.groups.iter().map(|g| Group { units: None, ..g.clone() }).collect(),
-        alt: d.alt.clone(),
-    }
-}
-
 /// Step 2's guards on what the post-image parse read and looked at, in
 /// this order (§5.3): [`post_parse_guards`], then O2 (both parts), N1 and N2 of the tree
 /// form (not with the identity, where every change since the map phase is
@@ -4022,6 +4019,59 @@ mod tests {
         (job, image, header)
     }
 
+    /// WP-1099, `spec/landed/exec/WP-1090.md`: a job never judges its reader with the roles of
+    /// another one.
+    #[test]
+    fn wp1099_an_image_with_the_roles_of_another_reader_is_refused() {
+        use crate::image::read_overlay_for;
+        use slip_exec::store::Object;
+        use slip_model::overlay::{Obligation, OverlaySpan, SpellingRole};
+
+        let (dir, store) = test_store("wp1099-roles");
+        let dir = dir.canonicalized().unwrap();
+        let (job, image, _) = stopped_overlay(&dir, &store);
+        let (own, other) = (job.observer.id, Digest([7; 32]));
+        let mut overlay = image.overlay_of().unwrap().1.clone();
+        // The name in `new.h`, `disk_error` before the edit, which both readers read.
+        let span = OverlaySpan { pre_lo: 8, pre_hi: 18, post_lo: 8, post_hi: 21 };
+        overlay.files[1].spans = vec![span];
+        overlay.spellings = vec![Obligation { file: 1, lo: 8, hi: 21, key: Digest([3; 32]) }];
+        let role = |observer| SpellingRole {
+            spelling: 0,
+            observer,
+            role: 1,
+            pre_lo: span.pre_lo,
+            pre_hi: span.pre_hi,
+            candidate_only: false,
+        };
+        overlay.spelling_roles = vec![role(own), role(other)];
+        overlay.spelling_roles.sort_unstable_by_key(|row| row.observer);
+        overlay.validate().unwrap();
+        let id = store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap();
+        let declared_id = store.publish_declared(&Declared::none().to_bytes()).unwrap();
+        let verified = |reader| {
+            let params = Params {
+                closed_world: false,
+                skipped_includes: SkippedIncludes::default(),
+                pre: 1,
+                declared: Declared::none(),
+                declared_id,
+                image: read_overlay_for(&store, &id, reader).unwrap(),
+                moved: None,
+                rename_request: false,
+                outcome_digest: false,
+                spelling_query: SpellingQuery::Off,
+                symbols: None,
+                limit: 64,
+                locate: 16,
+            };
+            verify(&store, &job, &params).map(|shard| shard.observer)
+        };
+        let why = format!("the image has the roles of another reader than {own}");
+        assert_eq!(verified(other), Err(why));
+        assert_eq!(verified(own), Ok(own));
+    }
+
     // WP-465, spec/verify.md §5.1. The edit introduces an include, so the
     // first parse sees the header on disk. Both versions stop the parser
     // after a diagnostic with a written site, but only the overlay's sites
@@ -4195,25 +4245,18 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
         [subject, image]
     }
 
-    /// A reader with equal undecided rows and one that differs. Only when the
-    /// job has placed the latter does it offer the reader to the comparison of
-    /// the compiled code: without the section nothing says that a row differs,
-    /// and the equal ones alone would let the comparison accept the reader.
-    #[test]
-    fn rows_that_differ_without_places_offer_no_reader() {
+    /// The verify job of the C++20 unit `main` below `subject`, of which the sources of
+    /// `dep` are read only and `legacy` moves to `acme`. Its map shard is in `store`.
+    fn mapped_job(store: &Store, subject: &Path, main: &str) -> (Job, Declared) {
         use crate::worker::MapTask;
         use slip_exec::worker::Task;
-        use slip_kiln::diagnostics::{Capture, UnitEvidence};
         use slip_model::keys::{KeyKind, Name, Parent, Rule};
         use slip_model::transform::Ownership;
 
-        let (dir, store) = test_store("no-places");
-        let dir = dir.canonicalized().unwrap();
         let bytes = |path: &Path| path.as_os_str().as_bytes().to_vec();
-        let [subject, image] = source_and_image(&dir);
-        let path = bytes(&subject.join("m.cpp"));
+        let path = bytes(&subject.join(main));
         let command = Command {
-            directory: bytes(&subject),
+            directory: bytes(subject),
             argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), path.clone()],
             env: vec![],
         };
@@ -4226,7 +4269,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let files =
-            Ownership { owned: vec![bytes(&subject)], readonly: vec![bytes(&subject.join("dep"))] };
+            Ownership { owned: vec![bytes(subject)], readonly: vec![bytes(&subject.join("dep"))] };
         let root = |name: &str| Name::Identifier(name.as_bytes().to_vec());
         let rule = Rule {
             parent: Parent::Root,
@@ -4253,6 +4296,22 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
         assert_eq!(pre.outcome.status, Status::Ok, "{:?}", pre.outcome);
         store.publish_shard(&job.plan, Phase::Map, 0, &job.observer.id, &pre.to_bytes()).unwrap();
         job.phase = Phase::Verify;
+        (job, declared)
+    }
+
+    /// A reader with equal undecided rows and one that differs. Only when the
+    /// job has placed the latter does it offer the reader to the comparison of
+    /// the compiled code: without the section nothing says that a row differs,
+    /// and the equal ones alone would let the comparison accept the reader.
+    #[test]
+    fn rows_that_differ_without_places_offer_no_reader() {
+        use slip_kiln::diagnostics::{Capture, UnitEvidence};
+
+        let (dir, store) = test_store("no-places");
+        let dir = dir.canonicalized().unwrap();
+        let bytes = |path: &Path| path.as_os_str().as_bytes().to_vec();
+        let [subject, image] = source_and_image(&dir);
+        let (job, declared) = mapped_job(&store, &subject, "m.cpp");
         let map = crate::image::RootMap { subject: bytes(&subject), post: bytes(&image) };
         let judged = |locate| {
             let params = Params {
@@ -4299,6 +4358,91 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
         let unplaced = judged(0);
         assert_eq!(unplaced.differing_rows, None);
         assert_eq!(equal(&unplaced), None);
+    }
+
+    /// The shard of a reader that has a namespace nomination, `pre` in the source and
+    /// `post` in the image, and beside it a key that both leave undecided. The image is
+    /// that of a move: the namespace has a part that keeps the old name.
+    fn beside_an_undecided_key(label: &str, pre: &str, post: &str) -> Shard {
+        let (dir, store) = test_store(&format!("wp1081-{label}"));
+        let subject = dir.canonicalized().unwrap().join("s");
+        std::fs::create_dir_all(subject.join("dep")).unwrap();
+        let dep = "namespace legacy { int stay(); }\nnamespace acme { struct Dep {}; }\n\
+                   namespace third { int other(); }\n";
+        std::fs::write(subject.join("dep/t.h"), dep).unwrap();
+        let text = |root: &str, nomination: &str| {
+            format!(
+                "#include \"dep/t.h\"\nnamespace {root} {{ class Widget {{}}; }}\n{nomination}\n\
+                 template <class T> concept HasElement = requires {{ typename T::element_type; }};\n\
+                 static_assert(!HasElement<{root}::Widget>);\n"
+            )
+        };
+        let path = subject.join("m.cpp");
+        let (pre, post) = (text("legacy", pre), text("acme", post));
+        std::fs::write(&path, &pre).unwrap();
+        let (job, declared) = mapped_job(&store, &subject, "m.cpp");
+        let (id, overlay) = wp504_overlay::publish(&store, &path, &pre, &post);
+        let params = Params {
+            closed_world: true,
+            skipped_includes: SkippedIncludes::default(),
+            pre: 0,
+            declared_id: content_id(&declared.to_bytes()).unwrap(),
+            declared,
+            image: Image::overlay(id, overlay.into()),
+            moved: None,
+            rename_request: true,
+            outcome_digest: false,
+            spelling_query: SpellingQuery::Off,
+            symbols: None,
+            limit: 64,
+            locate: 16,
+        };
+        verify_caching(&store, &job, &params, &mut HashSet::new()).unwrap()
+    }
+
+    /// Asserts that the findings of `shard` are one undecided key beside `others`,
+    /// which the tier accepts, and that both parts are counted.
+    fn joined_beside(shard: &Shard, others: &[FindingKind]) {
+        let verdict = shard.verdict.as_ref().unwrap();
+        let facts = shard.fresh_name.as_ref().unwrap_or_else(|| panic!("{verdict:?}"));
+        assert!(facts.others.is_held(), "{:?} {verdict:?}", facts.others);
+        assert_eq!((facts.keys, facts.beside), (1, others.len() as u64), "{verdict:?}");
+        let kinds: Vec<_> = verdict.findings.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, [others, &[FindingKind::DerivedIndeterminate]].concat());
+        let equal = counter_of(&shard.counters, slip_verify::run::EQUAL_UNDECIDED_COUNTER);
+        assert_eq!(equal, Some(1), "{:?}", shard.counters);
+    }
+
+    /// `spec/landed/verify/WP-1066.md` §2, in a whole job: the tier gets the cleared pair
+    /// of a using-directive with the other findings, and the split counts both.
+    #[test]
+    fn wp1081_a_cleared_directive_beside_an_undecided_key() {
+        let using = "using namespace legacy;";
+        let shard = beside_an_undecided_key("directive", using, using);
+        joined_beside(&shard, &[FindingKind::Removed, FindingKind::Added]);
+    }
+
+    /// The same of an alias, which is one finding.
+    #[test]
+    fn wp1081_a_cleared_alias_beside_an_undecided_key() {
+        let (pre, post) = ("namespace la = legacy;", "namespace la = acme;");
+        let shard = beside_an_undecided_key("alias", pre, post);
+        joined_beside(&shard, &[FindingKind::Changed]);
+    }
+
+    /// An alias that names another namespace in the image is not cleared: the reader is
+    /// refused, and for the alias.
+    #[test]
+    fn wp1081_an_alias_that_differs_beside_an_undecided_key_is_refused() {
+        let (pre, post) = ("namespace la = legacy;", "namespace la = third;");
+        let shard = beside_an_undecided_key("alias-differs", pre, post);
+        assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        let facts = shard.fresh_name.as_ref().unwrap();
+        assert_eq!((facts.keys, facts.beside), (0, 0));
+        let why = "the tier does not accept it: R1: a finding of kind Changed";
+        assert_eq!((facts.others.why.as_str(), facts.others.name.as_str()), (why, "la"));
+        let equal = counter_of(&shard.counters, slip_verify::run::EQUAL_UNDECIDED_COUNTER);
+        assert_eq!(equal, None, "{:?}", shard.counters);
     }
 
     fn counter_of(counters: &[Counter], name: &str) -> Option<u64> {
@@ -4653,6 +4797,46 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             assert_eq!(fresh_keys(&both, Some(&open(3)), images, &[], false, never), none);
             assert_eq!(fresh_keys(&keys, None, two, &[], false, never), none);
             assert_eq!(fresh_keys(&keys, Some(&open(2)), two, &[], false, never), decided(2, 0));
+        }
+
+        /// `spec/landed/verify/WP-1066.md` §2, condition 3: the findings of a cleared
+        /// nomination, two of a using-directive's and one of an alias's, are beside the
+        /// keys, and [`undecided`](outcome::undecided) does not count them.
+        #[test]
+        fn wp1081_the_join_beside_a_cleared_nomination() {
+            use super::super::{FreshKeys, fresh_keys};
+            use slip_model::verdict::{ByOutcome, ClearedNomination};
+            let (all, outcome_keys) = walk(2, &[UNACC, OUTCOME]);
+            let facts = key_facts_of(&all, &outcome_keys);
+            let images = (&facts[..], &facts[..]);
+            let of = |kind, key| Finding { kind, pre: None, post: None, ..finding(key) };
+            let pair = |removed, added| ClearedNomination {
+                removed: d(removed),
+                added: d(added),
+                sites: vec![],
+            };
+            let directive = [of(FindingKind::Removed, 11), of(FindingKind::Added, 12)];
+            let alias = [Finding { post: Some(d(201)), ..of(FindingKind::Changed, 13) }];
+            let open = |equal| outcome::Undecided { equal, differing: vec![] };
+            for (sides, pairs) in [(&directive[..], [pair(11, 12)]), (&alias[..], [pair(13, 13)])] {
+                let findings = [sides, &[finding(1), finding(2)]].concat();
+                let asked = |others: &[Finding], pre: &[outcome::KeyFacts], post: &[_]| {
+                    assert_eq!((others, pre, post), (sides, &facts[..0], &facts[..0]));
+                    Some(Ok(ByOutcome {
+                        keys: others.len() as u64,
+                        waived: vec![],
+                        templates: vec![],
+                        templates_more: 0,
+                        nominations: pairs.to_vec(),
+                    }))
+                };
+                let got = fresh_keys(&findings, Some(&open(2)), images, &pairs, true, asked);
+                let beside = sides.len() as u64;
+                assert_eq!(got, FreshKeys { keys: 2, beside, ..FreshKeys::none() });
+                // A key that `undecided` does not list is still a gap beside them.
+                let got = fresh_keys(&findings, Some(&open(1)), images, &pairs, true, asked);
+                assert_eq!((got.keys, got.others.is_held()), (0, false));
+            }
         }
 
         #[test]

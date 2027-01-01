@@ -264,15 +264,14 @@ fn wp584_a_split_entity_rejects_its_reader() {
     });
 }
 
-/// The halves of `f` are in two files. Each reader agrees with its own
-/// pre-image, so verify accepts both, but the program does not link. Only the
-/// split verdict holds this image back. The openings of `F` and `T` have the
-/// same using-directive. If `f` stays, its friend `F` stays with it, in an
-/// opening that is kept with its copy of the directive, and the other copy
-/// moves. The fold refuses a plan in which only one of them stays (WP-232). So
-/// `f` can stay neither before the judgment (WP-726) nor after it.
+/// The halves of `f` are in two files. In an image that moves the opening before `BOTH`
+/// and the call, each reader agrees with its own pre-image, but the program does not link.
+/// The openings of `F` and `T` have the same using-directive. `f` stays, and its friend `F`
+/// with it, in an opening that is kept with its copy of the directive; the other copy moves
+/// with `T`. Until WP-1074 the fold refused that plan, and only the split verdict held the
+/// image back. Now the run publishes with `f` whole.
 #[test]
-fn wp584_a_split_between_two_readers_is_not_published() {
+fn wp584_a_split_between_two_readers_is_published_with_f_whole() {
     let _back_out = one_pass::back_out_by_compiler();
     let both = "#define BOTH(N) OPEN { } namespace N { void f() {} }\nBOTH(legacy)\n";
     let tied = "namespace ext { struct E {}; }\n\
@@ -282,54 +281,24 @@ fn wp584_a_split_between_two_readers_is_not_published() {
     for standard in ["c++17", "c++20", "c++23"] {
         let tag = format!("wp584-two-readers-{standard}");
         let run = migrate_at(standard, &tag, &main, &[("b.cpp", USER)], "", ONE_PASS, None);
-        assert_eq!(run.stop(), "rejected", "{standard}: {:?}", run.summary);
-        assert!(run.patch.is_empty(), "{}", run.patch);
+        assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
         let [step] = rows(report(&run.summary), "unwritten_openings") else {
             panic!("{:?}", run.summary)
         };
-        assert!(get_str(step, "refused").unwrap().starts_with("fold: content_key_split: "));
+        assert!(step.get("refused").is_none(), "{step:?}");
+        // The call and the definition that it finds keep their namespace.
+        assert!(!run.patch.contains("b.cpp") && !run.patch.contains("-BOTH"), "{}", run.patch);
+        let moved = "+namespace acme { using namespace ::ext; struct T { ::ext::E e; }; }\n";
+        assert!(run.patch.contains(moved), "{}", run.patch);
         let c = report(&run.summary).get("judged_control").unwrap();
-        assert!(stays(&run.summary).iter().all(|stay| stay.1 == "opening"), "{c:?}");
-        // WP-820 §4: a stay that the fold refuses is no hold.
-        let refused = get_field(c, "refused_stay").unwrap();
-        assert!(get_str(refused, "why").unwrap().starts_with("fold: content_key_split: "));
-        assert!(rows(c, "holds").is_empty(), "{c:?}");
-        let why = c.get("unpublished").unwrap();
-        let [reader] = rows(why, "readers") else { panic!("{c:?}") };
-        assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{reader:?}");
-        let [row] = rows(reader, "rows") else { panic!("{reader:?}") };
-        assert_eq!(get_str(row, "reason"), Some("split"));
-        assert!(!rows(row, "sites").is_empty(), "{row:?}");
-        // Verify accepts the reader with the stale row, and has nothing against
-        // the other one.
-        let [reader] = rows(c, "unverified") else { panic!("{c:?}") };
-        assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{reader:?}");
-        assert_eq!(get_str(reader, "reasons"), Some("stale"));
-        assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
-        assert!(rows(c, "stopped_by_verify_alone").is_empty(), "{c:?}");
-        let [issue] = rows(why, "issues") else { panic!("{c:?}") };
-        assert_eq!(get_str(issue, "cause"), Some("split"));
+        assert!(c.get("refused_stay").is_none(), "{c:?}");
+        same_value(standard, &run.root, &run.summary, 0);
 
-        // The first image the run judged, written out.
-        let blame = rows(report(&run.summary), "blame");
-        let image = blame[0].get("overlay").unwrap().as_str().unwrap();
-        let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
-        let id = Digest::from_hex(image).unwrap();
-        let overlay = store.read_object(Object::Overlay, &id).unwrap().unwrap();
-        let overlay = Overlay::from_bytes(&overlay).unwrap();
+        // The image that the run judged first until WP-1074.
         let moved = run.root.join("judged");
         fs::create_dir(&moved).unwrap();
-        for file in ["b.cpp", "m.cpp"] {
-            let at = overlay.find(run.root.join("src").join(file).as_os_str().as_bytes()).unwrap();
-            let post = store.read_blob(&overlay.files[at].post.content).unwrap().unwrap();
-            let post = String::from_utf8(post).unwrap();
-            let renamed = match file {
-                "b.cpp" => post == USER.replace("legacy", "acme"),
-                _ => post.starts_with(&format!("{}{both}", OPEN.replace("legacy", "acme"))),
-            };
-            assert!(renamed, "{file}: {post}");
-            fs::write(moved.join(file), post).unwrap();
-        }
+        fs::write(moved.join("m.cpp"), main.replacen("legacy", "acme", 1)).unwrap();
+        fs::write(moved.join("b.cpp"), USER.replace("legacy", "acme")).unwrap();
         let mut clang = oracle::oracle().link();
         clang.arg(format!("-std={standard}")).args(["m.cpp", "b.cpp"].map(|f| moved.join(f)));
         let out = clang.arg("-o").arg(moved.join("prog")).output().unwrap();

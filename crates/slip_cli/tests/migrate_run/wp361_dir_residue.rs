@@ -435,10 +435,35 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_is_a_conflict() 
             "namespace sys { int b_sys(); }\n#include \"uses.h\"\nint user2() { return b_sys(); }\n",
         ),
     ];
+    let root = test_root("wp343-contest-pair");
+    let rounds = root.join("rounds");
+    let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let ended = wp343_migrate(&root, "c++20", &files, &["a.cpp", "b.cpp"], &options);
+    // The next spelling cures `b.cpp` and harms `a.cpp`, so the list is that of the first image,
+    // with what follows in `b.cpp` (WP-1110 §1).
     assert_eq!(
-        wp343_refused("contest-pair", &files, &["a.cpp", "b.cpp"]),
-        ["sema_no_member uses.h:1", "sema_no_member uses.h:1"]
+        causes_of(&root, &ended),
+        ["sema_no_member uses.h:1", "sema_no_member uses.h:1", "sema_undeclared_var_use b.cpp:3"]
     );
+    // §2: the round goes back from a pair to one directive. Each of the two places is a step,
+    // and the second one takes back what was inserted.
+    let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
+    let worse = get_field(&list, "got_worse").unwrap();
+    assert_eq!(get_field(worse, "kept"), Some(&Value::Bool(false)), "{worse:?}");
+    let counts = ["gained", "readers", "steps_of_round"].map(|key| get_u64(worse, key));
+    assert_eq!(counts, [Some(1), Some(1), Some(2)], "{worse:?}");
+    let [reader] = get_field(worse, "each").and_then(Value::as_array).unwrap() else {
+        panic!("{worse:?}")
+    };
+    assert!(get_str(reader, "reader").unwrap().ends_with("a.cpp"), "{reader:?}");
+    assert_eq!(get_u64(reader, "count"), Some(2), "{reader:?}");
+    let steps = get_field(reader, "steps").and_then(Value::as_array).unwrap();
+    let steps: Vec<_> = steps.iter().map(|step| get_str(step, "spelling").unwrap()).collect();
+    assert_eq!(steps, ["sys", ""], "{reader:?}");
+    let words = fs::read_to_string(rounds.join("conflicts.txt")).unwrap();
+    let uses = root.join("src/uses.h");
+    let said = format!("{0}:1:17 `sys`, {0}:1:21 nothing\n", uses.display());
+    assert!(words.contains(&said), "{said}\n{words}");
 }
 
 /// Shape (c)'s boundary: an operator defined through a pair whose declarator
@@ -1183,6 +1208,12 @@ fn wp361_stayers_opened_after_the_directives_refuse_the_edit() {
     ];
     assert_eq!(
         wp343_refused("late-stayers", &files, &["a.cpp", "b.cpp", "c.cpp"]),
-        ["parse_expected_namespace_name uses.h:2", "sema_no_member uses.h:3"]
+        [
+            "parse_expected_namespace_name uses.h:2",
+            "sema_no_member uses.h:3",
+            // The next spellings harm `a.cpp` and cure one reader, so the list is that of the
+            // first image (WP-1110 §1).
+            "sema_undeclared_var_use c.cpp:4"
+        ]
     );
 }

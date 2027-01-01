@@ -34,6 +34,26 @@ last two numbers are equal and near the number of commands (a reader that failed
 
 ## 2. The first judgment: readers by verdict and refusals by cause
 
+**From v0.18 on, and for every run with `--outcome-digest only`, read the judgment's own list first.** The
+run writes one after every judgment, before it goes on: `conflicts.judgment-<k>.json` and `.txt` in the
+folder given to `--rounds-dir`. It is complete in its items (every refused reader of that image, each cause
+once, with its readers), and it is what the digest decided:
+
+```bash
+ls "$OUT"/rounds/conflicts.judgment-*.json                 # the folder given to --rounds-dir
+python3 "$KIT/onboarding/counts.py" --conflicts "$OUT/rounds/conflicts.judgment-1.json"
+```
+
+Send the whole output. `conflicts readers accepted` is the number of readers that the judgment accepted;
+`conflicts digest_reason …` and `conflicts gap_of_the_tool …` are the causes by the tool's own words. The
+text file's first line says `the list of judgment <k>, after which the search went on`. Against the final
+list it lacks only the reason of the stop and the files `steps.proposed` and `steps.next`.
+
+**The command below counts verify's RECORDS.** Under `--outcome-digest only` the records do not decide:
+a reader that the records refuse and the digest accepts is accepted. So below, `accepted` is too small
+and the refusals are not the run's. Run it only for a run without the digest, or when asked for the
+records' view, and say which it is.
+
 `counts.py` finds the judgments through a file that the run may write only later. Give it one that names
 the first verify:
 
@@ -150,6 +170,19 @@ The budget counts the workers only, not the run's own process (step 6 has that o
 
 Then it wrote its list. Send what `up-front.md` asks for under "What to send back": the output of
 `counts.py` on the summary, the list and the run's times.
+
+## What a stopped run leaves (v0.18 on)
+
+A run that is stopped (SIGTERM; never SIGKILL the top process) writes no final list and no steps files.
+What it leaves in the folder of `--rounds-dir` is the list of each judgment that ended:
+`conflicts.judgment-<k>.json`. **Keep the highest one and the ones below it**: the highest can be of a trial
+image that the search then threw away. A run stopped inside its first judgment leaves no list. A run that
+starts with the same folder removes them: copy them out before the next run.
+
+From v0.18 a run seldom needs to be stopped: when a round of steps makes readers worse, the run ends by
+itself with its list (`judged_control stop readers_worse`), where an older version built one whole image
+for each step of the round. After a judgment the log says what the search does: `projection <k> of <n>`
+is one image of such a series, and `readers worse: …` is the line of the end.
 
 ## When to stop a run of an older revision
 

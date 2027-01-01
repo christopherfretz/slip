@@ -1589,7 +1589,10 @@ output.
   file gone from disk is not one (the observer is `not_parsed` or
   `unverifiable`). The `Declared`, its
   `RuleTable` and an overlay are kept from one job to the next while
-  the ids are the same.
+  the ids are the same. Of the overlay's `spelling_roles` the worker
+  keeps the rows of the observer it read the overlay for; for a job of
+  another observer it reads the overlay again, unless no row was dropped
+  (`spec/landed/exec/WP-1090.md`).
 - **The map task with a `transform`** reads `transforms/<id>.trfm` and
   checks its content id, then that each entry of its ownership exists
   and is spelled as on disk (`spec/edits.md` §2.1); an entry that is not

@@ -127,7 +127,8 @@ fn wp1037_a_name_that_loses_its_using_enum_is_refused() {
         ("moves", "stay legacy::g\n"),
         ("moves-alone", "stay legacy::g\nstay legacy::E\n"),
     ] {
-        assert_eq!(refuses(tag, policy, &source, SPELLS_A), ["Changed a.cpp:9"], "{tag}");
+        let causes = ["Changed a.cpp:9", "digest_different a.cpp:9"];
+        assert_eq!(refuses(tag, policy, &source, SPELLS_A), causes, "{tag}");
         let causes = refuses(&format!("{tag}-unfound"), policy, &alone, SPELLS_A);
         assert_eq!(causes, ["sema_undeclared_var_use dep/dep.h:2"], "{tag}");
     }

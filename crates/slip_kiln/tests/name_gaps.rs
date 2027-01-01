@@ -70,3 +70,26 @@ fn wp904_the_gaps_of_a_name_are_kilns() {
         assert_eq!(answer, Ok(vec![white(1), (NameGap::Other, None)]), "{character:?}");
     }
 }
+
+/// WP-1115, a gap of the front end's answer: a gap with a line splice is `Splice`, without the
+/// place of its `::`, whether white space alone stands beside the splice or a comment too. So
+/// a client cannot tell a name that it may write again from one that holds a comment
+/// (`docs/wp/WP-1115.md`, "For the front end").
+#[test]
+fn gap_wp1115_a_splice_alone_and_a_splice_beside_a_comment_have_one_answer() {
+    let name = ["a", "b", "v"];
+    for written in [
+        // White space and splices.
+        "a::b::\\\nv",
+        "a::b:: \\\n  v",
+        "a::b\\\n::v",
+        // A comment too: beside the splice, and around it.
+        "a::b::/*c*/ \\\n v",
+        "a::b:: // c \\\n more\n v",
+        // The splice is in the `::`.
+        "a::b:\\\n:v",
+    ] {
+        let want = Ok(vec![(NameGap::WhiteSpace, Some(1)), (NameGap::Splice, None)]);
+        assert_eq!(gaps(written, &name, true), want, "{written:?}");
+    }
+}

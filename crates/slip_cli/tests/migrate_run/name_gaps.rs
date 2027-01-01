@@ -206,37 +206,47 @@ fn wp904_a_character_that_is_no_white_space_is_not_lost() {
     }
 }
 
-/// A name that loses a line break: a splice directly before a component is in the
-/// component's range. The judge sees the other `__LINE__` and refuses.
+/// A splice directly before a component stands in the gap before it, since a component's
+/// range starts at its first byte (WP-1078). So the name is not respelled and keeps its
+/// line, and what stays is as with a splice elsewhere in the name. Before, the splice was
+/// dropped, and the judge refused the other `__LINE__`.
 #[test]
-fn wp904_a_lost_line_break_that_the_program_sees_is_not_published() {
+fn wp904_a_splice_before_a_component_keeps_the_name_and_its_line() {
     let _back_out = one_pass::back_out_by_compiler();
-    nothing_is_published("splice-in-range", "legacy::\\\nproj::Rec");
+    let written = "legacy::\\\nproj::Rec";
+    let case = case("splice-before-a-component", CAST, [written, written]);
+    moves(&case, ONE_PASS);
+    let tree = "#include \"dep/lib.h\"\n\
+        namespace legacy { namespace proj {\nstruct Rec { int v; };\n} }\n\
+        namespace acme { namespace proj {\n\
+        }} namespace legacy { namespace proj { \
+        struct It { explicit It(char* p) : q(reinterpret_cast<legacy::\\\nproj::Rec*>(p)), \
+        n(__LINE__) {} Rec* q; int n; }; }} namespace acme { namespace proj {\n\
+        int use(char* p) { ::legacy::proj::It i(p); return i.q->v + i.n; }\n} }\n\
+        int main() { alignas(4) char b[4] = {}; reinterpret_cast<int&>(b) = 7; \
+        return acme::proj::use(b); }\n";
+    is_published_as(&case, tree);
 }
 
-/// A macro argument that starts with a splice and a name with a leading `::`. The front end
-/// has no answer for the name (`NoRecord`), so it is refused, and so are its movers. Without
-/// the splice the same argument is respelled.
+/// A macro argument that starts with a splice and a name with a leading `::` is respelled,
+/// as it is without the splice, and the splice stays. Before WP-1078 the front end had no
+/// answer for the name (`NoRecord`), and it was refused.
 #[test]
-fn wp904_known_limit_a_leading_separator_behind_a_splice_in_an_argument_is_refused() {
-    let _back_out = one_pass::back_out_by_compiler();
+fn wp904_a_leading_separator_behind_a_splice_in_an_argument_is_respelled() {
     let body = "#define ID(x) x\nint main() { ID(NAME) r{7}; return r.v + __LINE__; }";
     let site = [":: legacy::proj::Rec", ":: acme::proj::Rec"];
     moves(&case("argument-leading", body, site), ONE_PASS);
-    let held = case("", body, ["\\\n:: legacy::proj::Rec", ""]);
-    stays("argument-splice", &held);
+    let site = ["\\\n:: legacy::proj::Rec", "\\\n:: acme::proj::Rec"];
+    let case = case("argument-splice", body, site);
+    moves(&case, ONE_PASS);
+    is_published_as(&case, &case.source.replace("legacy", "acme"));
 }
 
-fn nothing_is_published(name: &str, written: &'static str) {
-    stays(name, &case("", CAST, [written, ""]));
-}
-
-fn stays(name: &str, case: &Case) {
-    let at = format!("name-gaps-{name}");
+/// The whole text of the image.
+fn is_published_as(case: &Case, tree: &str) {
+    let at = format!("name-gaps-{}-tree", case.name);
     let root = test_root(&at);
-    let (code, said, summary) = run(&root, &case.source, ONE_PASS, "c++17", &clang());
+    let (code, said, _) = run(&root, &case.source, ONE_PASS, "c++17", &clang());
     assert_eq!(code, 0, "{at}: {said}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}: {said}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-    assert_eq!(patch, "", "{at}: {said}");
+    assert_eq!(fs::read_to_string(published(&root)).unwrap(), tree, "{at}: {said}");
 }

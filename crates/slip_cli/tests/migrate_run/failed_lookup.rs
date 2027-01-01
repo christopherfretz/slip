@@ -13,11 +13,16 @@
 //! each family at C++17 and C++23 too. Programs with two `relocate` lines are
 //! not here, because a run takes one pair of names.
 use super::built::{gcc, with_linker};
+use super::emitted_images::{clang, gccs};
 use super::failed_lookup_programs::{
     self as programs, BY_OUTCOME, Program, ROW, UNRESOLVED, VERIFIED,
 };
-use super::lost_calls::{one_pass_changes_the_value_with_gcc, one_pass_refuses};
+use super::lost_calls::{
+    one_pass_changes_the_value_with_gcc, one_pass_refuses, one_pass_releases_what_gcc_changes,
+};
+use super::one_pass::by_compiler;
 use super::one_pass_lists::{List, list_of, one_pass_in};
+use super::unplaced_ends::{published_right, released};
 use super::wp438_judge::{run_text, run_with_standard};
 use super::wp463_ladders::report;
 use super::wp584_compilers::{code_at, published};
@@ -133,7 +138,8 @@ fn a_function_declared_behind_the_use_is_not_published_however_it_is_declared() 
 }
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50. The one pass
-/// publishes the two with a constraint, which the next test has, and no other.
+/// publishes the two with a constraint, which the next test has. By the digest it
+/// publishes the others too (`limit_other_compiler_wp1104_…`), and by the compiled code none.
 ///
 /// one pass publishes: see WP-1070. Those two are why this test keeps `--back-out`.
 #[test]
@@ -142,6 +148,7 @@ fn a_function_behind_a_failed_operand_is_not_published() {
     let back_out = back_out::back_out();
     check("operand", &programs);
     drop(back_out);
+    let _judge = by_compiler();
     programs.retain(|p| p.said != UNRESOLVED);
     assert_eq!(programs.len(), 14);
     let others = ["c++17", "c++23"].map(|standard| (standard, &programs[0]));
@@ -172,9 +179,32 @@ fn limit_other_compiler_a_function_behind_a_failed_operand_of_a_constraint_is_pu
     }
 }
 
-/// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50.
+/// A stated limit of the one pass (`spec/landed/migrate/WP-1104.md` §3), for the other 14:
+/// 7 before and after with Clang, and 50 after with GCC 13 and GCC 14. The row of the match
+/// has no known place, and the digest is equal.
+#[test]
+fn limit_other_compiler_wp1104_a_function_behind_a_failed_operand_is_published() {
+    let mut programs = programs::behind_a_failed_operand();
+    programs.retain(|p| p.said != UNRESOLVED);
+    assert_eq!(programs.len(), 14);
+    released_for_gcc("operand", &programs);
+}
+
+/// Each program at C++20, and the first at C++17 and C++23 too.
+fn released_for_gcc(family: &str, programs: &[Program]) {
+    for (n, p) in programs.iter().enumerate() {
+        let standards: &[_] = if n == 0 { &["c++17", "c++20", "c++23"] } else { &["c++20"] };
+        let tag = format!("failed-lookup-{family}-{}", p.name);
+        let main = p.main.replace("HEADER", "dep/dep.h");
+        one_pass_releases_what_gcc_changes(&tag, standards, &p.dep, &main);
+    }
+}
+
+/// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50. By the digest the one pass
+/// publishes them (the next test).
 #[test]
 fn an_operator_of_the_destination_beside_a_built_in_one_is_not_published() {
+    let _judge = by_compiler();
     // Each operator has a line of its own, and its check is on the next one.
     let lines = |first: usize, last: usize| -> Vec<_> {
         let lines = (first..=last).step_by(2);
@@ -189,9 +219,20 @@ fn an_operator_of_the_destination_beside_a_built_in_one_is_not_published() {
     check_lists("operators", &programs, &causes, &["c++17", "c++23"]);
 }
 
+/// A stated limit of the one pass (`spec/landed/migrate/WP-1104.md` §3): 7 before and after
+/// with Clang, and 50 after with GCC 13 and GCC 14, which look the operator up.
+#[test]
+fn limit_other_compiler_wp1104_an_operator_beside_a_built_in_one_is_published() {
+    released_for_gcc("operators", &programs::built_in_operators(false));
+}
+
 /// Every compiler would go from 7 to 50. A run stops with `fold_error` at a
 /// lookup whose routes are not complete, with or without the destination in the
 /// dependency, so only verify can show the row of those.
+///
+/// `complete` stays refused by the digest: only the image defines the friend. Of
+/// `complete_order` the digest is equal, and the compiled code is what refuses it here
+/// (`limit_wp1104_…`).
 #[test]
 fn a_lookup_that_many_directives_lead_to_is_not_published() {
     let mut programs = programs::many_routes();
@@ -201,10 +242,60 @@ fn a_lookup_that_many_directives_lead_to_is_not_published() {
         "DerivedIndeterminate dep/dep.h:21",
         "DerivedOnlyPost dep/dep.h:16",
         "SideEffectUnplaced dep/dep.h:17",
+        "digest_different dep/dep.h:16",
     ];
-    let causes =
-        [("complete", complete), ("complete_order", &["DerivedIndeterminate dep/dep.h:22"])];
-    check_lists("routes", &programs, &causes, &["c++17", "c++23"]);
+    let others = &["c++17", "c++23"];
+    check_lists("routes", &programs[..1], &[("complete", complete)], others);
+    let _judge = by_compiler();
+    let causes: &[_] = &["DerivedIndeterminate dep/dep.h:22"];
+    check_lists("routes", &programs[1..], &[("complete_order", causes)], others);
+}
+
+/// KNOWN WRONG, a stated limit (`spec/landed/migrate/WP-1104.md` §3): the program goes from 7
+/// to 50 with every compiler that links it. The candidate that the lookup finds after the move
+/// completes `W<int>`, so `St<int>::v` is instantiated before `St<long>::v`, and it is the first
+/// in the section `tab`. The digest is equal: it does not see the order of a `const` variable
+/// that only an array bound asks for. The compiled code shows it. GCC 13 does not link the
+/// program, as it does not put the variables into the section.
+#[test]
+fn limit_wp1104_the_order_of_instantiated_definitions_in_a_section_is_not_compared() {
+    let mut programs = programs::many_routes();
+    programs.retain(|p| p.name == "complete_order");
+    let [p] = &programs[..] else { panic!("{programs:?}") };
+    assert_eq!((p.clang, p.gcc), ([7, 50], [7, 50]));
+    let main = p.main.replace("HEADER", "dep/dep.h");
+    let dep = [("dep/dep.h", &*p.dep)];
+    for standard in ["c++17", "c++20", "c++23"] {
+        for judge in ["only", "first"] {
+            let options = ["--judged-control", "--outcome-digest", judge];
+            let at = format!("failed-lookup-order-{judge}-{standard}");
+            let root = test_root(&at);
+            let (code, said) = run_text(&root, "40", &main, "", &dep, (&options, standard), |_| {});
+            assert_eq!(code, 0, "{at}: {said}");
+            assert!(said.contains(" 1 decided_by_digest,"), "{at}: {said}");
+            released(&at, &root);
+            let image = published(&root);
+            let gccs = gccs("the order in a section").into_iter().filter(|c| c.name != "gcc-13");
+            for compiler in [clang()].into_iter().chain(gccs) {
+                let files = [&root.join("src/m.cpp"), &image];
+                let codes = files.map(|file| code_at(standard, &root, (compiler.build)(), file));
+                assert_eq!(codes, [Some(7), Some(50)], "{at}: {}", compiler.name);
+            }
+            // The same run that also compares what the compiler makes.
+            let at = format!("{at}-cross-check");
+            let root = test_root(&at);
+            let options = one_pass_in(&root, &["--cross-check-compiled"]);
+            let options: Vec<_> = options
+                .iter()
+                .map(|option| if option == "only" { judge } else { option.as_str() })
+                .collect();
+            let ended = run_text(&root, "40", &main, "", &dep, (&options, standard), |_| {});
+            let list = list_of(&root, &ended);
+            assert_eq!(list.causes, ["digest_disagrees"], "{at}");
+            let [said] = &list.said[..] else { panic!("{at}: {list:?}") };
+            assert!(said.contains("another place in the section `tab`"), "{at}: {said}");
+        }
+    }
 }
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50, and to 9 where
@@ -234,7 +325,7 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
 ///
 /// The other 9 are not published since Kiln WP-5745: an operand behind the one
 /// that failed has no account any more. That refuses right images too
-/// (`wp907_known_loss_an_unrelated_function_in_the_destination`).
+/// (`wp1104_an_unrelated_function_in_the_destination_is_no_loss`).
 ///
 /// one pass publishes: see WP-1070. Of the 9 it publishes
 /// `later_alias` and `later_class`.
@@ -318,14 +409,25 @@ fn wp802_an_unrelated_function_and_a_later_class_are_published() {
 }
 
 /// The code of this program has no moved name, and the row that differs is a
-/// `derived_changed` one: it may stand for another choice in an instantiation, so
-/// the reader stays refused though its code is equal (WP-907 §1 rule 1).
+/// `derived_changed` one. The compiled code cannot say that it stands for no other choice,
+/// so that judge refuses the reader (WP-907 §1 rule 1). The digest is equal.
 #[test]
-fn wp907_known_loss_an_unrelated_function_in_the_destination() {
+fn wp1104_an_unrelated_function_in_the_destination_is_no_loss() {
     let causes = &["DerivedChanged dep/dep.h:8"];
     unrelated_function("alias", causes, |at, p, standard| {
-        let list = list(at, p, standard);
-        // The digest is equal: no item is its own.
+        let root = test_root(at);
+        let main = p.main.replace("HEADER", "dep/dep.h");
+        let dep = [("dep/dep.h", &*p.dep)];
+        run_with_standard(&root, "40", &main, "", &dep, &ONE_PASS, standard);
+        let patch = [
+            "-namespace legacy { struct E { int v; }; }",
+            "-constexpr int x = X<legacy::E>::v;",
+            "+namespace acme { struct E { int v; }; }",
+            "+constexpr int x = X<acme::E>::v;",
+        ];
+        published_right((at, &root), standard, "m.cpp", &patch, 7);
+        let _judge = by_compiler();
+        let list = list(&format!("{at}-by-compiler"), p, standard);
         assert_eq!(list.causes, causes, "{at}");
         assert_eq!(list.said, ["DerivedChanged: bindings in alias al<legacy::E>"], "{at}");
     });
@@ -336,8 +438,8 @@ fn wp907_known_loss_an_unrelated_function_in_the_destination() {
 #[test]
 fn a_trial_with_a_side_effect_is_not_published() {
     let causes: [(_, &[_]); 2] = [
-        ("ordinary_lookup_start", &["DerivedOnlyPost dep/dep.h:2"]),
-        ("source_start", &["DerivedOnlyPre dep/dep.h:2"]),
+        ("ordinary_lookup_start", &["DerivedOnlyPost dep/dep.h:2", "digest_different dep/dep.h:2"]),
+        ("source_start", &["DerivedOnlyPre dep/dep.h:2", "digest_different dep/dep.h:2"]),
     ];
     check_lists("trial", &programs::a_trial_with_a_side_effect(), &causes, &[]);
 }

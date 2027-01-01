@@ -2,6 +2,7 @@
 //! not written, and where the two modes end differently beside one. The
 //! differences are STATED LIMITS: each mode publishes a right image or none.
 use super::built::gcc;
+use super::one_pass::by_compiler;
 use super::refused_openings::{ENGINE, End, FN, Files, LADDERS, MASK, Ran, STANDARDS, header, run};
 use super::wp630_known_base::both_gcc;
 use super::wp636_stays::stays;
@@ -242,6 +243,8 @@ class D0 { friend struct T0; public: int d = 0; };\nstruct D1 : T1 { int e = 1; 
 /// seven of them classes that have nothing to do with `Mask`.
 #[test]
 fn limit_a_concept_over_a_class_that_stays_ends_the_ladders() {
+    // With the digest as judge `--back-out` moves one more: see WP-1063.
+    let _judge = by_compiler();
     let _back_out = back_out::back_out();
     let each = |text: fn(usize) -> String| (0..6).map(text).collect::<String>();
     let types = each(|i| format!("struct T{i} {{ int a = {i}; }};\n"));

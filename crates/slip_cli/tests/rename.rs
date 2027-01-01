@@ -348,12 +348,15 @@ fn s10_rename_changes_nothing_but_the_store() {
     assert_eq!(t.top(), top);
 }
 
-// §8.1, §10.5: a use in a macro body is refused: status 1, a `refusal`
+// §8.1, §10.5: a declaration in a macro body is refused: status 1, a `refusal`
 // line, no `overlay` line, state `refused`; nothing written.
 #[test]
 fn s8_1_a_refused_run() {
     let t = Tree::three_files("refused");
-    t.write("src/b.cpp", "#include \"h.h\"\n#define CALL(x) f(x)\nint g() { return CALL(2); }\n");
+    t.write(
+        "src/b.cpp",
+        "#include \"h.h\"\n#define DECL int f(int)\nDECL;\nint g() { return f(2); }\n",
+    );
     let plan = t.plan("store");
     let before = t.snapshot();
     let out = rename(&t, &plan, &["--write"]);
@@ -1177,7 +1180,10 @@ fn s8_4_residue_does_not_depend_on_the_threads() {
 #[test]
 fn s10_2_check_of_a_refused_set_with_declared() {
     let t = Tree::three_files("refused-declared");
-    t.write("src/b.cpp", "#include \"h.h\"\n#define CALL(x) f(x)\nint g() { return CALL(2); }\n");
+    t.write(
+        "src/b.cpp",
+        "#include \"h.h\"\n#define DECL int f(int)\nDECL;\nint g() { return f(2); }\n",
+    );
     let plan = t.plan("store");
     let out = rename(&t, &plan, &[]);
     assert_eq!(out.value("state"), Some("refused"), "{out:?}");
@@ -1494,12 +1500,14 @@ fn map_shards(t: &Tree, plan: &str) -> usize {
 /// observers (a job at a time, in plan order), interrupted once two have
 /// their shards and the third's job blocks on a fifo: that job is
 /// cancelled, the fourth never starts. Every unit calls `f` through
-/// `call` (`f(x)`, or a macro that makes the edit set refused). The tree,
+/// `call` (`f(x)`, or `CALL(x)`, whose header declares `f` in a macro's
+/// body too, which makes the edit set refused). The tree,
 /// the plan's id and the main files in plan order.
 fn interrupted_map(name: &str, call: &str) -> (Tree, String, Vec<String>) {
     use std::os::unix::process::ExitStatusExt as _;
     let t = Tree::new(name);
-    let define = if call.starts_with("CALL") { "#define CALL(x) f(x)\n" } else { "" };
+    let refused = "#define DECL int f(int)\nDECL;\n#define CALL(x) f(x)\n";
+    let define = if call.starts_with("CALL") { refused } else { "" };
     t.write("src/h.h", &format!("#pragma once\nint f(int);\n{define}"));
     let units = ["src/a.cpp", "src/b.cpp", "src/c.cpp", "src/d.cpp"];
     for (k, u) in units.iter().enumerate() {
@@ -3735,3 +3743,18 @@ mod wp1065;
 
 #[path = "rename/wp1066.rs"]
 mod wp1066;
+
+#[path = "rename/wp1079.rs"]
+mod wp1079;
+
+#[path = "rename/wp1081.rs"]
+mod wp1081;
+
+#[path = "rename/wp1101.rs"]
+mod wp1101;
+
+#[path = "rename/wp1102.rs"]
+mod wp1102;
+
+#[path = "rename/wp1103.rs"]
+mod wp1103;

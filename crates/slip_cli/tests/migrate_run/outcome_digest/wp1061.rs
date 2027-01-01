@@ -3,11 +3,11 @@
 //! and in an instantiation a temporary that a reference extends has its destructor.
 use super::super::emitted_images::gccs;
 use super::super::equal_undecided::value;
-use super::wp982::{Run, items, published};
+use super::wp982::{Run, published, refused_beside};
 use super::*;
 
 /// Clang at C++17 and each GCC that is there at gnu++23.
-fn compilers(test: &str) -> Vec<(Compiler, &'static str)> {
+pub(super) fn compilers(test: &str) -> Vec<(Compiler, &'static str)> {
     let gccs = gccs(test).into_iter().map(|gcc| (gcc, "gnu++23"));
     std::iter::once((clang(), "c++17")).chain(gccs).collect()
 }
@@ -126,11 +126,13 @@ int main() { legacy::use<int>(); return gone - 1; }\n";
     {
         let ended = run.by(&compiler, standard, &ONLY);
         let at = format!("{} at {standard}: {}", compiler.name, ended.out);
-        assert_eq!(items(&ended), [["proof", "Changed"], ["proof", "DerivedChanged"]], "{at}");
+        refused_beside(&ended, &ONLY, &["Changed", "DerivedChanged"]);
         for item in rows(ended.conflicts.as_ref().unwrap(), "items") {
             let reader = get_str(get_field(item, "readers").unwrap(), "witness").unwrap();
             assert!(reader.ends_with("/src/m.cpp"), "{at}: {item:?}");
-            assert!(get_str(item, "message").unwrap().contains("legacy::use"), "{at}: {item:?}");
+            for record in records(item) {
+                assert!(get_str(record, "entity").unwrap().contains("legacy::use"), "{at}");
+            }
         }
         assert_eq!(ended.table("refused", "different"), 1, "{at}");
         // The image that is refused builds, and returns something else.

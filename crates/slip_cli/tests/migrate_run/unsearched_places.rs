@@ -4,7 +4,8 @@
 //! (WP-1006).
 
 use super::emitted_images::{Compiler, clang, gccs};
-use super::equal_undecided::{Case, ENGINE, LADDERS, moved, value};
+use super::equal_undecided::{Case, LADDERS, moved, value};
+use super::one_pass::ONE_PASS;
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -33,7 +34,7 @@ fn each(mut check: impl FnMut(&Compiler, &str)) {
 fn published(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
     let case = Case::new(tag, files);
     each(|compiler, standard| {
-        let ran = case.run(compiler, standard, &[&[ENGINE], more].concat());
+        let ran = case.run(compiler, standard, &[ONE_PASS, more].concat());
         moved(&ran, compiler, standard, [7, 7]);
     });
 }
@@ -42,7 +43,7 @@ fn published(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
 fn refused(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
     let case = Case::new(tag, files);
     each(|compiler, standard| {
-        let options = [&[ENGINE], more].concat();
+        let options = [ONE_PASS, more].concat();
         let (code, said, ran) = case.run_beside(compiler, standard, &options, "\"-c\"", &[]);
         assert_eq!(value(compiler, standard, &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
         assert_eq!(code, 1, "{}: {said}", ran.at);
@@ -334,7 +335,7 @@ int main() {{ return touch(legacy::Log{{}}, man); }}
         let case =
             Case::new(&format!("unsearched-image-{tag}"), &[("dep/lib.h", dep), ("m.cpp", &main)]);
         each(|compiler, standard| {
-            let (code, said, ran) = case.run_beside(compiler, standard, &[ENGINE], "\"-c\"", &[]);
+            let (code, said, ran) = case.run_beside(compiler, standard, ONE_PASS, "\"-c\"", &[]);
             assert_eq!(code, 0, "{}: {said}", ran.at);
             assert_eq!(get_str(&ran.summary, "stop_reason"), Some("base_verified"), "{}", ran.at);
             assert_eq!(ran.patch, "", "{}", ran.at);
@@ -400,7 +401,7 @@ fn wp905_a_closure_type_behind_an_alias_stops_the_run() {
         let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
         let case = Case::new(&format!("closure-{tag}"), &files);
         for compiler in &compilers() {
-            for options in [&[LADDERS][..], &[ENGINE]] {
+            for options in [&[LADDERS][..], ONE_PASS] {
                 let (code, said, ran) = case.run_beside(compiler, "c++20", options, "\"-c\"", &[]);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 assert_eq!(code, 1, "{}: {said}", ran.at);
@@ -455,7 +456,7 @@ namespace legacy {{ inline int other() {{ return 0; }} }}
         );
         let case = Case::new(&format!("lambda-{tag}"), &[("dep/lib.h", &dep), ("m.cpp", &main)]);
         for compiler in &compilers() {
-            let (code, said, ran) = case.run_beside(compiler, "c++20", &ONE_PASS, "\"-c\"", &[]);
+            let (code, said, ran) = case.run_beside(compiler, "c++20", ONE_PASS, "\"-c\"", &[]);
             if tag == "asked" {
                 moved(&ran, compiler, "c++20", [7, 7]);
                 continue;

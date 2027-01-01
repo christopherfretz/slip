@@ -4,6 +4,7 @@ use super::super::emitted_images::{compiled_by, gccs};
 use super::super::equal_undecided::value;
 use super::super::wp438_judge::run_text;
 use super::super::wp463_ladders;
+use super::wp982::{explained, refused_beside};
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
@@ -146,9 +147,10 @@ fn kinds(of: &[&str]) -> Vec<String> {
     kinds
 }
 
+/// The kinds of the items, and beside those of the digest the kinds of their records.
 fn listed_kinds(ended: &Ended) -> Vec<String> {
     let mut kinds = Vec::new();
-    for [class, kind] in items(ended) {
+    for [class, kind] in explained(ended) {
         assert_eq!(class, "proof", "{}", ended.out);
         kinds.push(kind.to_owned());
     }
@@ -350,7 +352,7 @@ int other() { return legacy::say(); }\n";
     for mode in MODES {
         let run = Run::new("two", STANDARD, &dep, MESSAGE);
         let ended = run.beside(of_clang, &mode, &[("other.cpp", other)]);
-        assert_eq!(listed_kinds(&ended), ["Changed"], "{}", ended.out);
+        refused_beside(&ended, &mode, &["Changed"]);
         let list = ended.conflicts.as_ref().unwrap();
         let [item] = rows(list, "items") else { panic!("{list:?}") };
         let witness = get_str(get_field(item, "readers").unwrap(), "witness").unwrap();

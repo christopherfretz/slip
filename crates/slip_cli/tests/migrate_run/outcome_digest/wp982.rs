@@ -77,6 +77,26 @@ pub(super) fn items(ended: &Ended) -> Vec<[&str; 2]> {
     items
 }
 
+/// [`items`], and beside those of the digest each kind of the records in them (WP-1084).
+pub(super) fn explained(ended: &Ended) -> Vec<[&str; 2]> {
+    let mut all = items(ended);
+    let listed = rows(ended.conflicts.as_ref().unwrap(), "items").iter();
+    all.extend(listed.flat_map(record_kinds).map(|kind| ["proof", kind]));
+    all.sort_unstable();
+    all
+}
+
+/// The records refuse a reader for `kinds`, and so does the digest. Where it is the judge the
+/// one item is its own, with the records in it (WP-1084).
+pub(super) fn refused_beside(ended: &Ended, mode: &[&str], kinds: &[&'static str]) {
+    let digest = mode.contains(&"only").then_some(["proof", "digest_different"]);
+    let mut all: Vec<_> = kinds.iter().map(|kind| ["proof", *kind]).collect();
+    assert_eq!(items(ended), digest.map_or_else(|| all.clone(), |of| vec![of]), "{}", ended.out);
+    all.extend(digest);
+    all.sort_unstable();
+    assert_eq!(explained(ended), all, "{}", ended.out);
+}
+
 /// Readers and rows of a field of the summary, with the main file, the name and the file of
 /// each row.
 pub(super) fn told<'a>(ended: &'a Ended, key: &str) -> ([u64; 2], Vec<[&'a str; 3]>) {
@@ -176,7 +196,7 @@ constexpr int len(const char *s) { int n = 0; while (s[n]) ++n; return n; }
             for mode in MODES {
                 let program = Run { tag, dep: macros, main: &main, policy: "", more: &[] };
                 let ended = program.run(standard, mode);
-                let items = items(&ended);
+                let items = explained(&ended);
                 for item in wanted {
                     assert!(items.contains(item), "{tag}: {items:?}");
                 }
@@ -259,7 +279,7 @@ namespace legacy { struct U { int n; }; int other() { return SIZE(legacy::U); } 
     for standard in STANDARDS {
         for mode in MODES {
             let ended = program.run(standard, mode);
-            assert_eq!(items(&ended), [["proof", "Changed"]], "{}", ended.out);
+            refused_beside(&ended, mode, &["Changed"]);
             let list = ended.conflicts.as_ref().unwrap();
             let readers = get_field(&rows(list, "items")[0], "readers").unwrap();
             assert!(get_str(readers, "witness").unwrap().ends_with("n.cpp"), "{readers:?}");

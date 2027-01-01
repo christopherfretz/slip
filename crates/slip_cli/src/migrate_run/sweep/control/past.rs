@@ -5,6 +5,7 @@
 use super::conflicts;
 use super::*;
 use std::cmp::Reverse;
+use std::path::{Path, PathBuf};
 
 /// What moves in each collision of declarations of a list, by the item's id.
 pub(super) type Collisions = BTreeMap<String, BTreeSet<Digest>>;
@@ -29,10 +30,12 @@ pub(in super::super::super) struct LookPast {
     refused: Option<String>,
 }
 
-fn order(item: &Value) -> (u64, Reverse<u64>) {
+/// What drags others stays first, as the list has it (WP-1068).
+fn order(item: &Value) -> (bool, u64, Reverse<u64>) {
     let count = item.get("readers").and_then(|r| r.get("count")).and_then(Value::as_u64);
     let order = item.get("order").and_then(Value::as_u64).unwrap_or_default();
-    (order, Reverse(count.unwrap_or_default()))
+    let other = word(item, "kind") != conflicts::SPREADS;
+    (other, order, Reverse(count.unwrap_or_default()))
 }
 
 fn word<'a>(item: &'a Value, key: &str) -> &'a str {
@@ -98,10 +101,9 @@ impl LookPast {
         }
     }
 
-    /// Write what is known now. A later plan can end without an image, and then
-    /// this is the list of the run.
-    fn write(&mut self, dir: &std::path::Path, basis: &Basis<'_>) -> Result<()> {
-        let Some(list) = &mut self.list else { return Ok(()) };
+    /// Fill in the header of the list with what is known now.
+    fn complete(&mut self) -> Option<&Value> {
+        let list = self.list.as_mut()?;
         let mut items = take_items(list);
         for item in &mut items {
             if self.past.contains(word(item, "id")) {
@@ -117,9 +119,41 @@ impl LookPast {
         header.extend(self.refused.clone().map(|why| ("refused", Value::Str(why))));
         set(list, "look_past", json_obj(header));
         set(list, "tool_gaps", self.steps.gaps());
+        Some(list)
+    }
+
+    /// Write what is known now. A later plan can end without an image, and then
+    /// this is the list of the run.
+    fn write(&mut self, dir: &Path, basis: &Basis<'_>) -> Result<()> {
+        self.complete();
+        let Some(list) = &self.list else { return Ok(()) };
         self.written = Some(conflicts::write(dir, list, &self.steps, basis)?);
         Ok(())
     }
+}
+
+/// WP-1091. Write the list of judgment `number` alone, and say where it is and how many items
+/// it has. It has the header of the list of a run, but for why the search stopped. `trial`: the
+/// image is of a batch that the search tries, and not the first one of a plan.
+pub(super) fn write_judgment(
+    dir: &Path,
+    number: u64,
+    trial: bool,
+    (list, _, steps): conflicts::Listed,
+) -> Result<(PathBuf, usize)> {
+    let mut only = LookPast::default();
+    only.add(list, steps);
+    only.complete();
+    let mut list = only.list.unwrap_or(Value::Null);
+    if let Value::Object(fields) = &mut list {
+        let of = [
+            (conflicts::OF_JUDGMENT.to_owned(), json_u64(number)),
+            ("trial".to_owned(), Value::Bool(trial)),
+            ("search".to_owned(), Value::Str("went_on".into())),
+        ];
+        fields.splice(1..1, of);
+    }
+    conflicts::write_list(dir, &conflicts::of_judgment(number), &list)
 }
 
 /// The step that makes the list is about its items.
@@ -183,5 +217,33 @@ impl Projection {
         }
         self.trace.past.write(dir, basis)?;
         Ok(again)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WP-1068: what a later plan adds comes after the stays that others follow, which keep
+    /// their own order.
+    #[test]
+    fn wp1068_a_later_plan_leaves_the_stays_that_others_follow_first() {
+        let item = |id: &str, kind: &str, readers: u64| {
+            json_obj(vec![
+                ("id", Value::Str(id.into())),
+                ("kind", Value::Str(kind.into())),
+                ("order", json_u64(1)),
+                ("readers", json_obj(vec![("count", json_u64(readers))])),
+            ])
+        };
+        let list = |items: Vec<Value>| json_obj(vec![("items", Value::Array(items))]);
+        let stays = [item("many", conflicts::SPREADS, 0), item("few", conflicts::SPREADS, 0)];
+        let first = [&stays[..], &[item("one", "sema_redefinition", 1)]].concat();
+        let mut past = LookPast::default();
+        past.add(list(first), conflicts::Steps::default());
+        past.add(list(vec![item("more", "sema_redefinition", 9)]), conflicts::Steps::default());
+        let items = take_items(past.list.as_mut().unwrap());
+        let ids: Vec<_> = items.iter().map(|item| word(item, "id")).collect();
+        assert_eq!(ids, ["many", "few", "more", "one"]);
     }
 }

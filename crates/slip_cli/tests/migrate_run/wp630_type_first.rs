@@ -1,5 +1,6 @@
 //! WP-630 (`docs/wp/WP-630.md`): a member access whose qualifier starts with, or ends
 //! in, an alias of a class or a class template. Every end is that of Kiln `93c1f65b6`.
+use super::one_pass::by_digest;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, first_rejected, run};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::stays;
@@ -57,6 +58,7 @@ fn moved(tag: &str, standard: &str, source: &str, dependency: &str) -> String {
 /// names. It needs no edit, and the class moves around it.
 #[test]
 fn wp630_a_bare_alias_of_a_class_moves_with_its_class() {
+    let _judge = by_digest();
     for (form, name) in [
         ("base", "AL"),
         ("base", "AT<int>"),
@@ -87,6 +89,7 @@ fn wp630_a_bare_alias_of_a_class_moves_with_its_class() {
 /// name. The moved class has to name the one that stays.
 #[test]
 fn wp630_a_bare_alias_that_stays_is_respelled() {
+    let _judge = by_digest();
     let dependency = format!("{DECLARED}{OTHER}");
     for (form, written) in [("known", "this->::legacy::AL::m()"), ("local", "l.::legacy::AL::m()")]
     {
@@ -107,6 +110,7 @@ fn wp630_a_bare_alias_that_stays_is_respelled() {
 /// from what the template's definition finds, and the judged image is right.
 #[test]
 fn wp630_a_qualified_alias_of_a_known_base_moves() {
+    let _judge = by_digest();
     for (form, object) in [("known", "this->"), ("local", "l.")] {
         let (class, result) = carrier(form, "legacy::", "AL");
         let source = format!("{DECLARED}{class}\nint main() {{ return {result}; }}\n");

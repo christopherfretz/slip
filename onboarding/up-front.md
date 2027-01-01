@@ -5,7 +5,7 @@ whole result. It then does one of two things. It publishes a patch in which ever
 or it publishes nothing and writes a list of causes. You resolve the causes with steps that Slip carries out or
 checks, and run again.
 
-Status: v0.16, 2026-12-31. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
+Status: v0.18, 2027-01-01. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
 of Step 1 was run as written on an open-source component that moves into a populated namespace (GCC 13,
 `-std=gnu++23`, `-DNDEBUG`). With 104 translation units it published with **no `stay` line**, after 4 renames
 by `slip rename`; with 168 it published with no `stay` line after the same renames and **one edit of the
@@ -115,6 +115,10 @@ After `conflicts`, `$OUT/rounds` holds four files:
 | `steps.proposed` | one proposed line for each root cause that has one |
 | `steps.next` | your steps file with the proposed lines added |
 
+Since v0.18 the folder also holds the list of each judgment, `conflicts.judgment-<k>.json` and `.txt`, written
+when that judgment ended. They are what a stopped run leaves; after a run that ended by itself, `conflicts.txt`
+is the list to read.
+
 The next run removes these files first, so keep a copy of each round. A run that publishes leaves none of them.
 
 ```bash
@@ -186,6 +190,7 @@ That is a defect of the tool, and a step only works around it. One mislabel is k
 | `plan` | Slip could not plan one unit, for whatever reason (since v0.13; in v0.12 only `unit_unknown`). The rest was planned and judged, and nothing is published | no step lifts it: report (a defect), with the message. For `lookup_unknown` a hand edit of the named call does, see below |
 | `change/name_text` | nothing changes but strings that the compiler makes from a name | `waive-class name-text` |
 | `unattributed` | a reader is blocked, and Slip cannot name the place or the entity | report; often there is no step |
+| `stay` | (since v0.18) no reader is refused for it: one entity stays by a rule of the tool, and others that are tied to it stay with it (`stay_spreads`). These items come first, the one with most followers at the top | report the rule and the ties by count; a hand edit that lets the root move (define the member that is only declared, for example) frees its followers |
 
 The **kind** is one word for what was observed:
 
@@ -195,7 +200,7 @@ The **kind** is one word for what was observed:
 | `denotes_other` | a name denotes another entity after the move |
 | `ownership_…`, `split` | two entities became one, one became two, or Slip cannot tell which entity a declaration belongs to |
 | `Changed`, `Removed`, `Added`, `Derived…` | a compared result differs, disappeared or is new |
-| `Indeterminate`, `unverified`, `no_answer`, `no_verdict` | there is no decision |
+| `Indeterminate`, `unverified`, `no_answer`, `no_verdict` | there is no decision. Since v0.18 a reader without a verdict (`gap unattributed (no_verdict)`) no longer ends the search: the other readers are judged on, and nothing is published while one such reader is left. Run again, and report the item's words if it stays |
 | `digest_different` | the front end's digest of the result differs from that of the source |
 | `digest_unknown` | the front end could not digest the unit. **Report it first**, see "A gap is a defect of the tool" |
 | `opening_not_written` | Slip cannot write one of the namespace blocks of an entity (limit 13) |
@@ -203,8 +208,18 @@ The **kind** is one word for what was observed:
 | `lookup_unknown`, `ordinary_lookup_unknown` | class `plan` (new in v0.13): Slip cannot say what a lookup finds, or what its result depends on. The place is the call or the name, if the refusal has one |
 | `extract_refused` | class `plan` (new in v0.13): a refusal without a word of its own |
 | `name_text` | a string that the compiler makes from a name changes (limit 6) |
+| `stay_spreads` | class `stay` (since v0.18): see the class |
+| `place_read_two_ways` | (since v0.18) one place in a shared file, such as an entry of a list file, is read by two sources that need two texts there: one needs the new qualified name, another declares, pastes or finds a local name. The item names both readers' texts. A hand edit of the macro or of the entry is the way |
 | `digest_disagrees`, `cross_check_…` | only with the cross-check of Step 4: the build compiler's code differs, it failed, or it gave no usable answer |
 | `compiled`, `compiled/…` | only without `--outcome-digest only`: the build compiler emits other code, rejects the result, or was not able to compare |
+
+**One cause, one item (since v0.18).** Under the digest each cause is one item that holds every reader of
+that cause: `gap proof (digest_unknown)` for each reason, `gap proof (digest_different)` for each first
+differing row, with `readers: <n>` and the records' findings as `records:` lines. An item that no step
+helps says so: `step: none, a gap of the tool (<no verdict|front end|digest|spelling|proof>)`, and the head
+of the list counts them (`items without a step: <n> of <all>`). **Propose no `stay` for such an item**: it is
+a defect to report, with its count. The head also says why the search stopped (`why the search stopped: …`).
+The ids of items are new in v0.18: an id of an older list does not match.
 
 **An item of the class `plan`** has no step, and nothing is published while one is there. For `lookup_unknown`
 and `ordinary_lookup_unknown` the list says what lifts it: qualify the name at the item's place by hand, as in
@@ -530,6 +545,8 @@ first, with the kind of the item.
     readers / N rows`). A value that the compiler computes from such a text is no text: a `sizeof`, the bound
     of an array, a template argument. That reader is refused as `digest_different`. A program that reads its
     own stringized text at run time behaves otherwise after the move.
+    Listed are the texts that a compiled program holds. One that it does not hold (the message of a passing
+    `static_assert`, a text in a function that no unit emits) can change without a row.
 13. **A namespace block that Slip cannot write** (changed in v0.11). The entities that would have to stay for
     it no longer stay silently. Each such block is an item of the class `spelling` with the kind
     `opening_not_written` and the label `gap`, with a `stay` line for each of these entities, and **nothing is
@@ -662,8 +679,10 @@ cost is per unit and differs by a factor of ten between units. So start with a s
 that build one library and its tests, with the rest read-only, take its time per unit, and then choose the
 size of the next.
 
-**A pass that is stopped leaves no list.** The list is written when the pass ends. Since v0.14 a stopped pass
-does leave `rounds/run.log`, whose last line is `slip: interrupted in [<step>] after <s> s`, and
+**A pass that is stopped leaves no final list.** The final list is written when the pass ends. Since v0.18
+each judgment that ended leaves its own list in `rounds/` (`conflicts.judgment-<k>.json`; see "If something
+fails"), so a pass stopped after its first judgment is no longer lost. Since v0.14 a stopped pass
+also leaves `rounds/run.log`, whose last line is `slip: interrupted in [<step>] after <s> s`, and
 `rounds/run-times.json` with the steps it had done: see "While it runs" in Step 1. (Before v0.14 the log was
 empty until the end, and progress showed only in the time stamps of the files under `$OUT/store/runs`.) Leave
 out `-j` on a machine where a job server sets the number of workers.
@@ -747,7 +766,9 @@ The lines that begin with `conflicts` are:
 |---|---|
 | `stop_reason` `fold_error` | a unit does not parse (`observer_errors`), or a `stay` line is bad: see Step 4. Anything else under that word is a defect: report the text of the `fold_error` with every name replaced. Since v0.13 a unit that parses and that Slip refuses to plan never ends here, whatever the reason: it is an item of the class `plan` |
 | the first line of the output is `plan gaps <n>: nothing can be published` | the list has items of the class `plan`. Report each message with every name replaced, and a minimized program. For `lookup_unknown`, qualify the named call by hand (Step 2). Resolve the rest of the list as usual: the readers were judged |
-| the pass was stopped, and there is no list | a list is written only when the pass ends. `rounds/run.log` ends in the step it was in, and `rounds/run-times.json` has the times of the steps: see "While it runs" in Step 1 |
+| the pass was stopped, and there is no list | the final list is written only when the pass ends. Since v0.18 every judgment that ended left its own list, `rounds/conflicts.judgment-<k>.json` and `.txt`: read the highest with `counts.py --conflicts`, and keep the lower ones ("What a stopped run leaves" in [after-first-verify.md](after-first-verify.md)). `rounds/run.log` ends in the step it was in, and `rounds/run-times.json` has the times of the steps: see "While it runs" in Step 1 |
+| every worker ends with exit 125, the log says `slip-mem-limit: … cannot modify limit`, then `fold_error` | the run was started under a hard limit of virtual memory (`ulimit -v`, or a limit the scheduler sets). Slip's workers set their own limit and cannot raise it above a hard one. Start the run without that limit, or with a soft one (`ulimit -S -v`); `--memory` is the bound to use |
+| `judged_control.stop` in the summary is `readers_worse` | new in v0.18. A round of several steps made readers worse that were accepted before, and the search ended there with its list (an older version went on for hours and left none). The list's head says which image it is of, and `got worse:` names the readers and the steps of the round that they read. Report those lines with every name replaced; resolve the list as usual |
 | a step says nothing new for minutes | its lines come every 30 s; a step of the top process has no count, only seconds. Look at `rounds/run.log` for the jobs that ended last and for `still running after` |
 | the log has lines with `read in this process` | a worker gave no answer and the run read that reader itself. The result stands; many such lines cost time: see "A whole code base: measure first" |
 | the log has lines with `not re-read` | the tool is older than v0.14: update, rebuild, and run again |

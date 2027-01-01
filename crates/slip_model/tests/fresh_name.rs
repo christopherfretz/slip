@@ -119,6 +119,7 @@ fn sample() -> FreshName {
         dropped_argument: 3,
         stringized: 4,
         pasted: 5,
+        feature_test: 6,
     }
 }
 
@@ -193,7 +194,15 @@ fn wp1005_section_72_round_trips_is_ignorable_and_ordered() {
     refused(vec![other.clone(), sample()], "not strictly ascending");
     refused(vec![sample(), sample()], "not strictly ascending");
     refused(vec![sample(), FreshName { keys: 2, ..other.clone() }], "of other keys");
-    refused(vec![sample(), FreshName { beside: 2, ..other }], "of other keys");
+    refused(vec![sample(), FreshName { beside: 2, ..other.clone() }], "of other keys");
+    // `others` fails only without keys, so both entries have none.
+    let stopped = |name: &str, f: FreshName| {
+        let others = FreshCondition::bare(FreshState::Fails, "why", name);
+        FreshName { keys: 0, beside: 0, others, ..f }
+    };
+    let one = stopped("table", sample());
+    with(vec![one.clone(), stopped("table", other.clone())]).validate().unwrap();
+    refused(vec![one, stopped("list", other)], "of other keys");
     refused(vec![FreshName { now: "f".to_owned(), ..sample() }], "not two names");
 }
 

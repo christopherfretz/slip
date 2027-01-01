@@ -1,6 +1,8 @@
 //! WP-903 (`docs/wp/WP-903.md`): what the value that Kiln records for every static variable
 //! (Kiln WP-5584) changes for a run.
 use super::emitted_images::{clang, compiled_by, gccs};
+use super::one_pass::by_digest;
+use super::unplaced_ends::published_right;
 use super::wp438_judge::run_switched;
 use super::wp584_compilers::code_at;
 use super::*;
@@ -13,14 +15,15 @@ const START: &str = "#define STR(x) (sizeof(x) ? #x : nullptr)\n\
     struct View { const char *t; int n; constexpr View(const char *s) : t(s), n(3) {} };\n\
     namespace legacy { inline int v = 7; }\n";
 
-/// A limit since the pin of WP-903. The value of a static variable that is not `constexpr` has
-/// a unit (`<value>`), which holds the bytes of a string. The rule for a stringized macro
-/// argument (`spec/verify.md` §4.4) accepts the changed string in the initializer and does not
-/// reach that unit. Nothing is published. At the pin before, each of these moved whole in
-/// both modes with a clang++ database: `namespace acme { inline int v = 7; }`, `STR(acme::v)`
-/// and `acme::v` in `main`. With a g++ database they moved `member` alone. That image is right: it differs in the text alone, which no program here reads.
+/// The value of a static variable that is not `constexpr` has a unit (`<value>`), which holds
+/// the bytes of a string. The rule for a stringized macro argument (`spec/verify.md` §4.4)
+/// accepts the changed string in the initializer and does not reach that unit. So the site
+/// ladders publish nothing, a known loss since the pin of WP-903. The one pass publishes:
+/// the digest is equal but for the text, which no program here reads, and the unit has no
+/// known place (`spec/landed/migrate/WP-1104.md`).
 #[test]
-fn wp903_known_loss_a_stringized_name_in_a_static_value_is_refused() {
+fn wp1104_a_stringized_name_in_a_static_value_moves_in_the_one_pass() {
+    let _judge = by_digest();
     let databases: Vec<_> =
         gccs("a stringized name in a static value").into_iter().chain([clang()]).collect();
     for (name, declaration, read) in [
@@ -47,6 +50,17 @@ fn wp903_known_loss_a_stringized_name_in_a_static_value_is_refused() {
                         |db| compiled_by(db, database.path.to_str().unwrap()),
                         None,
                     );
+                    if mode == "--judged-control" {
+                        let moved = |sign, name| {
+                            let lines = program.lines().filter(|line| line.contains("legacy"));
+                            lines.map(move |line| format!("{sign}{}", line.replace("legacy", name)))
+                        };
+                        let patch: Vec<_> =
+                            moved("-", "legacy").chain(moved("+", "acme")).collect();
+                        let patch: Vec<_> = patch.iter().map(String::as_str).collect();
+                        published_right((&at, &root), standard, "m.cpp", &patch, 7);
+                        continue;
+                    }
                     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
                     assert_eq!(patch, "", "{at}: {said}");
                     // The one row that refuses it.

@@ -72,18 +72,6 @@ fn frame_main(extra: &str) -> String {
 
 const STAY_S: &str = "stay legacy::in::S\n";
 
-/// Runs a [`frame`] case whose lookup is held (kind 7): the hold pins `in`'s
-/// content-keyed directive (`unkeyed_unit`), the root refuses `stay_not_honoured` and is
-/// kept whole (WP-252 H-F), so nothing splits and DU-1 keeps the name. The image compiles
-/// with clang 19 and verifies.
-fn held_run(tag: &str, x: &str, extra: &str) -> Done {
-    let m = frame_main(extra);
-    let r = run(tag, &[("x.h", x), ("m.cpp", &m)], &one("m.cpp"), STAY_S);
-    assert!(hf_kept_whole(&r, "x.h"), "{tag}: {}", r.summary());
-    assert!(r.stays("legacy::M") && r.stays("legacy::N"), "{tag}: {}", r.summary());
-    r
-}
-
 /// Runs a [`frame`] case: converge, render, clang 19 pre and post, `slip verify`.
 fn frame_run(tag: &str, x: &str, extra: &str, policy: &str) -> Done {
     let m = frame_main(extra);
@@ -112,13 +100,13 @@ fn render_wp245_variable() {
 
 /// Probe "a call" (the silent b5 shape): `h(1)` found through `in`'s directive
 /// (`ext::h(int)`, 1); left as written in the staying `S` after the directive moved, it
-/// would find `::h(long)` (2) and the `static_assert` would fail. Verdict: held (kind 7
-/// `ord_udir`), the root kept whole ([`held_run`]); DU-1 keeps `h`.
+/// would find `::h(long)` (2) and the `static_assert` would fail. Until WP-1074 the call
+/// pinned the directive and kept the root whole. Now `M` and `N` move, and `h` gets R4.
 #[test]
 fn render_wp245_call_b5_shape() {
     let x = frame("", "", "using namespace ::ext;", "static constexpr int f() { return h(1); }");
-    let r = held_run("wp245_call", &x, "static_assert(legacy::in::S::f() == 1);");
-    assert_du(&r, "x.h", &[("h", "Keep")]);
+    let r = frame_run("wp245_call", &x, "static_assert(legacy::in::S::f() == 1);", STAY_S);
+    assert_du(&r, "x.h", &[("h", "R4 ::ext::h")]);
 }
 
 /// Probe "a namespace name" (the U1 "expected namespace name" shape): `deep` in
@@ -241,7 +229,9 @@ fn render_wp245_macro_written_user_splits() {
 
 /// Probe "spec rows": the dependent `h(t)` in a member template of the staying `S` has no
 /// main-table path; its specialisation's row has the path through `in`'s directive (the
-/// render reads it: one row). Verdict: held, kept whole ([`held_run`]); DU-1 keeps `h`.
+/// render reads it: one row). Until WP-1074 it pinned the directive and kept the root whole.
+/// Now the plan gives `h` R4. `slip verify` does not accept that for the dependent call, and
+/// a whole run writes no spelling for it: its judge refuses the image (`wp1074_what_only_a_pin_held_is_an_item`).
 #[test]
 fn render_wp245_spec_row() {
     let x = frame(
@@ -250,14 +240,18 @@ fn render_wp245_spec_row() {
         "using namespace ::ext;",
         "template <class T> static constexpr int g(T t) { return h(t); }",
     );
-    let r = held_run("wp245_spec_row", &x, "static_assert(legacy::in::S::g(1) == 1);");
-    assert_du(&r, "x.h", &[("h", "Keep")]);
+    let m = frame_main("static_assert(legacy::in::S::g(1) == 1);");
+    let r = converge("wp245_spec_row", &[("x.h", &x), ("m.cpp", &m)], &one("m.cpp"), STAY_S);
+    assert!(r.stays("legacy::in::S") && !r.stays("legacy::M"), "{}", r.summary());
+    assert_du(&r, "x.h", &[("h", "R4 ::ext::h")]);
 }
 
 /// Probe "an operator found through a path" (`written_ops`): `a + a` in the staying `S`
 /// finds `ext::operator+` only through `in`'s directive (ADL looks in `ext2`). An operator
 /// has no qualifier to write (were it split, `Split`: `directives::tests::outcomes`).
-/// Verdict: held (kind 7), kept whole ([`held_run`]); DU-1 keeps `+`.
+/// Until WP-1074 the use pinned the directive and kept the root whole. Now the directive
+/// moves with `M` and `N`, and the judge of a whole run refuses the image
+/// (`wp1074_what_only_a_pin_held_is_an_item`).
 #[test]
 fn render_wp245_operator_held() {
     let x = frame(
@@ -267,8 +261,10 @@ fn render_wp245_operator_held() {
         "using namespace ::ext;",
         "static int f() { ext2::W a{1}; return a + a; }",
     );
-    let r = held_run("wp245_operator", &x, "");
-    assert_du(&r, "x.h", &[("+", "Keep")]);
+    let m = frame_main("");
+    let r = converge("wp245_operator", &[("x.h", &x), ("m.cpp", &m)], &one("m.cpp"), STAY_S);
+    assert!(r.stays("legacy::in::S") && !r.stays("legacy::M"), "{}", r.summary());
+    assert_du(&r, "x.h", &[("+", "Split")]);
 }
 
 /// Probe "a `FailClosed` path" (kills M3, reading it as `Absent`): Kiln records no

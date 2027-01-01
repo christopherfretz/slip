@@ -4,7 +4,7 @@ use super::super::tests::{
     READER, at, measured, one_directive, projection, second_name, with_table,
 };
 use super::*;
-use crate::migrate_run::issues::tests::fold_with_movers;
+use crate::migrate_run::issues::tests::{fold_with_movers, track};
 use crate::migrate_run::judge::tests::with_basis;
 use crate::migrate_run::judge_sites::tests::mismatching_reader;
 use crate::migrate_run::second;
@@ -223,6 +223,17 @@ fn with<R>(
     p: &Projection,
     test: impl FnOnce(&Judged<'_>) -> R,
 ) -> R {
+    with_judge(false, m, table, p, test)
+}
+
+/// [`with`], where the digest is the judge if `digest_judges`.
+fn with_judge<R>(
+    digest_judges: bool,
+    m: &Measured,
+    table: &Physical,
+    p: &Projection,
+    test: impl FnOnce(&Judged<'_>) -> R,
+) -> R {
     let (image, movers) = (no_edits(), BTreeSet::from([MOVER, OTHER]));
     with_basis("wp945-judged", |basis| {
         test(&Judged {
@@ -239,6 +250,7 @@ fn with<R>(
             root: Root::default(),
             accepted: false,
             for_texts: &[],
+            digest_judges,
             spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
@@ -456,6 +468,55 @@ fn wp945_a_reason_without_a_reader_is_an_item() {
         // What an item of a reader names already is not said again.
         assert!(judged.others(&[item], false, false).is_empty());
     });
+}
+
+/// A place that waits for a reader without a verdict is no item of its own, also where that
+/// reader's item is one that hides nothing, as that of a plan gap.
+#[test]
+fn wp1083_a_place_that_waits_for_a_lost_reader_is_no_item() {
+    let mut p = projection();
+    p.checked_slots.insert(at(10), SiteAnswer::Unobserved);
+    let kinds = |m: &Measured| {
+        with(m, &Physical::default(), &p, |judged| {
+            let rows = judged.others(&[], false, false);
+            rows.into_iter().map(|row| row.kind).collect::<Vec<_>>()
+        })
+    };
+    let heard = measured(&p, &[], &[]);
+    assert_eq!(kinds(&heard), ["slot"]);
+    let lost = Measured { unheard: [at(10)].into(), ..measured(&p, &[], &[]) };
+    assert_eq!(kinds(&lost), ["not_publishable"]);
+}
+
+/// An item of no reader has no step only if every reader of its place is without a
+/// verdict, for either reason. What a reader says itself keeps its steps
+/// (`spec/landed/migrate/WP-1083.md` §1).
+#[test]
+fn wp1085_only_a_place_that_no_heard_reader_reads_has_no_step() {
+    const PLACE: &str = "/src/n.h";
+    let (missing, no_pre_image, heard) = (reader(1), reader(2), reader(3));
+    let mut m = nothing();
+    m.verdict.missing.insert(missing);
+    m.verdict.no_pre_image.insert(no_pre_image);
+    let unheard = |read_by: &[Digest], said_by: Option<Digest>| {
+        let mut row = Row::new(said_by, Class::Proof, "slot");
+        row.at = Some(At::Offset(PLACE.into(), 7));
+        let items = group(vec![row], &name);
+        let mut tracks: Vec<_> = read_by.iter().map(|id| track(*id, &[PLACE])).collect();
+        // It has its verdict and does not read the place.
+        tracks.push(track(reader(4), &["/src/other.cpp"]));
+        of(&m, &Physical::default(), |judged| {
+            let basis = &Basis { tracks: &tracks, ..*judged.basis };
+            let (root, refused, spaces) = (Root::default(), BTreeSet::new(), OnceCell::new());
+            Judged { refused, basis, root, spaces, ..*judged }.unheard(&items[0])
+        })
+    };
+    assert!(unheard(&[missing], None));
+    assert!(unheard(&[no_pre_image], None), "it has no image from before to compare with");
+    assert!(unheard(&[missing, no_pre_image], None));
+    assert!(!unheard(&[missing, heard], None), "one of the two saw the place");
+    assert!(!unheard(&[missing], Some(missing)), "a reader says this itself");
+    assert!(!unheard(&[], None), "the place is of no reader");
 }
 
 /// A split is about the unit that it splits.
@@ -755,6 +816,68 @@ fn wp1057_a_refusal_that_names_nothing_leaves_no_place() {
     assert_eq!(item.row.at, None, "{item:?}");
 }
 
+/// The `also differs:` lines of the one item of readers whose digests have these rows that
+/// differ, each a name and a file, and then one row that is not known.
+fn also_differs(readers: &[Vec<(String, String)>]) -> Vec<String> {
+    let row = |name: &str, file: &str, verdict| OutcomeRow {
+        file: file.into(),
+        verdict,
+        kind: RowKind::Function,
+        ..named(name, 7)
+    };
+    let mut m = nothing();
+    for (n, differ) in (1..).zip(readers) {
+        let differ = differ.iter().map(|(name, file)| row(name, file, RowVerdict::Different));
+        let rows = differ.chain([row("old::open", "/src/t.h", RowVerdict::Unknown)]).collect();
+        let said =
+            OutcomeDigest { unit: UnitVerdict::Different, rows, ..OutcomeDigest::unknown("") };
+        let mut refusal = Refusal::default();
+        refusal.digest = Digested::of(&said, false).beside();
+        m.verdict.emitted.insert(reader(n), refusal);
+    }
+    let refused = m.verdict.emitted.keys().copied().collect();
+    let item = with_judge(true, &m, &Physical::default(), &Projection::default(), |judged| {
+        let mut rows = Vec::new();
+        judged.under_digest(&refused, &mut rows).unwrap();
+        fields(judged, rows)
+    });
+    let lines = digest::lines(&item);
+    let also = lines.iter().filter_map(|line| line.strip_prefix("also differs: "));
+    also.map(|of| of.strip_prefix("function old::").unwrap_or(of).to_owned()).collect()
+}
+
+/// `spec/landed/migrate/WP-1092.md` §3: an item names ten of the entities that differ in
+/// its readers beside the first, and counts all. An entity of two readers is one, two of one
+/// name in two files are two, and a row that is not known does not differ.
+#[test]
+fn wp1092_an_item_names_ten_of_what_also_differs() {
+    let readers: Vec<_> = (1..=6)
+        .map(|n| {
+            let (own, more) = (format!("/src/{n}.cpp"), format!("old::more_{n}"));
+            let all = [
+                ("old::shared", "/src/t.h"),
+                ("old::twin", &own),
+                (&more, &own),
+                ("old::beside", "/src/t.h"),
+            ];
+            all.map(|(name, file)| (name.to_owned(), file.to_owned())).to_vec()
+        })
+        .collect();
+    let also = also_differs(&readers);
+    // `beside`, and two of each reader.
+    let first =
+        ["twin", "more_1", "beside", "twin", "more_2", "twin", "more_3", "twin", "more_4", "twin"];
+    assert_eq!(also, [&first[..], &["13 in all"]].concat());
+}
+
+/// §3, known limit. A digest keeps the first five rows, and what is in a later one is neither
+/// named nor counted.
+#[test]
+fn limit_wp1092_what_differs_in_the_sixth_row_is_not_named() {
+    let rows = (0..7).map(|n| (format!("old::f{n}"), "/src/t.h".to_owned())).collect();
+    assert_eq!(also_differs(&[rows]), ["f1", "f2", "f3", "f4", "4 in all"]);
+}
+
 /// The symbols are in neither the id nor the evidence of an item.
 #[test]
 fn wp968_the_symbols_change_no_id() {
@@ -1011,6 +1134,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 front_end: None,
                 accepted: false,
                 for_texts: &[],
+                digest_judges: false,
                 spaces: OnceCell::new(),
             };
             let causes = judged.causes(&[], Default::default()).unwrap();
@@ -1142,6 +1266,7 @@ fn with_refused<R>(
             front_end: None,
             accepted: false,
             for_texts: &[],
+            digest_judges: false,
             spaces: OnceCell::new(),
         };
         test(&judged, of.stop)
@@ -1172,7 +1297,7 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
                 Ok(())
             }
             Ok(Applied::Refused(..)) => Err("a cause has no line".into()),
-            Ok(Applied::Wrong(_, why)) => Err(why),
+            Ok(Applied::Wrong(_, why, _)) => Err(why),
             Err(other) => panic!("another failure: {other:?}"),
         }
     })
@@ -1262,7 +1387,7 @@ fn overruled(change: impl FnOnce(&mut Refused)) -> std::result::Result<Vec<Strin
                 (true, over)
             }
             Applied::Refused(_, over, _) => (false, over),
-            Applied::Wrong(_, why) => panic!("{why}"),
+            Applied::Wrong(_, why, _) => panic!("{why}"),
         };
         assert_eq!((published, over.accepted.len()), (over.is(READER), usize::from(published)));
         let rows = |rows: &BTreeSet<second::Refusing>| {
@@ -1363,7 +1488,7 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
                 assert!(over.refused.is_empty(), "{:?}", over.refused);
                 false
             }
-            Applied::Wrong(_, why) => panic!("{why}"),
+            Applied::Wrong(_, why, _) => panic!("{why}"),
         })
     };
     let spelled = Components::SPELLED_TEXT;
@@ -1416,7 +1541,7 @@ fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
         with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
             Applied::Accepted(waived, _) => waived.readers() == BTreeSet::from([READER]),
             Applied::Refused(_, _, by_rule) => !by_rule.is_empty(),
-            Applied::Wrong(_, why) => panic!("{why}"),
+            Applied::Wrong(_, why, _) => panic!("{why}"),
         })
     };
     assert!(accepted(emitted));
@@ -1548,7 +1673,7 @@ fn wp990_a_finding_beside_the_texts_is_overruled_and_told() {
                 assert!(by_rule.is_empty());
                 None
             }
-            Applied::Wrong(_, why) => panic!("{why}"),
+            Applied::Wrong(_, why, _) => panic!("{why}"),
         })
     };
     let finding = |m: &mut Measured| {

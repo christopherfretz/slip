@@ -11,7 +11,9 @@
 use super::built::{gcc, with_linker};
 use super::emitted_ends::{ORDER, refused};
 use super::emitted_images::{compiled_by, gccs};
+use super::one_pass::by_compiler;
 use super::one_pass_lists::{List, list_of, one_pass_in};
+use super::unplaced_ends::released;
 use super::wp438_judge::{run_configured, run_fixture, run_text, run_with_standard};
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
@@ -337,7 +339,7 @@ template <class X> int hook(X, long) { return 4; }
 int g() { return legacy::add(legacy::T{0}); }
 ";
     let extra = [("dep/dep.h", dep), ("b.cpp", other)];
-    let at_first: &[_] = &["Changed b.cpp:4", "DerivedChanged b.cpp:4"];
+    let at_first: &[_] = &["Changed b.cpp:4", "DerivedChanged b.cpp:4", "digest_different b.cpp:4"];
     let then: &[_] = &["DerivedChanged b.cpp:4", "digest_different b.cpp:5"];
     let steps = ["", "stay legacy::add\n", "stay legacy::add\nstay legacy::hook\n"];
     for standard in ["c++20", "c++23"] {
@@ -462,32 +464,63 @@ pub(super) fn one_pass_changes_the_value_with_gcc(
     main: &str,
     compiler: Option<&oracle::Subject>,
 ) {
-    let gccs = gccs(&format!("a limit of the one pass ({tag})"));
     for standard in ["c++20", "c++23"] {
         let at = format!("{tag}-one-pass-{standard}");
-        let root = test_root(&at);
-        let extra = [("dep/dep.h", dep)];
-        let summary = run_fixture(&root, "40", main, "", &extra, (&ONE_PASS, standard), |db| {
-            if let Some(compiler) = compiler {
-                compiled_by(db, compiler.path().to_str().unwrap());
-            }
-        });
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {summary:?}");
-        let said = fs::read_to_string(root.join("stdout")).unwrap();
-        let undecided = "1 reader(s): 1 decided by the records, 1 of them although a row \
-            stayed undecided; 0 accepted by the compiled comparison; 0 refused";
-        assert!(said.lines().any(|line| line == undecided), "{at}: {said}");
-        assert!(!said.contains("records overruled"), "{at}: {said}");
-        let image = published(&root);
-        let read = |file: &Path| fs::read_to_string(file).unwrap();
-        assert_eq!(read(&patched(&at, &root)), read(&image), "{at}: the patch");
-        for (file, by_gcc) in [(root.join("src/m.cpp"), 7), (image, 50)] {
-            let value = code_at(standard, &root, oracle::oracle().link(), &file);
-            assert_eq!(value, Some(7), "{at}, Clang");
-            for gcc in &gccs {
-                let value = code_at(standard, &root, (gcc.build)(), &file);
-                assert_eq!(value, Some(by_gcc), "{at}, {}", gcc.name);
-            }
+        one_pass_changes_it_at(&at, standard, dep, main, compiler);
+    }
+}
+
+/// The same at one standard. The result is the directory of the run.
+fn one_pass_changes_it_at(
+    at: &str,
+    standard: &str,
+    dep: &str,
+    main: &str,
+    compiler: Option<&oracle::Subject>,
+) -> case_scratch::Scratch {
+    let gccs = gccs(&format!("a limit of the one pass ({at})"));
+    let root = test_root(at);
+    let extra = [("dep/dep.h", dep)];
+    let summary = run_fixture(&root, "40", main, "", &extra, (&ONE_PASS, standard), |db| {
+        if let Some(compiler) = compiler {
+            compiled_by(db, compiler.path().to_str().unwrap());
+        }
+    });
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {summary:?}");
+    let said = fs::read_to_string(root.join("stdout")).unwrap();
+    let undecided = "1 reader(s): 1 decided by the records, 1 of them although a row \
+        stayed undecided; 0 accepted by the compiled comparison; 0 refused";
+    assert!(said.lines().any(|line| line == undecided), "{at}: {said}");
+    assert!(!said.contains("records overruled"), "{at}: {said}");
+    let image = published(&root);
+    let read = |file: &Path| fs::read_to_string(file).unwrap();
+    assert_eq!(read(&patched(at, &root)), read(&image), "{at}: the patch");
+    for (file, by_gcc) in [(root.join("src/m.cpp"), 7), (image, 50)] {
+        let value = code_at(standard, &root, oracle::oracle().link(), &file);
+        assert_eq!(value, Some(7), "{at}, Clang");
+        for gcc in &gccs {
+            let value = code_at(standard, &root, (gcc.build)(), &file);
+            assert_eq!(value, Some(by_gcc), "{at}, {}", gcc.name);
+        }
+    }
+    root
+}
+
+/// The same with a row that has no known place, which the run lists as released
+/// (`spec/landed/migrate/WP-1104.md` §3). The database names Clang, and then GCC 14.
+pub(super) fn one_pass_releases_what_gcc_changes(
+    tag: &str,
+    standards: &[&str],
+    dep: &str,
+    main: &str,
+) {
+    let gcc = gcc("a released row in a database of GCC");
+    for standard in standards {
+        for compiler in [None].into_iter().chain(gcc.as_ref().map(Some)) {
+            let by = compiler.map_or("", |_| "-by-gcc");
+            let at = format!("{tag}{by}-released-{standard}");
+            let root = one_pass_changes_it_at(&at, standard, dep, main, compiler);
+            released(&at, &root);
         }
     }
 }
@@ -644,11 +677,18 @@ int main() { return pf(); }
         // The one pass is first, so that its own row fails if it publishes.
         let at = format!("rejected-candidate-friend-one-pass-{standard}");
         let list = one_pass_list(&at, standard, main, &extra, "", None);
-        assert_eq!(list.causes, ["DerivedChanged m.cpp:4", "SideEffectUnplaced dep/dep.h:4"]);
+        let causes = [
+            "DerivedChanged m.cpp:4",
+            "SideEffectUnplaced dep/dep.h:4",
+            "digest_different m.cpp:4",
+        ];
+        assert_eq!(list.causes, causes);
         let mut said = list.said;
         said.sort_unstable();
         let friend = "SideEffectUnplaced: flag(Tag)::<injected_friend>";
-        assert_eq!(said, ["DerivedChanged: pf::<value>", friend], "{at}");
+        let digest = "the outcome digest is different: 1 live row(s) are not equal, first variable \
+                      `pf` different";
+        assert_eq!(said, ["DerivedChanged: pf::<value>", friend, digest], "{at}");
 
         let at = format!("rejected-candidate-friend-{standard}--site-ladders");
         let root = test_root(&at);
@@ -829,16 +869,8 @@ int *second = &St<int>::v;
 int main() { return n; }
 ";
 
-/// `foo` is no member, and g++ goes on into the arguments of the call: it
-/// completes `K<int>` there, which instantiates `St<int>::v` first. Clang 19 and
-/// the front end stop at `foo`, so no row says that something changed. Of the
-/// image g++ 13, 14 and 16.1 return 50, Clang 19 and 22 return 7. The site ladders
-/// ask the compiler of the database, Clang here: they publish the last, for which
-/// Clang's code is the same, and none of the others. So does the one pass, which the
-/// next test has.
-#[test]
-fn a_failed_member_call_that_gcc_goes_into_is_not_published() {
-    let gcc = gcc("the arguments of a failed member call");
+/// The programs of the two tests below: the name, the header and the main file.
+fn failed_member_calls() -> [(&'static str, String, &'static str); 4] {
     let main = "#include \"dep/dep.h\"
 namespace legacy { struct E : B { int v; }; }
 int asked = hit(legacy::E{});
@@ -862,12 +894,27 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
 "
         )
     };
-    for (name, dep, main) in [
+    [
         ("object", dep("static_cast<U &&>(u)", "K<int>"), main),
         ("reference", dep("static_cast<U &&>(u)", "K<int> &"), main),
         ("sizeof", dep("sizeof(*u)", "K<int> *"), main),
         ("pointer-to-member", TO_MEMBER.to_owned(), USES_TO_MEMBER),
-    ] {
+    ]
+}
+
+/// `foo` is no member, and g++ goes on into the arguments of the call: it
+/// completes `K<int>` there, which instantiates `St<int>::v` first. Clang 19 and
+/// the front end stop at `foo`, so no row says that something changed. Of the
+/// image g++ 13, 14 and 16.1 return 50, Clang 19 and 22 return 7. The site ladders
+/// ask the compiler of the database, Clang here: they publish the last, for which
+/// Clang's code is the same, and none of the others. So does the one pass that the
+/// compiled code judges. By the digest it publishes all four (the next two tests).
+#[test]
+fn a_failed_member_call_that_gcc_goes_into_is_not_published() {
+    let gcc = gcc("the arguments of a failed member call");
+    // By the digest the one pass publishes the other three too (the next test).
+    let _judge = by_compiler();
+    for (name, dep, main) in failed_member_calls() {
         for standard in ["c++20", "c++23"] {
             // The comparison asks the compiler of the database, and it is Clang here.
             let equal = name == "pointer-to-member";
@@ -895,6 +942,18 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                 assert!(list.said.iter().all(|said| said.starts_with(satisfied)), "{at}: {list:?}");
             }
         }
+    }
+}
+
+/// A stated limit of the one pass (`spec/landed/migrate/WP-1104.md` §3): 7 before and after
+/// with Clang, and 50 after with GCC 13 and GCC 14, which complete the argument. The row of
+/// the constraint has no known place, and the digest is equal.
+#[test]
+fn limit_other_compiler_wp1104_a_failed_member_call_that_gcc_goes_into_is_published() {
+    let programs = failed_member_calls();
+    for (name, dep, main) in programs.iter().filter(|p| p.0 != "pointer-to-member") {
+        let tag = format!("member-call-{name}");
+        one_pass_releases_what_gcc_changes(&tag, &["c++20", "c++23"], dep, main);
     }
 }
 

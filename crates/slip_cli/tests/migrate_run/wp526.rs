@@ -360,7 +360,11 @@ fn wp526_two_readers_of_one_expansion() {
         let tus = ["a.cpp", "b.cpp"];
         if !moved {
             let causes = refused(&test_root(tag), &files, &tus);
-            assert_eq!(causes, ["Changed t.h:9", "DerivedChanged t.h:9"], "{tag}");
+            assert_eq!(
+                causes,
+                ["Changed t.h:9", "DerivedChanged t.h:9", "digest_different t.h:5"],
+                "{tag}"
+            );
             continue;
         }
         let (patch, _, summary) = migrated(tag, &files, &tus);
@@ -453,7 +457,7 @@ template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); }
         let root = test_root(tag);
         assert_eq!(
             refused(&root, &files, &tus),
-            ["Changed t.h:7", "DerivedChanged t.h:7"],
+            ["Changed t.h:7", "DerivedChanged t.h:7", "digest_different t.h:4"],
             "{tag}"
         );
         assert_eq!(output(&root, &tus, "c++20", None), before, "{tag}");

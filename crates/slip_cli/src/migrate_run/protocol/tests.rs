@@ -78,6 +78,14 @@ struct Lab {
     /// How many units each call of `project_each` had, and all calls of `project`.
     batches: Vec<usize>,
     projected: usize,
+    worse: Worse,
+}
+
+/// [`Driver::ends_when_worse`].
+#[derive(PartialEq)]
+enum Worse {
+    Charges,
+    Ends,
 }
 
 impl Lab {
@@ -102,6 +110,7 @@ impl Lab {
             at_once: false,
             batches: vec![],
             projected: 0,
+            worse: Worse::Charges,
         }
     }
     fn image(&self, bits: u32) -> Image {
@@ -161,6 +170,9 @@ impl Driver for Lab {
     }
     fn goes_back(&self, _: &TestControl, _: &[Unit]) -> bool {
         self.judged.len() >= self.back_after
+    }
+    fn ends_when_worse(&self) -> bool {
+        self.worse == Worse::Ends
     }
     fn refutes(&self, trial: &Judgment<u32>, _: &[Unit]) -> BTreeSet<UnitId> {
         (self.names)(trial.evidence).into_iter().map(|bit| unit(bit).deltas).collect()
@@ -1964,6 +1976,219 @@ fn wp1048_a_refuted_batch_is_projected_in_one_call() {
             // The first charge has all sixteen units, and asks once.
             assert_eq!(batched.2[0], 16, "{harm:x}");
             assert!(batched.2.iter().all(|&units| units > 1), "{:?}", batched.2);
+        }
+    }
+}
+
+/// A reader for which verify compared nothing.
+fn without_a_verdict(file: u8, row: u32) -> Reader {
+    Reader { lost: true, ..reader(false, file, row) }
+}
+
+/// The state that the ledger keeps of the unit with this bit.
+fn kept(out: &Outcome<Image, u32>, bit: u8) -> (bool, Option<&Readers>) {
+    out.ledger.kept(&insert(bit))
+}
+
+/// `spec/landed/migrate/WP-1072.md` §2: an edit whose only reader has no verdict is in the
+/// image, and it is not settled. The edit before it, which another reader reads, is.
+#[test]
+fn wp1072_an_edit_whose_only_reader_has_no_verdict_is_not_settled() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits & 1 != 0, 0, 0)),
+                (digest(1), without_a_verdict(1, 1)),
+            ])
+        },
+        vec![vec![unit(0)], vec![unit(1)], vec![unit(0), unit(1), unit(2)]],
+    );
+    (lab.files[0], lab.files[1], lab.files[2]) = (0, 1, 2);
+    let out = lab.go();
+    let lost = Readers::from([digest(1)]);
+    assert_eq!(kept(&out, 0), (true, None));
+    assert_eq!(kept(&out, 1), (false, Some(&lost)));
+    // Neither is offered again: the second trial would say no more than the first.
+    assert_eq!(out.generations[2].proposed, vec![unit(2)]);
+    let unconfirmed = Decision::Unconfirmed { readers: lost };
+    assert_eq!(story(&out, &unit(1)), [&Decision::Proposed, &Decision::InTrial, &unconfirmed]);
+    assert_eq!(out.stop, Stop::Rejected);
+    assert_eq!(out.control.as_ref().unwrap().image.bits, 7);
+}
+
+/// §2: once the reader has a verdict in the control, that verdict confirms the edit.
+#[test]
+fn wp1072_the_verdict_of_a_later_judgment_confirms_the_edit() {
+    let mut lab = Lab::new(
+        |bits| {
+            let second = if bits & 4 == 0 { without_a_verdict(1, 1) } else { reader(true, 1, 1) };
+            BTreeMap::from([(digest(0), reader(true, 0, 0)), (digest(1), second)])
+        },
+        vec![vec![unit(1)], vec![unit(2)]],
+    );
+    (lab.files[1], lab.files[2]) = (1, 1);
+    let out = lab.go();
+    assert_eq!(kept(&out, 1), (true, None));
+    let unconfirmed = Decision::Unconfirmed { readers: Readers::from([digest(1)]) };
+    let said = [&Decision::Proposed, &Decision::InTrial, &unconfirmed, &Decision::Accepted];
+    assert_eq!(story(&out, &unit(1)), said);
+    assert_eq!(out.stop, Stop::Published);
+}
+
+/// §2: a trial that loses a reader refutes nothing and accepts nothing. The unit is set
+/// aside, and what was tried with it goes on.
+#[test]
+fn wp1072_a_unit_whose_trial_loses_a_reader_is_set_aside_and_not_refuted() {
+    let mut lab = Lab::new(
+        |bits| {
+            let second = if bits & 2 == 0 { reader(true, 1, 1) } else { without_a_verdict(1, 1) };
+            BTreeMap::from([(digest(0), reader(bits & 1 != 0, 0, 0)), (digest(1), second)])
+        },
+        vec![vec![unit(0), unit(1)]],
+    );
+    lab.files[1] = 1;
+    let out = lab.go();
+    assert_eq!(out.stop, Stop::Published);
+    assert_eq!(out.control.as_ref().unwrap().image.bits, 1);
+    let story = story(&out, &unit(1));
+    assert_eq!(story.last(), Some(&&Decision::Declined("no_verdict")));
+    assert!(!story.iter().any(|d| matches!(d, Decision::Refuted { .. } | Decision::Accepted)));
+    assert_eq!((kept(&out, 0), kept(&out, 1)), ((true, None), (false, None)));
+}
+
+/// §2: beside a unit that another reader refutes, the one that loses a reader is still set
+/// aside, and the third goes on.
+#[test]
+fn wp1072_a_refuted_unit_and_one_that_loses_a_reader_are_told_apart() {
+    for n in [3, 9] {
+        let mut lab = Lab::new(
+            |bits| {
+                let lost = if bits & 2 == 0 { reader(true, 1, 1) } else { without_a_verdict(1, 1) };
+                let one = reader(bits & 1 == 0, 0, bits & 1);
+                BTreeMap::from([(digest(0), one), (digest(1), lost)])
+            },
+            vec![(0..n).map(unit).collect()],
+        );
+        lab.files = std::array::from_fn(|i| i as u8);
+        let out = lab.go();
+        assert_eq!((out.stop, out.judgments), (Stop::Published, 3));
+        assert_eq!(out.control.as_ref().unwrap().image.bits, ((1 << n) - 1) ^ 3);
+        let last = |bit| (*story(&out, &unit(bit)).last().unwrap()).clone();
+        assert!(
+            matches!(last(0), Decision::Refuted { readers, .. } if readers == Readers::from([digest(0)]))
+        );
+        assert_eq!(last(1), Decision::Declined("no_verdict"));
+    }
+}
+
+/// §2: if the projections do not tell which unit loses the reader, the batch is halved.
+#[test]
+fn wp1072_a_batch_that_loses_a_reader_is_halved_to_the_end() {
+    let mut lab = Lab::new(
+        |bits| one(if bits & 16 == 0 { reader(true, 0, 0) } else { without_a_verdict(0, 0) }),
+        vec![(0..8).map(unit).collect()],
+    );
+    let out = lab.go();
+    assert_eq!(out.stop, Stop::Published);
+    assert_eq!(out.control.as_ref().unwrap().image.bits, 0xef);
+    assert_eq!(story(&out, &unit(4)).last(), Some(&&Decision::Declined("no_verdict")));
+}
+
+/// WP-1110. A batch of sixteen units, each with a file and a reader of its own. Those of `harm`
+/// make their reader `worse`, and the others cure theirs. `names` are refuted by a text.
+fn a_round(harm: u32, worse: fn(u8, u32) -> Reader, names: fn(u32) -> Vec<u8>) -> Lab {
+    let oracle = move |bits: u32| {
+        let one = |i: u32| {
+            let (file, has, harms) = (i as u8, bits >> i & 1 == 1, harm >> i & 1 == 1);
+            let answer = if has && harms { worse(file, 1) } else { reader(has || harms, file, 0) };
+            (digest(i), answer)
+        };
+        (0..16).map(one).collect()
+    };
+    let mut lab = Lab::new(oracle, vec![(0..16).map(unit).collect()]);
+    lab.files = std::array::from_fn(|i| i as u8);
+    (lab.names, lab.worse) = (names, Worse::Ends);
+    lab
+}
+
+fn rejects(file: u8, row: u32) -> Reader {
+    reader(false, file, row)
+}
+
+/// `spec/landed/migrate/WP-1110.md` §1: a round that made readers worse is the last one, and no
+/// unit of it is projected alone. The search ends on its image if more readers gained by it than
+/// lost, whether the loss is a rejection or a missing verdict. It never publishes that image.
+#[test]
+fn wp1110_a_round_that_makes_a_reader_worse_is_the_last() {
+    let all = (1_u32 << 16) - 1;
+    for worse in [rejects, without_a_verdict] {
+        // The last one is a tie.
+        for (harm, kept) in [(1 << 7, true), (0x7f, true), (0x1ff, false), (0xff, false)] {
+            let mut lab = a_round(harm, worse, |_| vec![]);
+            let out = lab.go();
+            let tag = format!("{harm:x} {kept}");
+            assert_eq!(
+                (out.stop, out.forward_stop),
+                (Stop::ReadersWorse, "readers_worse"),
+                "{tag}"
+            );
+            // The one projection is that of the whole batch.
+            assert_eq!((lab.projected, &*lab.batches, out.judgments), (1, &[][..], 2), "{tag}");
+            let [round] = &out.generations[..] else { panic!("{tag}: {out:?}") };
+            let [trial] = &round.trials[..] else { panic!("{tag}: {round:?}") };
+            assert_eq!(trial.declined, (!kept).then_some("readers_worse"), "{tag}");
+            assert!(trial.split.is_none() && trial.exact.is_empty(), "{tag}: {trial:?}");
+            let lost: Readers = (0..16).filter(|i| harm >> i & 1 == 1).map(digest).collect();
+            assert_eq!(trial.regressed, lost, "{tag}");
+
+            let control = out.control.as_ref().unwrap();
+            let batch: BTreeSet<_> = (0..16).map(|bit| unit(bit).deltas).collect();
+            let (bits, accepted) = if kept { (all, batch) } else { (0, BTreeSet::new()) };
+            assert_eq!((control.image.bits, &control.accepted), (bits, &accepted), "{tag}");
+            assert!(control.image.settled, "{tag}");
+            assert_eq!(control.judgment.readers, (lab.oracle)(bits), "{tag}");
+            assert_eq!((round.control, &round.accepted), (Some(control.id), &accepted), "{tag}");
+            assert_eq!(out.failure_readers, control.rejected(), "{tag}");
+            let end = story(&out, &unit(0)).pop().unwrap();
+            let declined = Decision::Declined("readers_worse");
+            assert_eq!(*end == declined, !kept, "{tag}: {end:?}");
+        }
+    }
+}
+
+/// §1: what a text names is refuted as before, and so is a batch of one unit. Neither builds an
+/// image of a unit alone. Without the flag every unit is found as before.
+#[test]
+fn wp1110_a_named_unit_and_a_batch_of_one_do_not_end_the_search() {
+    let named = |bits: u32| if bits >> 7 & 1 == 1 { vec![7] } else { vec![] };
+    let mut lab = a_round(1 << 7, rejects, named);
+    let out = lab.go();
+    assert_eq!((out.stop, out.judgments, lab.batches.len()), (Stop::Published, 3, 0));
+    assert_eq!(out.control.unwrap().image.bits, 0xffff ^ 1 << 7);
+
+    let mut lab = a_round(1, rejects, |_| vec![]);
+    lab.offers = vec![vec![unit(0)], (1..16).map(unit).collect()];
+    let out = lab.go();
+    assert_eq!((out.stop, out.judgments, lab.batches.len()), (Stop::Published, 3, 0));
+    assert_eq!(out.control.unwrap().image.bits, 0xfffe);
+
+    let mut lab = a_round(1 << 7, rejects, |_| vec![]);
+    lab.worse = Worse::Charges;
+    let out = lab.go();
+    assert_eq!((out.stop, &*lab.batches), (Stop::Published, &[16][..]));
+}
+
+/// §1: at any number of harmed readers, `Published` is an end at which no reader is rejected: here
+/// the image before the round, where the first image was accepted whole.
+#[test]
+fn wp1110_no_end_is_published_while_a_reader_is_rejected() {
+    for harmed in 0..=16 {
+        let harm = (1_u32 << harmed) - 1;
+        for worse in [rejects, without_a_verdict] {
+            let out = a_round(harm, worse, |_| vec![]).go();
+            let rejected = out.control.as_ref().unwrap().rejected();
+            assert_eq!(out.stop == Stop::Published, rejected.is_empty(), "{harmed}: {out:?}");
+            assert_eq!(out.stop == Stop::Published, harmed == 0 || harmed == 16, "{harmed}");
         }
     }
 }

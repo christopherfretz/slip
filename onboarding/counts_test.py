@@ -676,6 +676,59 @@ class Values(Case):
         self.assertEqual(got.get("run_stop conflicts"), "1")
         self.assertEqual(got.get("conflicts items"), "4")
 
+    def test_a_list_that_says_which_items_no_step_helps(self):
+        """The list of a later version: items without a step, the digest's reasons, the
+        round that made readers worse. A reason's own text and a reader's name never print."""
+        items = [
+            {"order": 1, "label": "gap", "class": "proof", "kind": "digest_unknown",
+             "state": "open", "readers": {"count": 7},
+             "digest_reason": "the front end refuses: StayInUnnamedNamespace: zzsecret",
+             "step": "none, a gap of the tool (front end)"},
+            {"order": 1, "label": "gap", "class": "proof", "kind": "digest_unknown",
+             "state": "open", "readers": {"count": 2}, "digest_reason": "zzsecret words",
+             "step": "none, a gap of the tool (digest)"},
+            {"order": 1, "label": "gap", "class": "stay", "kind": "stay_spreads", "state": "open",
+             "step": "none, a gap of the tool (zzsecret)"},
+            {"order": 1, "label": "gap", "class": "spelling", "kind": "place_read_two_ways",
+             "state": "open", "readers": {"count": 1}},
+        ]
+        worse = {"kept": True, "gained": 5, "readers": 2, "steps_of_round": 9,
+                 "each": [{"reader": "zzsecret", "count": 1}]}
+        self.write("conflicts", json.dumps({
+            "items": items, "items_without_a_step": 3, "items_total": 4,
+            "readers_without_a_verdict": 1, "why_stopped": "zzsecret", "got_worse": worse}))
+        got = self.lines(self.LIST)
+        want = {"conflicts items_without_a_step": "3", "conflicts items_total": "4",
+                "conflicts readers_without_a_verdict": "1",
+                "conflicts class stay": "1", "conflicts kind stay_spreads": "1",
+                "conflicts kind place_read_two_ways": "1",
+                "conflicts gap_of_the_tool front_end": "1", "conflicts gap_of_the_tool digest": "1",
+                "conflicts gap_of_the_tool other": "1",
+                "conflicts digest_reason StayInUnnamedNamespace": "1",
+                "conflicts digest_reason other": "1",
+                "conflicts digest_reason_readers StayInUnnamedNamespace": "7",
+                "conflicts digest_reason_readers other": "2",
+                "conflicts got_worse kept": "1", "conflicts got_worse gained": "5",
+                "conflicts got_worse readers": "2", "conflicts got_worse steps_of_round": "9"}
+        self.assertEqual({k: got.get(k) for k in want}, want)
+        self.check_clean(self.LIST)
+        # The same numbers where the summary has them.
+        control = dict(SUMMARY["rounds"][0]["site_ladders"]["judged_control"],
+                       stop="readers_worse", readers_without_a_verdict=1, got_worse=worse)
+        summary = dict(SUMMARY, stay_roots_total=3, stay_followers_total=40,
+                       released_by_digest={"readers": 6, "rows": 11},
+                       rounds=[dict(SUMMARY["rounds"][0],
+                                    site_ladders={"judged_control": control})])
+        self.write("summary", json.dumps(summary))
+        got = self.lines(self.RUN)
+        want = {"judged_control stop readers_worse": "1",
+                "judged_control readers_without_a_verdict": "1",
+                "judged_control got_worse kept": "1", "judged_control got_worse readers": "2",
+                "census stay_roots_total": "3", "census stay_followers_total": "40",
+                "released_by_digest readers": "6", "released_by_digest rows": "11"}
+        self.assertEqual({k: got.get(k) for k in want}, want)
+        self.check_clean(self.RUN)
+
     def test_words_that_the_lists_lacked(self):
         summary = dict(SUMMARY, stop_reason="pass_abandoned")
         control = summary["rounds"][0]["site_ladders"]["judged_control"]

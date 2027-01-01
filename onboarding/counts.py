@@ -90,6 +90,7 @@ STOPS = words("""
     base_verified budget budget_exhausted conflicts continue fold_error gate_rejected
     incomplete_verification judgments_disagreed map_incomplete max_pins max_rounds no_rounds
     nothing_to_propose pass_abandoned pin_none published reader_not_accepted reader_retry_disagreed
+    readers_worse
     refusal_free regression_without_difference rejected residue rounds_without_judgment
     rq_unemitted stuck unattributed_ownership unattributed_ownership_and_spelling
     unattributed_spelling unattributed_split unresolved_ownership unresolved_refutation
@@ -284,9 +285,25 @@ ROW_PLACES = (
 LIST_LABELS = words("conflict gap")
 LIST_CLASSES = words("""
     collision/declaration collision/binding spelling proof unattributed search_budget
-    change/name_text plan
+    change/name_text plan stay
 """)
 LIST_STATES = words("open waived looked_past refused")
+# An item without a step says which part of the tool has no answer:
+# `none, a gap of the tool (<what>)`.
+LIST_GAPS = {"no verdict": "no_verdict", "front end": "front_end", "digest": "digest",
+             "spelling": "spelling", "proof": "proof"}
+LIST_GAP = re.compile(r"none, a gap of the tool \(([a-z ]+)\)\Z")
+# The digest's reason for an item: the front end's own word in it, else `other`.
+DIGEST_REASONS = (
+    "SymbolNameString", "StayInUnnamedNamespace", "RefersToUnkeyable",
+    "InvalidRetainedSpecialization", "DestinationCollision", "Unkeyable",
+)
+GOT_WORSE = ("readers", "gained", "steps_of_round")
+LIST_NEW = words("""
+    items_without_a_step items_total readers_without_a_verdict got_worse kept gap_of_the_tool
+    front_end digest digest_reason digest_reason_readers source stay_roots_total
+    stay_followers_total released_by_digest
+""").union(DIGEST_REASONS, GOT_WORSE)
 LIST_STEPS = words("rename stay waive waive-class rerun")
 LIST_READERS = ("total", "accepted", "not_parsed", "refused", "no_verdict")
 LIST_BLOCKED = ("not_parsed", "refused", "no_verdict")
@@ -302,7 +319,9 @@ LIST_KINDS = words("""
     definition_recheck unverified error diagnostic compiled compiled/image_rejected
     compiled/not_compared digest_different digest_unknown digest_disagrees
     cross_check_failed cross_check_unanswered name_text opening_not_written unit_unknown
-    lookup_unknown ordinary_lookup_unknown extract_refused
+    lookup_unknown ordinary_lookup_unknown extract_refused stay_spreads place_read_two_ways
+    unit_not_parsed parse_expected_namespace_name sema_standalone_tag_qualifier
+    sema_template_implicit_instantiate_undefined parse_expected_unqualified_id
     Changed Removed Added Indeterminate DerivedChanged DerivedIndeterminate DerivedOnlyPre
     DerivedOnlyPost SideEffectUnplaced
     sema_redefinition sema_redefinition_different_concept sema_redefinition_different_kind
@@ -398,6 +417,7 @@ ALL_WORDS = frozenset().union(
     CAUSE_STATES, CAUSE_AREAS, FIXED_CAUSES, FINDINGS, NOT_WAIVED_KINDS, CAUSES,
     CAUSE_FAMILIES, SPELL_CODES, KEY_KINDS, OWN, CLASS_HEADS, PLACES,
     LIST_LABELS, LIST_CLASSES, LIST_STATES, LIST_STEPS, LIST_READERS, LIST_DECIDED, LIST_KINDS,
+    LIST_NEW,
     DIGEST_WORDS, STEP_WORDS,
 )
 
@@ -588,6 +608,8 @@ def count_control(control, ladders):
     if control.get("forward_stop") is not None:
         emit("judged_control forward_stop " + known(STOPS, control["forward_stop"]), 1)
     emit_number("judged_control judgments", control.get("judgments"))
+    emit_number("judged_control readers_without_a_verdict", control.get("readers_without_a_verdict"))
+    count_worse("judged_control", control)
     if control.get("unpublished") is not None:
         emit("judged_control unpublished", 1)
     stays = rows(control.get("stays"))
@@ -678,6 +700,10 @@ def count_summary(summary):
             emit_tally("first_plan sites",
                        map_keys(replans[0].get("counts"), lambda key: known(PLACES, key)))
     count_sides("census", obj(summary.get("stayer_census")))
+    for field in ("stay_roots_total", "stay_followers_total"):
+        emit_number("census " + field, summary.get(field))
+    for part in ("readers", "rows"):
+        emit_number("released_by_digest " + part, obj(summary.get("released_by_digest")).get(part))
     count_comparison(summary)
     count_digest(summary)
     for i, item in enumerate(rounds, 1):
@@ -867,6 +893,49 @@ def count_conflicts(listed):
         without += not found
     emit_tally("conflicts", steps)
     emit("conflicts without_ready_step", without)
+    count_gaps("conflicts", listed, items)
+
+
+def digest_reason(text):
+    """The front end's word in a digest's reason; the reason itself is never printed."""
+    if text.startswith("source: "):
+        return "source"
+    for word in DIGEST_REASONS:
+        if re.search(r"\b%s\b" % word, text):
+            return word
+    return "other"
+
+
+def count_worse(label, holder):
+    """The round that made readers worse, if the search ended on one."""
+    worse = holder.get("got_worse")
+    if not isinstance(worse, dict):
+        return
+    emit(label + " got_worse kept", int(worse.get("kept") is True))
+    for field in GOT_WORSE:
+        emit_number("%s got_worse %s" % (label, field), worse.get(field))
+
+
+def count_gaps(label, listed, items):
+    """What the list says of itself: items that no step helps, by the part of the
+    tool that has no answer; the digest's reasons; readers that had no verdict."""
+    for field in ("items_without_a_step", "items_total", "readers_without_a_verdict"):
+        emit_number("%s %s" % (label, field), listed.get(field))
+    gaps, reasons, readers = {}, {}, {}
+    for item in items:
+        step = item.get("step")
+        if isinstance(step, str):
+            found = LIST_GAP.match(step)
+            add(gaps, LIST_GAPS.get(found.group(1), "other") if found else "other")
+        why = item.get("digest_reason")
+        if isinstance(why, str):
+            word = digest_reason(why)
+            add(reasons, word)
+            add(readers, word, number(obj(item.get("readers")).get("count")) or 0)
+    emit_tally(label + " gap_of_the_tool", gaps)
+    emit_tally(label + " digest_reason", reasons)
+    emit_tally(label + " digest_reason_readers", readers)
+    count_worse(label, listed)
 
 
 # The step times.

@@ -1,6 +1,7 @@
 //! Whole-image search, the forward stage (`spec/landed/migrate/WP-583.md`).
 //!
-//! The control is the last image in which no reader got worse. A reader got
+//! The control is the last image in which no reader got worse, except at the end
+//! [`Stop::ReadersWorse`]. A reader got
 //! worse when the control accepted it and the trial rejects it. A reader that
 //! stays rejected with other rows is only `changed`, since a step may fix one
 //! error and uncover the next. In the trial of a withdrawal a row that comes
@@ -79,6 +80,9 @@ pub struct Reader {
     /// Rejected, but for rows alone over which the end of the search can accept it. A trial
     /// that leaves a reader so made it no worse. It still holds the image back.
     pub overruled: bool,
+    /// Rejected because nothing answered for it, and for no other reason. What it reads is
+    /// neither confirmed nor refuted by this judgment (`spec/landed/migrate/WP-1072.md`).
+    pub lost: bool,
     pub rows: BTreeSet<Digest>,
     pub untargeted: BTreeSet<Digest>,
     pub inputs: Rc<BTreeSet<Vec<u8>>>,
@@ -181,6 +185,13 @@ pub trait Driver {
     fn refutes(&self, _trial: &Judgment<Self::Evidence>, _batch: &[Unit]) -> BTreeSet<UnitId> {
         BTreeSet::new()
     }
+    /// Whether a trial of several units that makes a reader worse ends the search, unless
+    /// [`Driver::refutes`] names one of them. Then no unit is projected alone and nothing is
+    /// split: the search ends on the image that more readers accept
+    /// (`spec/landed/migrate/WP-1110.md`).
+    fn ends_when_worse(&self) -> bool {
+        false
+    }
     /// Ask only the current control and ledger for next steps and soft repairs.
     fn propose(
         &mut self,
@@ -238,6 +249,9 @@ pub enum Stop {
     ReaderRetryDisagreed,
     GateRejected,
     BudgetExhausted,
+    /// [`Driver::ends_when_worse`]. The control can be the image of that trial, and then it
+    /// rejects the readers that the trial made worse.
+    ReadersWorse,
 }
 
 impl Stop {
@@ -249,6 +263,7 @@ impl Stop {
             Self::ReaderRetryDisagreed => "reader_retry_disagreed",
             Self::GateRejected => "gate_rejected",
             Self::BudgetExhausted => "budget_exhausted",
+            Self::ReadersWorse => "readers_worse",
         }
     }
 }

@@ -361,7 +361,9 @@ impl Projection {
         tracks: &[UnitTrack],
         last: bool,
     ) -> (Units, Vec<Whole>) {
-        let silent = self.checked_slots.iter().filter(|(_, a)| **a != SiteAnswer::Confirmed);
+        // Each reader is accepted here, so each has a verdict (WP-1083).
+        let silent =
+            self.checked_slots.iter().filter(|(_, answer)| **answer != SiteAnswer::Confirmed);
         let silent: BTreeSet<_> = silent.map(|(at, _)| coordinates(at).0).collect();
         let failed = m.verdict.issues.iter();
         let failed = failed.filter(|i| matches!(i.source, issues::Source::Spelling { .. }));
