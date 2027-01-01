@@ -817,13 +817,16 @@ which is every `slip migrate run`, does not read the rules above. It keeps a dir
 written where one of the directive's own readers shows the plan a part that stays: found
 through it, or declared in its namespace or below it, before the directive or after it, with
 a key or without one. Every other directive is retargeted (WP-1107): a stayer that only
-another file declares keeps nothing, and neither does one that a cut sample leaves out. A
+another file declares keeps nothing, and neither does one that a cut sample leaves out. An
+entity that is found through the directive and declared elsewhere, as one that a
+using-declaration of the namespace names, keeps nothing either, where Kiln's list of what the
+directive finds is exact and has no part of the namespace that stays (WP-1114). A
 read-only header that only holds, in the old root, a using-declaration, a namespace alias, a
 using-directive, a `static_assert` or nothing does not keep a directive through which nothing
 of it is found. The image is then parsed again, and the digest of each reader judges what a
 resident changes. A fold that nothing judges keeps every directive as soon as the destination
-holds an entity. The rule is in `spec/landed/migrate/WP-1088.md` and
-`spec/landed/migrate/WP-1107.md`.
+holds an entity. The rule is in `spec/landed/migrate/WP-1088.md`,
+`spec/landed/migrate/WP-1107.md` and `spec/landed/migrate/WP-1114.md`.
 
 **Where the readers of a directive disagree (WP-1045).** One header can be read
 by a unit that has a part of the nominee which stays and by one that has not, or
