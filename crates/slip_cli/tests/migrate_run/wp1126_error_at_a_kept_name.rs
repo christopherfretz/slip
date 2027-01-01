@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use super::conflict_list::{at, items, what};
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
+use super::wp463_ladders::rows;
 use super::wp636_stays::same_value;
 use super::wp1088_directive_under_the_judge::{OPTIONS, judgments};
 use super::*;
@@ -76,6 +77,27 @@ impl Ran {
     fn items(&self) -> Value {
         json::parse(file(&self.root, "conflicts.json").as_bytes()).unwrap()
     }
+
+    /// The files of the program that any image of the run has another text for.
+    fn edited(&self) -> BTreeSet<String> {
+        let (store, src) = (self.root.join("store"), self.root.join("src"));
+        let images = fs::read_dir(store.join("overlays")).unwrap();
+        let store = Store::open(&store, Access::Shared).unwrap();
+        let mut edited = BTreeSet::new();
+        for image in images {
+            let image = image.unwrap().path();
+            let id = Digest::from_hex(image.file_stem().unwrap().to_str().unwrap()).unwrap();
+            let raw = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+            for file in Overlay::from_bytes(&raw).unwrap().files {
+                let path = PathBuf::from(String::from_utf8(file.path).unwrap());
+                let post = store.read_blob(&file.post.content).unwrap().unwrap();
+                if post != fs::read(&path).unwrap() {
+                    edited.insert(path.strip_prefix(&src).unwrap().display().to_string());
+                }
+            }
+        }
+        edited
+    }
 }
 
 /// `Value` is one class before the move, and two after it.
@@ -91,6 +113,24 @@ using namespace flow;
 int f() { Value v; return v.w; }
 }
 int main() { return f(); }
+",
+};
+
+/// A using-declaration of a class that moves, a directive for the class's namespace, and one
+/// for the destination.
+const DECLARED: Program<'static> = Program {
+    tag: "edit-10-diagnostic",
+    dep: "#pragma once\nnamespace neu { struct Ref { int v = 0; }; }\n",
+    res: "#pragma once
+namespace legacy { struct Diagnostic { int a = 0; }; namespace tooling { struct Diagnostic { int b = 0; }; } }
+",
+    main: "#include \"dep/dep.h\"
+#include \"res.h\"
+using namespace neu;
+using namespace legacy::tooling;
+using legacy::tooling::Diagnostic;
+static Diagnostic make(Ref r) { Diagnostic d; d.b = r.v; return d; }
+int main() { return make(Ref()).b; }
 ",
 };
 
@@ -128,31 +168,34 @@ using namespace transformer;
 int main() { Here h; return deref(\"x\") + h.h; }
 ",
     };
-    program.publishes(
-        2,
-        &["int main() { Here h; return neu::transformer::deref(\"x\") + h.h; }"],
-    );
+    program.publishes(2, &["int main() { Here h; return neu::transformer::deref(\"x\") + h.h; }"]);
 }
 
 /// (4) A using-declaration in the global namespace, beside a directive for the destination.
+/// The name finds the class through the declaration, so its path is `::`.
 #[test]
 fn wp1126_a_class_of_a_using_declaration_gets_its_path() {
-    let program = Program {
-        tag: "edit-10-diagnostic",
-        dep: "#pragma once\nnamespace neu { struct Ref { int v = 0; }; }\n",
-        res: "#pragma once
-namespace legacy { struct Diagnostic { int a = 0; }; namespace tooling { struct Diagnostic { int b = 0; }; } }
-",
-        main: "#include \"dep/dep.h\"
-#include \"res.h\"
-using namespace neu;
-using namespace legacy::tooling;
-using legacy::tooling::Diagnostic;
-static Diagnostic make(Ref r) { Diagnostic d; d.b = r.v; return d; }
-int main() { return make(Ref()).b; }
-",
-    };
-    program.publishes(2, &[]);
+    let main = DECLARED.main.replace("using namespace legacy::tooling;\n", "");
+    let program = Program { tag: "using-declaration", main: &main, ..DECLARED };
+    program.publishes(
+        2,
+        &["static ::Diagnostic make(Ref r) { ::Diagnostic d; d.b = r.v; return d; }"],
+    );
+}
+
+/// (4) A gap. A directive for the class's own namespace finds the class too, so the name has
+/// a declaration that stays (the using-declaration) and one that moves (the class). No one
+/// namespace is its path, and the plan has no late spelling for it.
+#[test]
+fn gap_wp1126_a_class_found_through_a_declaration_and_a_directive() {
+    let ran = DECLARED.refused("5");
+    assert_eq!(judgments(&ran.summary), 1, "{}", ran.said);
+    let list = ran.items();
+    for (item, column) in items(&list).iter().zip([8, 33]) {
+        assert_eq!(what(item)[..2], ["spelling", "sema_ambiguous_reference"], "{list:?}");
+        assert_eq!(at(item), ("m.cpp", 6, column), "{list:?}");
+        assert!(rows(item, "tried").is_empty(), "{list:?}");
+    }
 }
 
 /// (5) Control: both classes stay, so no note is at a unit that moves. It was published before.
@@ -204,8 +247,12 @@ fn wp1126_a_name_in_a_read_only_macro_body_is_refused_at_the_name() {
     let program = Program { tag: "read-only-macro", dep: &dep, main: &main, ..AMBIGUOUS };
     let ran = program.refused("5");
     let list = ran.items();
-    let [item] = items(&list) else { panic!("{list:?}") };
-    panic!("{:?} {:?}\n{}\n{:?}", what(item), at(item), ran.list(), images(&ran));
+    // The second item is the variable that the refused declaration does not declare.
+    let [item, _] = items(&list) else { panic!("{list:?}") };
+    assert_eq!(what(item)[..2], ["spelling", "sema_ambiguous_reference"], "{list:?}");
+    assert_eq!(at(item), ("dep.h", 3, 14), "{list:?}");
+    assert!(rows(item, "tried").is_empty(), "{list:?}");
+    assert_eq!(ran.edited(), BTreeSet::from(["m.cpp".to_owned(), "res.h".to_owned()]));
 }
 
 /// (8) The destination has the class already, so the move defines it twice. A plain use of it
@@ -225,15 +272,10 @@ fn wp1126_a_class_that_is_defined_twice_is_still_a_collision() {
         };
         let ran = program.refused("5");
         let list = ran.items();
-        panic!("{}\n{:?}", ran.list(), items(&list).iter().map(|i| (what(i), at(i))).collect::<Vec<_>>());
+        // The use of the second class's field is an error that follows.
+        let [item, rest @ ..] = items(&list) else { panic!("{list:?}") };
+        assert_eq!(what(item)[..2], ["collision/declaration", "sema_redefinition"], "{list:?}");
+        assert_eq!((at(item).0, at(item).1), ("res.h", 2 + u64::from(owned)), "{list:?}");
+        assert!(rest.iter().all(|i| what(i)[0] != "collision/declaration"), "{list:?}");
     }
-}
-
-/// The files that any image of the run has an edit in.
-fn images(ran: &Ran) -> BTreeSet<String> {
-    let mut all = BTreeSet::new();
-    for entry in fs::read_dir(ran.root.join("rounds")).unwrap() {
-        all.insert(entry.unwrap().path().display().to_string());
-    }
-    all
 }
