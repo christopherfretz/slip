@@ -3181,3 +3181,9 @@ mod wp1114_directive_unknown_entity;
 
 #[path = "migrate_run/wp1120_directive_namespace_by_its_readers.rs"]
 mod wp1120_directive_namespace_by_its_readers;
+
+#[path = "migrate_run/wp1122_untried_spelling.rs"]
+mod wp1122_untried_spelling;
+
+#[path = "migrate_run/wp1121_verify_estimate.rs"]
+mod wp1121_verify_estimate;

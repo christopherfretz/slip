@@ -43,7 +43,7 @@ mod spaces;
 mod stays;
 pub(super) mod worse;
 use overrule::UnderEqual;
-use resolutions::{Cause, Names, Resolution, Rules, Side};
+use resolutions::{Cause, Names, RERUN, Resolution, Rules, Side};
 use spaces::Spaces;
 pub(super) use stays::SPREADS;
 
@@ -1143,6 +1143,8 @@ pub(super) fn refuted(tried: &mut Tried, m: &Measured, table: &Physical) {
 pub(super) struct Judged<'a> {
     pub m: &'a Measured,
     pub tried: &'a Tried,
+    /// What the search has left where it is not in `tried` (WP-1122).
+    pub untried: &'a late::Untried,
     /// What came of the front end's texts, with `--spelling-query use`.
     pub front_end: Option<&'a front_end::FrontEnd>,
     /// The readers that did not accept it.
@@ -2163,28 +2165,59 @@ impl Judged<'_> {
         (item.row.stuck(), item.row.gap())
     }
 
-    /// The spellings that the search judged at the place of an item, or at the callee where the
-    /// place is in the arguments of a dependent call (WP-1038).
-    fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Refuted)> {
+    /// What `of` has for the place of an item, or for the callee where the place is in the
+    /// arguments of a dependent call (WP-1038).
+    fn of_place<'o, T>(&self, item: &Item, of: &'o BTreeMap<Site, T>) -> BTreeMap<&'o Site, &'o T> {
         let at = item.row.at.as_ref().filter(|_| item.row.class != Class::Plan);
         // Those of the findings that an item of the digest has are of it too (WP-1084).
         let records = item.row.cause.iter().flat_map(|cause| &cause.records);
         let places: BTreeSet<_> =
             at.into_iter().chain(records.filter_map(|f| f.at.as_ref())).collect();
-        let mut out = Vec::new();
-        let mut judged = BTreeMap::new();
+        let mut out = BTreeMap::new();
         for at in places {
             let At::Offset(path, lo) = at else { continue };
             let path = self.root.whole(path);
-            let mut here: Vec<_> =
-                self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)).collect();
+            let mut here: Vec<_> = of.iter().filter(|(at, _)| covers(at, &path, *lo)).collect();
             if here.is_empty() {
                 let callee = self.p.survey.call_around(&path, *lo);
-                here.extend(callee.and_then(|at| self.tried.get_key_value(at)));
+                here.extend(callee.and_then(|at| of.get_key_value(at)));
             }
-            judged.extend(here);
+            out.extend(here);
         }
-        for (at, forms) in judged {
+        out
+    }
+
+    /// The spellings that no judgment has refused and the image does not have (WP-1122).
+    fn untried(&self, item: &Item) -> Vec<String> {
+        let mut out = Vec::new();
+        for text in self.of_place(item, &self.untried.at).into_values().flatten() {
+            let text = String::from_utf8_lossy(text).into_owned();
+            if !out.contains(&text) {
+                out.push(text);
+            }
+        }
+        out
+    }
+
+    /// The steps of an item, and what of the tool has no answer if there is none.
+    fn steps(
+        &self,
+        item: &Item,
+        rules: &Rules<'_>,
+        cause: &Cause<'_>,
+        untried: &[String],
+    ) -> (Vec<Resolution>, &'static str) {
+        let (stuck, gap) = self.stuck(item);
+        let goes_on = self.untried.goes_on && !untried.is_empty();
+        let rerun = goes_on.then(|| resolutions::rerun(untried, self.untried.judges));
+        let of_class = if stuck { Vec::new() } else { rules.of(cause) };
+        (rerun.into_iter().chain(of_class).collect(), gap)
+    }
+
+    /// The spellings that the search judged.
+    fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Refuted)> {
+        let mut out = Vec::new();
+        for (at, forms) in self.of_place(item, self.tried) {
             for ((rung, companion), by) in forms {
                 let mut text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
                 if let Some(more) = companion.as_ref().and_then(|rung| texts.spelling(at, rung)) {
@@ -2369,7 +2402,7 @@ impl Judged<'_> {
         let entities = entities.map(|(key, role)| self.entity(&key, role, told)).collect();
         let omitted = (item.enclosing.len() + item.near.len()).saturating_sub(AROUND);
         let evidence = item.evidence();
-        let tried = self.tried(item, texts);
+        let (tried, untried) = (self.tried(item, texts), self.untried(item));
         let held = self.held_by(item, texts);
         let class = item.row.class.name();
         let cause = Cause {
@@ -2379,8 +2412,7 @@ impl Judged<'_> {
             evidence: &evidence,
             equal: item.equal,
         };
-        let (stuck, gap) = self.stuck(item);
-        let resolutions = if stuck { Vec::new() } else { rules.of(&cause) };
+        let (resolutions, gap) = self.steps(item, rules, &cause, &untried);
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
@@ -2395,7 +2427,7 @@ impl Judged<'_> {
             let at = item.row.at.is_some().then_some(&at);
             let unit = item.subjects.first().filter(|_| class == PLAN);
             let of = (at, unit.and_then(|key| self.name(key)));
-            report(item, of, witness.as_deref(), &tried, name)
+            report(item, of, witness.as_deref(), (&tried, &untried), name)
         });
         let report = report.map(|text| text + &held_text(&held));
         let tried = tried.into_iter().map(|(text, by)| by.json(text, name));
@@ -2425,6 +2457,7 @@ impl Judged<'_> {
             ("entities_omitted", json_u64(omitted as u64)),
             ("evidence", evidence),
             ("tried", Value::Array(tried.collect())),
+            (UNTRIED, Value::Array(untried.into_iter().map(Value::Str).collect())),
         ]);
         fields.extend(self.front_end_words(item).map(|words| ("front_end", Value::Array(words))));
         fields.extend(steps_of(&resolutions, gap));
@@ -2468,6 +2501,7 @@ impl Judged<'_> {
             ("gap", Value::Null),
             (NO_STEPS, Value::Null),
             (ALL_ITEMS, Value::Null),
+            (ITEMS_UNTRIED, Value::Null),
         ];
         fields.extend(
             self.decided
@@ -2886,6 +2920,10 @@ pub(super) fn count(list: &mut Value, items: &[Value]) {
         ("gap", number("label", "gap")),
         (NO_STEPS, json_u64(items.iter().filter(|item| item.get(STEP).is_some()).count() as u64)),
         (ALL_ITEMS, json_u64(items.len() as u64)),
+        (
+            ITEMS_UNTRIED,
+            json_u64(items.iter().filter(|item| !left(item).is_empty()).count() as u64),
+        ),
     ];
     let Value::Object(fields) = list else { return };
     for (key, value) in numbers {
@@ -2983,6 +3021,7 @@ pub(super) fn write(dir: &Path, list: &Value, steps: &Steps, basis: &Basis<'_>) 
         ("file", Value::Str(path.display().to_string())),
         ("items", json_u64(items as u64)),
         (NO_STEPS, list.get(NO_STEPS).cloned().unwrap_or(Value::Null)),
+        (ITEMS_UNTRIED, list.get(ITEMS_UNTRIED).cloned().unwrap_or(Value::Null)),
     ];
     fields.extend(list.get(UNDER_EQUAL).cloned().map(|under| (UNDER_EQUAL, under)));
     Ok(json_obj(fields))
@@ -3045,6 +3084,20 @@ const STEP: &str = "step";
 /// How many of the items of a list have it, and how many there are.
 const NO_STEPS: &str = "items_without_a_step";
 const ALL_ITEMS: &str = "items_total";
+
+/// WP-1122. The field of an item with the spellings that were not tried, and how many of the
+/// items of a list have one.
+const UNTRIED: &str = "untried";
+const ITEMS_UNTRIED: &str = "items_untried";
+
+fn left(item: &Value) -> Vec<String> {
+    let left = item.get(UNTRIED).and_then(Value::as_array).unwrap_or_default();
+    left.iter().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+fn untried_line(left: &[String]) -> Option<String> {
+    (!left.is_empty()).then(|| format!("not tried: {}", resolutions::quoted(left)))
+}
 
 /// What is missing for a step where a reader has no verdict.
 const GAP_OF_NO_VERDICT: &str = "no verdict";
@@ -3137,7 +3190,7 @@ fn report(
     item: &Item,
     (place, unit): (Option<&Value>, Option<String>),
     witness: Option<&str>,
-    tried: &[(String, Refuted)],
+    (tried, untried): (&[(String, Refuted)], &[String]),
     name: &dyn Fn(&Digest) -> String,
 ) -> String {
     let mut out = format!("class: {}\nkind: {}", item.row.class.name(), item.row.kind);
@@ -3168,7 +3221,9 @@ fn report(
             let _ = write!(out, " and {} more", by.readers.len() - first.len());
         }
     }
-    if tried.is_empty() {
+    if let Some(line) = untried_line(untried) {
+        let _ = write!(out, "\n{line}");
+    } else if tried.is_empty() {
         out.push_str("\ntried: no spelling at this place");
     }
     out
@@ -3269,6 +3324,13 @@ fn words(list: &Value) -> String {
         let [none, all] = [NO_STEPS, ALL_ITEMS].map(|key| word(list, key));
         let _ = writeln!(out, "items without a step: {none} of {all}");
     }
+    if let Some(n) = list.get(ITEMS_UNTRIED).and_then(Value::as_u64).filter(|n| *n > 0) {
+        let items = list.get("items").and_then(Value::as_array).unwrap_or_default();
+        let mut steps = items.iter().filter_map(|item| item.get("resolutions")?.as_array());
+        let goes_on = steps.any(|all| all.first().is_some_and(|step| word(step, "step") == RERUN));
+        let more = if goes_on { " (a run with more judgments goes on)" } else { "" };
+        let _ = writeln!(out, "items with a spelling not tried: {n}{more}");
+    }
     let look_past = of(list, "look_past");
     let strings = |v: &Value, key: &str| {
         let all = v.get(key).and_then(Value::as_array).unwrap_or_default();
@@ -3358,6 +3420,7 @@ fn words(list: &Value) -> String {
         let room = LINES - lines.len();
         // What WP-1084 adds is beside the lines of the others.
         lines.extend(digest::lines(item));
+        lines.extend(untried_line(&left(item)));
         // The steps come before what is only near, and leave two lines at least.
         let steps = if word(item, "class") == PLAN || word(item, "kind") == NO_VERDICT {
             vec![no_step(&word(item, "kind")).to_owned()]

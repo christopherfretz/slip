@@ -162,6 +162,8 @@ struct JobState {
     alone_next: bool,
     /// Already retried after a cap kill.
     cap_retried: bool,
+    /// How often it was picked.
+    picks: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -220,6 +222,21 @@ impl Admission {
     /// sample after a pressure kill).
     pub fn estimate(&self, job: JobKey) -> u64 {
         self.jobs.get(job).map_or(0, |j| j.estimate)
+    }
+
+    /// Replaces the estimate of every pending job that has not started yet and
+    /// that `expected` gives a peak for: that peak times 1.25 (§6 "Estimate").
+    /// A running job keeps its reservation, and one that is back in the queue
+    /// keeps its estimate (`2 ×` its last sample after a pressure kill).
+    pub fn estimate_again(&mut self, expected: impl Fn(JobKey) -> Option<u64>) {
+        for &job in &self.pending {
+            let state = &mut self.jobs[job];
+            if state.picks == 0
+                && let Some(peak) = expected(job)
+            {
+                state.estimate = with_quarter(peak);
+            }
+        }
     }
 
     /// The resident-size cap: `--observer-memory`, default `B`; none when
@@ -296,6 +313,7 @@ impl Admission {
         let job = self.pending.remove(i)?;
         let state = &mut self.jobs[job];
         state.alone_next = false;
+        state.picks = state.picks.saturating_add(1);
         let estimate = state.estimate;
         self.seq += 1;
         self.running.push(Running {
@@ -447,6 +465,11 @@ fn rss_cap(config: &Config) -> Option<u64> {
     (config.budget != 0).then(|| config.observer_memory.unwrap_or(config.budget))
 }
 
+/// `peak` times 1.25, rounded down. Saturating.
+fn with_quarter(peak: u64) -> u64 {
+    peak.saturating_add(peak / 4)
+}
+
 /// §6 "Estimate": the expected peak of the observer times 1.25 (rounded
 /// down) when it is known and not 0, else `--estimate-base` plus
 /// `--estimate-per-byte` times the main file's size. Saturating.
@@ -456,7 +479,7 @@ pub fn estimate<S: BuildHasher>(
     observer: &Observer,
 ) -> u64 {
     match previous.get(&observer.id) {
-        Some(&peak) if peak != 0 => peak.saturating_add(peak / 4),
+        Some(&peak) if peak != 0 => with_quarter(peak),
         _ => config
             .estimate_base
             .saturating_add(config.estimate_per_byte.saturating_mul(observer.main.size)),
