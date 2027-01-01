@@ -47,6 +47,37 @@ pub(crate) struct SiteOut {
     /// Every `replace` claim that remains a `replace` (a `mixed_set` one
     /// included): the edits of the site, by pieces, with their subjects.
     pub edits: Vec<(Vec<KPiece>, Vec<Digest>)>,
+    /// The two `edits` are the two forms of one edit ([`join_forms`]).
+    pub joined: bool,
+}
+
+/// One edit of two `replace` claims that are one entity's in two forms
+/// (`spec/edits.md` §5.3, WP-1101): a reader that meets the entity's
+/// declaration at the token writes a literal piece, and one that meets a
+/// reference there a spelled piece. `None` unless the claims have the same
+/// subjects, at least one, and the same bytes piece by piece, and differ only
+/// in that. The joined edit is spelled: the readers that have the reference
+/// answer for it.
+fn join_forms(
+    (a, a_val): &(Vec<KPiece>, ClaimVal),
+    (b, b_val): &(Vec<KPiece>, ClaimVal),
+) -> Option<(Vec<KPiece>, ClaimVal)> {
+    if a_val.subjects.is_empty() || a_val.subjects != b_val.subjects || a.len() != b.len() {
+        return None;
+    }
+    let piece = |(x, y): (&KPiece, &KPiece)| match (x, y) {
+        (KPiece::Literal(bytes), spelled @ KPiece::Spelled { text, .. })
+        | (spelled @ KPiece::Spelled { text, .. }, KPiece::Literal(bytes))
+            if bytes == text =>
+        {
+            Some(spelled.clone())
+        }
+        _ => (x == y).then(|| x.clone()),
+    };
+    let pieces = a.iter().zip(b).map(piece).collect::<Option<Vec<_>>>()?;
+    let mut val = a_val.clone();
+    val.join(b_val);
+    Some((pieces, val))
 }
 
 /// The observers of a set of claims of one site, each counted once: those
@@ -150,6 +181,18 @@ pub(crate) fn site(
     let least_subject = subjects.first().copied();
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
+    let mut joined = false;
+    if mixed.is_empty()
+        && refuse.is_none()
+        && let [a, b] = replaces.as_slice()
+        && let Some((pieces, mut val)) = join_forms(a, b)
+    {
+        // An observer that claims both forms is one observer.
+        val.sample = count(&replace_class);
+        replaces = vec![(pieces, val)];
+        joined = true;
+    }
+
     let outcome = if !mixed.is_empty() {
         let mut m = None;
         for v in &mixed {
@@ -209,7 +252,7 @@ pub(crate) fn site(
         let both: BTreeSet<Digest> = keep.union(&unresolved).copied().collect();
         (!both.is_empty()).then(|| count(&both))
     };
-    SiteOut { outcome, blocking, least_subject, edits }
+    SiteOut { outcome, blocking, least_subject, edits, joined }
 }
 
 /// What §5.4's table makes of an insertion site (WP-174).
@@ -376,8 +419,13 @@ pub(crate) fn chosen_range(
     ladder: Option<&crate::ladder::Ladder>,
     claims: Vec<(Stance, Vec<KPiece>, ClaimVal)>,
 ) -> Result<SiteOut, String> {
-    let mut out =
-        SiteOut { outcome: Outcome::Kept, blocking: None, least_subject: None, edits: Vec::new() };
+    let mut out = SiteOut {
+        outcome: Outcome::Kept,
+        blocking: None,
+        least_subject: None,
+        edits: Vec::new(),
+        joined: false,
+    };
     let Some(ladder) = ladder else { return Ok(out) };
     let chosen = ladder.chosen();
     let crate::ladder::Rung::Write { pieces, token: None } = chosen else {

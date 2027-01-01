@@ -9,7 +9,7 @@ mod common;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use common::*;
-use slip_model::edits::{Reason, Role, Severity, subject_flags, tiers};
+use slip_model::edits::{Piece, Reason, Role, Severity, subject_flags, tiers};
 use slip_model::editset::{Basis, Cause, SetState, basis_id};
 use slip_model::{Digest, Phase, Shard, Status};
 use slip_reduce::{Options, ReduceError, Shards, declared, reduce};
@@ -264,6 +264,104 @@ fn divergent() {
     assert_eq!(r.observers, 2);
     assert_eq!(edits(&set), vec![e(A, 5, 6)]);
     assert_eq!(counter(&set, "reduce.sites.rejected"), 1);
+}
+
+/// Two observers, each with one claim of the site `[0, 1)` of [`A`].
+fn two_claims(a: C, b: C, name: &str) -> slip_model::editset::EditSet {
+    let shard = |i, c: C| {
+        let seeds = c.subjects.clone();
+        seeds.into_iter().fold(ShardB::new(i), ShardB::seed).claim(c)
+    };
+    ok(&script(), vec![shard(0, a), shard(1, b)], name)
+}
+
+/// §5.3, one entity in two forms (WP-1101): a literal piece and a spelled one
+/// of the same bytes, in claims with the same subjects, are one edit, and it is
+/// the spelled one, whichever observer is first.
+#[test]
+fn wp1101_one_entity_in_two_forms_is_one_edit() {
+    let literal = || the_edit(A, 0, 1, "U").subjects(&[d(1)]).notes(&["l"]);
+    let named = || replace(A, 0, 1, vec![spelled(d(1), "U")]).subjects(&[d(1)]).notes(&["s"]);
+    for (name, a, b) in [("forms", literal(), named()), ("forms-turned", named(), literal())] {
+        let set = two_claims(a, b, name);
+        assert_eq!(set.state, SetState::Accepted, "{name}: {:?}", set.refusals);
+        assert_eq!(edits(&set), vec![e(A, 0, 1)]);
+        let x = &set.edits[0];
+        assert_eq!(x.pieces, vec![Piece::Spelled { key: d(1), text: b"U".to_vec() }], "{name}");
+        assert_eq!((x.observers, x.votes), (2, 2));
+        assert_eq!(x.first, vec![observer(0), observer(1)]);
+        assert_eq!(x.notes, vec![b"l".to_vec(), b"s".to_vec()]);
+        assert_eq!((counter(&set, "reduce.sites.live"), counter(&set, "reduce.groups")), (1, 1));
+    }
+    // Piece by piece, beside pieces that are equal.
+    let around =
+        |p: P| replace(A, 0, 1, vec![copy(A, 5, 6), p, copy(A, 7, 8)]).subjects(&[d(1), d(2)]);
+    let set = two_claims(around(lit("U")), around(spelled(d(1), "U")), "forms-pieces");
+    let text = b"U".to_vec();
+    assert_eq!(set.edits.len(), 1, "{:?}", set.refusals);
+    assert_eq!(set.edits[0].pieces.len(), 3);
+    assert_eq!(set.edits[0].pieces[1], Piece::Spelled { key: d(1), text });
+    // An observer that claims both is one observer.
+    let both = ShardB::new(0).seed(d(1)).claim(literal()).claim(named());
+    let set = ok(&script(), vec![both], "forms-once");
+    assert_eq!((set.edits.len(), set.edits[0].observers), (1, 1));
+}
+
+/// §5.3: everything else that differs is two edits of one site.
+#[test]
+fn wp1101_two_forms_of_anything_else_stay_divergent() {
+    let literal = |s: &[Digest]| the_edit(A, 0, 1, "U").subjects(s);
+    let named = |s: &[Digest]| replace(A, 0, 1, vec![spelled(d(1), "U")]).subjects(s);
+    let named_as = |p: Vec<P>| replace(A, 0, 1, p).subjects(&[d(1)]);
+    let (one, other, both) = ([d(1)], [d(2)], [d(1), d(2)]);
+    for (name, a, b) in [
+        ("other-subject", literal(&other), named(&one)),
+        ("more-subjects", literal(&both), named(&one)),
+        ("no-subject", literal(&[]), named(&[])),
+        ("one-without", literal(&[]), named(&one)),
+        ("other-bytes", literal(&one), named_as(vec![spelled(d(1), "V")])),
+        ("identifier", literal(&one), named_as(vec![P::I(b"U".to_vec(), Some(d(1)))])),
+        ("two-keys", named(&one), named_as(vec![spelled(d(2), "U")])),
+        ("more-pieces", literal(&one), named_as(vec![spelled(d(1), "U"), copy(A, 5, 6)])),
+        (
+            "one-piece-differs",
+            named_as(vec![lit("U"), copy(A, 5, 6)]),
+            named_as(vec![spelled(d(1), "U"), copy(A, 5, 7)]),
+        ),
+    ] {
+        let set = two_claims(a, b, &format!("forms-{name}"));
+        assert_eq!(causes(&set), vec![Cause::Divergent], "{name}");
+        assert_eq!(refusal_at(&set, Cause::Divergent, A, 0, 1).observers, 2, "{name}");
+    }
+    // Three forms.
+    let set = ok(
+        &script(),
+        vec![
+            ShardB::new(0).seed(d(1)).claim(literal(&one)),
+            ShardB::new(1).seed(d(1)).claim(named(&one)),
+            ShardB::new(2).seed(d(1)).claim(named_as(vec![spelled(d(2), "U")])),
+        ],
+        "forms-three",
+    );
+    assert_eq!(refusal_at(&set, Cause::Divergent, A, 0, 1).observers, 3);
+}
+
+/// §5.4 row 4: the one edit of two forms is contested as any other.
+#[test]
+fn wp1101_two_forms_and_a_keep_are_contested() {
+    let set = ok(
+        &script(),
+        vec![
+            ShardB::new(0).seed(d(1)).claim(the_edit(A, 0, 1, "U").subjects(&[d(1)])),
+            ShardB::new(1)
+                .seed(d(1))
+                .claim(replace(A, 0, 1, vec![spelled(d(1), "U")]).subjects(&[d(1)])),
+            ShardB::new(2).claim(keep(A, 0, 1)),
+        ],
+        "forms-keep",
+    );
+    assert_eq!(causes(&set), vec![Cause::Contested]);
+    assert_eq!(refusal_at(&set, Cause::Contested, A, 0, 1).first, vec![observer(2)]);
 }
 
 /// §5.4 row 4: `replace` and `keep`: `contested`, counting the observers
