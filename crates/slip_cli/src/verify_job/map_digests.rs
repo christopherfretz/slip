@@ -2,14 +2,14 @@
 //! the job parsed are those of the map shard. Where they are not, the reason of the
 //! verdict keeps which of them differ (`spec/landed/migrate/WP-1072.md`). The judge of a
 //! migration runs such a job again ([`asks`]), and the job writes what it had in place of
-//! the map's ([`Odd`], `spec/landed/migrate/WP-1119.md`).
+//! the map's ([`odd`], `spec/landed/migrate/WP-1119.md`).
 use slip_digest::{Detail, Input, Options, trace::trace};
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum, tu_digest};
 use slip_model::text_escape::escape;
 use slip_model::verdict::VerdictKind;
 use slip_model::{Digest, Shard};
 use slip_refactor::relocate::harness::require_harness_gate;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
@@ -119,18 +119,24 @@ pub(super) fn odd(
             twice => twice.map_or("none".to_owned(), |g| g.digest.to_string()),
         };
         lines.push(format!("group {name}: a second walk of this parse gives {said}"));
+        let same: BTreeSet<_> = twice
+            .iter()
+            .flat_map(|g| g.units.iter().flatten())
+            .map(|unit| (unit.key, unit.digest, unit.flags))
+            .collect();
         for unit in group.units.iter().flatten() {
             let names = &again.output.names;
             let called = names.binary_search_by_key(&unit.key, |(key, _)| *key);
             let called = called.map_or("", |at| &names[at].1);
-            let same = twice.is_some_and(|g| g.units.iter().flatten().any(|u| u == unit));
-            let other = if same { "" } else { " (not in the second walk)" };
             let (key, digest, flags) = (unit.key, unit.digest, unit.flags);
+            let same = same.contains(&(key, digest, flags));
+            let other = if same { "" } else { " (not in the second walk)" };
             lines.push(format!("unit {key} {digest} {flags} {}{other}", escape(called.as_bytes())));
         }
     }
+    let traces: BTreeMap<_, _> = again.traces.iter().map(|t| ((t.key, t.digest), t)).collect();
     for (_, unit) in units() {
-        let at = again.traces.iter().find(|t| (t.key, t.digest) == (unit.key, unit.digest));
+        let at = traces.get(&(unit.key, unit.digest));
         let mut line = format!("bytes {} ", unit.key);
         match at {
             Some(trace) => {
