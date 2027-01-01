@@ -105,7 +105,8 @@ impl protocol::Driver for Engine<'_, '_> {
             if let Some(turned) = self.turned.get_mut(&image.id.overlay) {
                 turned.says(m);
             }
-            self.list_judgment(image, &answer)?;
+            let untried = self.untried(m)?;
+            self.list_judgment(image, &answer, &untried)?;
         }
         self.trial = true;
         Ok(answer)
@@ -177,7 +178,12 @@ impl protocol::Driver for Engine<'_, '_> {
 impl Engine<'_, '_> {
     /// WP-1091. Write what the image that was just judged shows, before the search goes on: a
     /// run that is stopped has this list. Nothing is accepted here and nothing noted.
-    fn list_judgment(&self, image: &Prepared, answer: &protocol::Judgment<Measured>) -> Result<()> {
+    fn list_judgment(
+        &self,
+        image: &Prepared,
+        answer: &protocol::Judgment<Measured>,
+        untried: &late::Untried,
+    ) -> Result<()> {
         // A plan that looks past a collision starts when the list of the run is written.
         let first = self.p.trace.past.plans == 0;
         let Some(dir) = self.basis.args.rounds_dir.as_ref().filter(|_| first) else {
@@ -199,6 +205,7 @@ impl Engine<'_, '_> {
         let mut judged = conflicts::Judged {
             m,
             tried: &self.tried,
+            untried,
             front_end: basis.args.spelling_query.uses().then_some(&self.front_end),
             accepted: refused.is_empty() && m.publishes,
             refused,
@@ -338,6 +345,16 @@ pub(super) fn run(
     let end = searched.as_ref().ok().and_then(|result| result.control.as_ref());
     let end = end.map(|c| &c.judgment.evidence);
     engine.front_end.count(end, &mut engine.driver.spelling_query.uses);
+    let untried = match end.filter(|_| basis.args.rounds_dir.is_some()) {
+        Some(m) => engine.untried(m)?,
+        None => late::Untried::default(),
+    };
+    // Another end of the search comes again, whatever its limit.
+    let limited = |end: &str| matches!(end, "budget" | "nothing_to_propose");
+    let goes_on =
+        engine.late_is_over() && searched.as_ref().is_ok_and(|result| limited(result.forward_stop));
+    let untried = late::Untried { goes_on, ..untried };
+    let left = goes_on && !untried.at.is_empty();
     let Engine {
         counts,
         judges,
@@ -376,6 +393,7 @@ pub(super) fn run(
             let judged = conflicts::Judged {
                 m: &m,
                 tried: &tried,
+                untried: &untried,
                 front_end: basis.args.spelling_query.uses().then_some(&front_end),
                 refused: basis.selected.iter().map(|o| o.id).collect(),
                 image: (&m.image, &image),
@@ -439,6 +457,7 @@ pub(super) fn run(
                     let mut judged = conflicts::Judged {
                         m: &m,
                         tried: &tried,
+                        untried: &untried,
                         front_end: basis.args.spelling_query.uses().then_some(&front_end),
                         refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
                         image: (&c.image.overlay, &c.image.movers),
@@ -497,7 +516,7 @@ pub(super) fn run(
                             let accepted = |id| equal(id) || texts.contains(&id);
                             held.retain(|id| !accepted(Digest(*id)));
                             let end = (result.stop, result.forward_stop);
-                            let mut why = m.why_stopped(end, &held);
+                            let mut why = m.why_stopped(end, &held, left);
                             why.extend(got_worse);
                             conflicts::say_why(&mut list.0, why.clone());
                             if let Value::Object(fields) = &mut trace {
@@ -514,7 +533,7 @@ pub(super) fn run(
                             let mut held = rejected.clone();
                             held.retain(|id| refused.contains(&Digest(*id)));
                             let end = (result.stop, result.forward_stop);
-                            let mut said = m.why_stopped(end, &held);
+                            let mut said = m.why_stopped(end, &held, left);
                             said.extend(got_worse);
                             conflicts::say_why(&mut list.0, said);
                             p.list_alone(list, basis)?;
