@@ -236,6 +236,10 @@ impl Basis<'_> {
 /// the summary.
 const WITHOUT: &str = "readers_without_a_verdict";
 
+/// WP-1122. Why the search proposes nothing where a name has spellings that are left.
+const LATE_IS_OVER: &str = "the half of the judgments of `--judge-rounds` in which the search \
+                            tries other spellings of kept names is used up; with more it goes on";
+
 /// The end of a search that published nothing, for a person.
 fn why_stopped(stop: protocol::Stop, forward: &str) -> &'static str {
     use protocol::Stop;
@@ -358,12 +362,14 @@ impl Measured {
         &self,
         (stop, forward): (protocol::Stop, &str),
         rejected: &BTreeSet<protocol::Digest>,
+        untried: bool,
     ) -> Vec<(String, Value)> {
         let without = self.without_a_verdict();
         let lost = without.len();
         let others = rejected.iter().any(|id| !without.contains(&Digest(*id)));
         let mut why = match stop {
             protocol::Stop::Rejected if lost > 0 && !others => "no other reader rejects the image",
+            protocol::Stop::Rejected if untried => LATE_IS_OVER,
             _ => why_stopped(stop, forward),
         }
         .to_owned();
