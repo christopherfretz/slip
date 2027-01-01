@@ -14,6 +14,7 @@ use slip_model::Digest;
 use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
+use slip_model::migrate::macro_locals::{FACT_KIND_MACRO_LOCALS, MacroLocal};
 use slip_model::migrate::{
     BASIS_EXT_BRINGER_HOLDERS, BASIS_EXT_DESTINATION, BASIS_EXT_DIRECTIVE_FALLBACK,
     BASIS_FILE_EXT_MACRO_ROOT_CUTS, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
@@ -46,8 +47,10 @@ use crate::ordered::in_order;
 
 mod body;
 mod frozen;
+mod macro_locals;
 mod macro_openings;
 pub use body::{Bodies, Body};
+pub use macro_locals::SplitMacroLocals;
 mod plan_gaps;
 pub use plan_gaps::{LeftOut, PlanGap, PlanGapKind, left_out};
 mod physical;
@@ -805,6 +808,9 @@ pub struct FoldOutput {
     /// WP-1007: the entries of the policy that name nothing in the facts, where a reader
     /// among `plan_gaps` has none. Without such a reader they are an error.
     pub unbound: Vec<PolicyEntry>,
+    /// WP-1123: the calls of read-only macros whose file-local declarations have users on
+    /// both sides, by place. A judged plan with one is not to be published.
+    pub split_macro_locals: Vec<SplitMacroLocals>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1272,6 +1278,7 @@ fn fold_from_summary(
     let mut bodies = Bodies::default();
     let mut shared_text = BTreeSet::new();
     let mut macro_opening_facts = macro_openings::Facts::default();
+    let mut macro_locals = macro_locals::MacroLocals::default();
     let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
     // WP-254 (OWN-G2): canonical paths of files in neither `--owned` nor
     // `--readonly` that carry an ownership row declaring an entity under `--from`.
@@ -1697,6 +1704,13 @@ fn fold_from_summary(
                     let uses = slip_model::migrate::body::BodyUse::read(&row.payload)
                         .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
                     bodies.read(&blob.file, blob_idx, uses);
+                }
+                FACT_KIND_MACRO_LOCALS if options.physical_only => {
+                    let rows = MacroLocal::read(&row.payload).map_err(|e| {
+                        let detail = format!("macro locals row: {e}");
+                        FoldError::BadBlob { blob: blob_id, detail }
+                    })?;
+                    macro_locals.read(&blob.file, rows);
                 }
                 FACT_KIND_MACRO_OPENINGS => {
                     let uses = MacroOpeningUse::read_row(&row.payload).map_err(|e| {
@@ -2238,6 +2252,7 @@ fn fold_from_summary(
     let mut s7_frontier: Vec<Digest> = stay_set.keys().copied().collect();
     let mut s7_propagated: BTreeSet<Digest> = s7_frontier.iter().copied().collect();
     let mut fixed_point_steps: u64 = 0;
+    macro_locals.join();
     loop {
         fixed_point_steps += 1;
         if fixed_point_steps > options.max_fixed_point_steps {
@@ -2279,6 +2294,18 @@ fn fold_from_summary(
                     }
                 }
             }
+        }
+
+        // WP-1123: what a read-only macro writes goes with its users. Where users are on
+        // both sides, those that were to move are kept once all else is known.
+        let stays = |key: &Digest| stay_set.contains_key(key);
+        let mut tied = macro_locals.follow(&stays);
+        let mut arm = macro_locals::LOCAL;
+        if tied.is_empty() && additions.is_empty() {
+            (tied, arm) = (macro_locals.keep(&stays), macro_locals::USER);
+        }
+        for (key, by) in tied {
+            additions.push((key, StayReason::S7Primary, Came::Edge(by, arm)));
         }
 
         // The ladder pass makes no lookup predictions here.
@@ -2367,6 +2394,12 @@ fn fold_from_summary(
             via,
             at: None,
         });
+    }
+
+    if let Some(table) = &mut physical {
+        for (by, key, arm) in macro_locals.ties(&|key| stay_set.contains_key(key)) {
+            table.follow(by, key, arm);
+        }
     }
 
     // Post-fixpoint `adl_hold` guard (`spec/migrate.md` §4.3, F1-ADL §3.3):
@@ -3585,6 +3618,7 @@ fn fold_from_summary(
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         plan_gaps,
         unbound,
+        split_macro_locals: macro_locals.split(),
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
