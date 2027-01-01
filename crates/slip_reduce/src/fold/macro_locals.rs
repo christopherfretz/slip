@@ -1,8 +1,8 @@
 //! WP-1123 (`spec/migrate.md` §4.3, `spec/landed/migrate/WP-1123.md`). One call of a
 //! read-only macro writes its file-local declarations into an owned opening. They are one
 //! text, so they are on one side, and the units that name them say on which: a user that
-//! stays is the root of their stay. The tie has that direction only, since a user that
-//! moves is no reason for another to stay.
+//! stays and names them in text that no edit reaches is the root of their stay. The tie has
+//! that direction only, since a user that moves is no reason for another to stay.
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
@@ -64,7 +64,8 @@ impl MacroLocals {
     }
 
     /// The declarations of each call that has to stay now: a user stays whose text cannot
-    /// name them elsewhere, or every user does.
+    /// name them elsewhere. One with the names in owned text gets the path, so it is no
+    /// reason, also where no other user is.
     pub fn follow(&mut self, stays: &dyn Fn(&Digest) -> bool) -> Vec<Follower> {
         let mut out = Vec::new();
         for call in self.0.values_mut().filter(|call| !call.follows && !call.own) {
@@ -73,8 +74,7 @@ impl MacroLocals {
                 continue;
             }
             let fixed = call.users.iter().find(|(user, fixed)| **fixed && stays(user));
-            let all = || call.users.iter().next().filter(|_| call.users.keys().all(stays));
-            let Some((&user, _)) = fixed.or_else(all) else { continue };
+            let Some((&user, _)) = fixed else { continue };
             call.follows = true;
             out.extend(call.locals.iter().map(|&local| (local, user)));
         }
@@ -98,12 +98,15 @@ impl MacroLocals {
     }
 
     /// What stays for what in the end, each with the arm of the tie: the declarations for
-    /// every user that stays, and those that are kept for the declarations.
+    /// every user that holds them, and those that are kept for the declarations.
     pub fn ties(&self, stays: &dyn Fn(&Digest) -> bool) -> Vec<(Digest, Digest, &'static str)> {
         let mut out = Vec::new();
         for call in self.0.values().filter(|call| call.follows) {
-            for &user in call.users.keys().filter(|user| stays(user)) {
+            for (&user, &fixed) in call.users.iter().filter(|(user, _)| stays(user)) {
                 let kept = call.kept.contains(&user);
+                if !kept && !fixed {
+                    continue;
+                }
                 let pairs = call
                     .locals
                     .iter()
@@ -159,14 +162,18 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_an_edit_reaches_decides_only_where_every_user_stays() {
+    fn a_name_that_an_edit_reaches_holds_nothing() {
+        assert_eq!(calls(&[(A, false)]).follow(&|key| *key == A), []);
         let users = [(A, false), (B, true)];
         assert_eq!(calls(&users).follow(&|key| *key == A), []);
-        assert_eq!(calls(&users).follow(&|key| [A, B].contains(key)), [(F, B), (E, B)]);
+        let mut both = calls(&users);
+        assert_eq!(both.follow(&|key| [A, B].contains(key)), [(F, B), (E, B)]);
+        // They stay for the one that needs it, and nobody is kept.
+        assert_eq!(both.keep(&|_| true), []);
+        assert_eq!(both.ties(&|_| true), [(B, F, LOCAL), (B, E, LOCAL)]);
         let mut other = calls(&users);
         assert_eq!(other.follow(&|key| *key == B), [(F, B), (E, B)]);
         assert_eq!(other.keep(&|key| *key == B), [(A, F)]);
-        assert_eq!(calls(&[(A, false)]).follow(&|key| *key == A), [(F, A), (E, A)]);
     }
 
     #[test]

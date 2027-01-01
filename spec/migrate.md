@@ -2114,8 +2114,9 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      held by S2 that pulls its primary in is `[S2DeclaredOnly]`).
    - **Macro locals (`S7Primary`, arms `macro_local` and `macro_local_user`, WP-1123)**:
      in the judged pass alone, from kind 39. All units of one call stay if a user
-     stays that has the name in text which no edit reaches, or if there are users
-     and all of them stay. This is no link: a user does not stay for them. Once a
+     stays that has the name in text which no edit reaches. A user that stays and
+     has it in owned text alone holds nothing, since it gets the path. This is no
+     link: a user does not stay for them. Once a
      step adds nothing else, a user that would move from units which stay so is
      kept too, and the call is in `FoldOutput::split_macro_locals`.
      A judged plan with one is not published
