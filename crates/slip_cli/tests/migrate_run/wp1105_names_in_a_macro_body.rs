@@ -222,6 +222,28 @@ fn wp1105_a_body_parameter_named_as_the_new_root_holds_the_name() {
     }
 }
 
+/// WP-1105. Without the judged search nothing reads the image first, so both names are
+/// refused in the body, with the reasons that they had, and what they name stays.
+#[test]
+fn wp1105_without_the_judged_search_both_names_are_refused() {
+    for (tag, h, main, value, why) in [
+        ("call", CALL, CALL_MAIN, 1, "spell_rejected: anchor_unnamed"),
+        ("base", BASE, BASE_MAIN, 12, "cause declarative"),
+    ] {
+        for standard in STANDARDS {
+            let root = test_root(&format!("wp1105-ladders-{tag}-{standard}"));
+            let files = [("dep/dep.h", DEP), ("h.h", h)];
+            let options = ["--site-ladders"];
+            let (_, said, summary) =
+                run_to_end(&root, "8", main, "", &files, (&options, standard), |_| {});
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            assert!(!patch.contains("+#define"), "{tag}: {patch}");
+            assert_eq!(notes(&root, &summary), [why], "{tag}: {said}");
+            same_value(standard, &root, &summary, value);
+        }
+    }
+}
+
 /// §11.3. A declarator in a body declares, so the claim at its name is refused as before. The
 /// plan writes the declarator with its declaration, without a leading `::`, with the name in
 /// the body and with the name an argument.
