@@ -3122,6 +3122,9 @@ mod tried_candidates;
 mod unnamed_namespace_uses;
 #[path = "migrate_run/unparsed_units.rs"]
 mod unparsed_units;
+#[path = "migrate_run/unplaced_ends.rs"]
+mod unplaced_ends;
+
 #[path = "migrate_run/unplanned_qualifier.rs"]
 mod unplanned_qualifier;
 #[path = "migrate_run/unreached_asm.rs"]

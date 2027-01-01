@@ -136,7 +136,7 @@ int main() {{
 }
 
 /// What the program `files` returns, as it is and moved by hand.
-fn by_hand(files: &[(&str, &str)], compiler: &Compiler, standard: &str) -> [i32; 2] {
+pub(super) fn by_hand(files: &[(&str, &str)], compiler: &Compiler, standard: &str) -> [i32; 2] {
     ["legacy", "acme"].map(|name| {
         let root = test_root("wp937-by-hand");
         for (file, text) in files {

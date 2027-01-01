@@ -1989,7 +1989,7 @@ fn run_steps(
     let plan_state =
         if one_pass { share_moved.plan_state(&final_stop_reason, plan_state) } else { plan_state };
     let decided = judge_driver.images.decided(judged, selected.len());
-    let (digest_fields, digest_lines) = judge_driver.images.digests(judged);
+    let (digest_fields, digest_lines) = judge_driver.images.digests(judged, &selected);
     let overruled = judge_driver.images.overruled(judged);
     // An image that is not published can have such readers beside a refused one.
     let asks_texts = judge_driver.images.asks_texts(judged);

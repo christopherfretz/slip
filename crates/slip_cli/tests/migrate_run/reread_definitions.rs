@@ -224,7 +224,7 @@ fn starts(ended: &Ended) -> usize {
 }
 
 /// WP-1048, `spec/landed/migrate/WP-1048.md`: the readers are not asked again for each
-/// unit of a refuted batch. What the search finds is what single projections gave.
+/// unit of a refuted batch.
 #[test]
 fn wp1048_a_refuted_batch_reads_no_reader_again_for_each_unit() {
     let mut runs = Vec::new();
@@ -237,7 +237,9 @@ fn wp1048_a_refuted_batch_reads_no_reader_again_for_each_unit() {
         let summary = json::parse(&summary).unwrap();
         let round = &rows(&summary, "rounds")[0];
         let control = round.get("site_ladders").unwrap().get("judged_control").unwrap();
-        // The batch, and then what is left without the one unit that is refuted.
+        // The batch makes a reader worse, so it is the last one (WP-1110). No unit is looked
+        // at alone, and the list is of its image.
+        assert_eq!(get_str(control, "stop"), Some("readers_worse"), "{good}");
         let [generation] = rows(control, "generations") else { panic!("{control:?}") };
         let trials: Vec<_> = rows(generation, "trials")
             .iter()
@@ -249,11 +251,10 @@ fn wp1048_a_refuted_batch_reads_no_reader_again_for_each_unit() {
                 })
             })
             .collect();
-        assert_eq!(trials, [[good + 1, 1, 1], [good, 0, 0]], "{control:?}");
+        assert_eq!(trials, [[good + 1, 1, 0]], "{control:?}");
         let states: Vec<_> =
             rows(control, "units").iter().map(|u| get_str(u, "state").unwrap()).collect();
-        assert_eq!(states.iter().filter(|&&s| s == "refuted").count(), 1, "{states:?}");
-        assert_eq!(states.iter().filter(|&&s| s == "accepted").count(), good, "{states:?}");
+        assert_eq!(states, vec!["accepted"; good + 1]);
         assert_eq!(starts(&serial), starts(&parallel));
         runs.push(starts(&serial));
     }

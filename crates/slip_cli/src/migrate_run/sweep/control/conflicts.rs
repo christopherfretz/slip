@@ -41,6 +41,7 @@ mod overrule;
 mod resolutions;
 mod spaces;
 mod stays;
+pub(super) mod worse;
 use resolutions::{Cause, Names, Resolution, Rules, Side};
 use spaces::Spaces;
 pub(super) use stays::SPREADS;
@@ -3240,6 +3241,9 @@ fn words(list: &Value) -> String {
     }
     if list.get(WHY).is_some() {
         let _ = writeln!(out, "why the search stopped: {}", word(list, WHY));
+    }
+    for line in worse::lines(list) {
+        let _ = writeln!(out, "{line}");
     }
     for item in list.get("items").and_then(Value::as_array).unwrap_or_default() {
         let state = if word(item, "state") == "looked_past" { ", looked past" } else { "" };

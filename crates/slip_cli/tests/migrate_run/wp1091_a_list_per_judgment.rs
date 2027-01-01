@@ -358,15 +358,17 @@ fn stopped(root: &Path, header: &str, readers: usize, options: &[&str], number: 
     assert_eq!(status.signal(), Some(15), "{status:?}");
 }
 
-/// WP-1099 (1): the search tries a batch in the second judgment, and throws it away. So the
+/// WP-1099 (1): the search tries a step in the second judgment, and throws it away. So the
 /// highest list is not that of the image that the search keeps. It names a reader that the end
-/// accepts, and has no item of the final list. Those are the items of the first.
+/// accepts, and has no item of the final list. Those are the items of the first. A batch of
+/// several steps that more readers gain by is kept (WP-1110 §1): then the highest list is that
+/// of the end.
 #[test]
 fn wp1099_the_highest_list_can_be_of_a_trial_that_is_thrown_away() {
     use super::reread_definitions::{STAY, repairs, run_files};
 
     let root = test_root("wp1099-trial");
-    let ended = run_files(&root, &repairs(4), STAY, 1, &["--judge-rounds", "2"]);
+    let ended = run_files(&root, &repairs(0), STAY, 1, &["--judge-rounds", "2"]);
     assert_eq!(ended.code, Some(1));
     let out = root.join("out");
     assert_eq!(of_judgments(&out), first(2));
@@ -379,6 +381,15 @@ fn wp1099_the_highest_list_can_be_of_a_trial_that_is_thrown_away() {
     assert!(ids(&two).iter().all(|id| !ids(&last).contains(id)), "{two:?}");
     assert_eq!(mains(&two), [["c.cpp"]; 3], "{two:?}");
     assert!(!mains(&last).concat().contains(&"c.cpp"), "{last:?}");
+
+    let root = test_root("wp1110-kept");
+    let ended = run_files(&root, &repairs(4), STAY, 1, &["--judge-rounds", "2"]);
+    assert_eq!(ended.code, Some(1));
+    let out = root.join("out");
+    assert_eq!(of_judgments(&out), first(2));
+    let (two, last) = (list(&out, "conflicts.judgment-2.json"), list(&out, LISTS[0]));
+    assert_eq!(ids(&two), ids(&last));
+    assert_eq!(mains(&last), [["c.cpp"]; 3], "{last:?}");
 }
 
 /// WP-1099 (2): the given steps file has the name of a list of a judgment. The start of the run
