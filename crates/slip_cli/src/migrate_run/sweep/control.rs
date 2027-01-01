@@ -518,7 +518,9 @@ pub(super) fn run(
                             let end = (result.stop, result.forward_stop);
                             let mut why = m.why_stopped(end, &held, left);
                             why.extend(got_worse);
-                            conflicts::say_why(&mut list.0, why.clone());
+                            let again = driver.again.field();
+                            let told = why.iter().cloned().chain(again).collect();
+                            conflicts::say_why(&mut list.0, told);
                             if let Value::Object(fields) = &mut trace {
                                 fields.extend(why);
                             }
@@ -535,6 +537,7 @@ pub(super) fn run(
                             let end = (result.stop, result.forward_stop);
                             let mut said = m.why_stopped(end, &held, left);
                             said.extend(got_worse);
+                            said.extend(driver.again.field());
                             conflicts::say_why(&mut list.0, said);
                             p.list_alone(list, basis)?;
                             return Err(Failure::Input(why));
@@ -589,6 +592,7 @@ pub(super) fn run(
     if let Value::Object(fields) = &mut trace {
         fields.extend(p.trace.past.written().map(|at| (conflicts::FIELD.into(), at)));
         fields.extend(p.stayed());
+        fields.extend(driver.again.field());
         if !p.trace.gaps.is_empty() {
             fields.push((unwritten::GAPS.into(), p.trace.gaps(context.table)));
         }

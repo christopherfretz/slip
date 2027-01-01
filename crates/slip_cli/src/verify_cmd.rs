@@ -32,6 +32,7 @@ use crate::image::Image;
 use crate::migrate_run::command_files::CommandFiles;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
+use crate::verify_job::map_digests;
 
 /// Select exact observer IDs for the migration harness, including distinct
 /// configurations of the same source file.
@@ -167,6 +168,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         moved: None,
         outcome_digest: false,
         spelling_query: SpellingQuery::Off,
+        rounds_dir: None,
     });
     let (summary, report) = verify_pass(
         a,
@@ -271,7 +273,13 @@ pub(crate) struct Migration<'a> {
     pub outcome_digest: bool,
     /// Each reader is asked for the spellings of its refuted names (WP-985).
     pub spelling_query: SpellingQuery,
+    /// Where the evidence of R2 is kept (WP-1119).
+    pub rounds_dir: Option<&'a Path>,
 }
+
+/// How often more the judge of a migration asks a reader whose source had other digests
+/// than the map's (`spec/landed/migrate/WP-1119.md`).
+const JUDGED_AGAIN: u64 = 2;
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
@@ -300,6 +308,9 @@ pub(crate) fn verify_pass(
     let tokens = commands::token_pool(a.run.jobs);
     let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
     options.image_identity = crate::survey_key::cached_coordinator_image_identity();
+    if migration.is_some_and(|m| m.moved.is_some()) {
+        options.again = Some(pool::Again { asks: map_digests::asks, most: JUDGED_AGAIN });
+    }
     let mut worker = commands::worker_command(&a.run)?;
     worker.args.extend(worker_options(a.findings, a.locate));
     if every_compile {
@@ -353,6 +364,14 @@ pub(crate) fn verify_pass(
             unreachable!("verify gives every job a post and no transform: {what}")
         }
     };
+
+    let rounds = migration.and_then(|m| m.rounds_dir).filter(|_| !summary.again.is_empty());
+    if let (Some(from), Some(to)) = (&diagnostics, rounds)
+        && let Err(e) = map_digests::gather(from, to)
+    {
+        // The judgment does not need it.
+        progress::note(|| format!("the source digests of a reader are not kept: {e}"));
+    }
 
     // The report (§7.1), observer by observer in plan order.
     let mut report = report_for_pass(
@@ -758,16 +777,16 @@ impl<'a> Sidecars<'a> {
 }
 
 // Eviction can restart a job with the same attempt number. Only a
-// single completed job can bind a sidecar that has no attempt nonce.
+// single completed job can bind a sidecar that has no attempt nonce, or
+// the last of several that all completed: each of them wrote its own (WP-1119).
 fn single_completed_jobs(jobs: &[slip_model::Job]) -> HashMap<Digest, bool> {
-    let mut eligible = HashMap::new();
+    let mut ran = HashMap::new();
     for job in jobs {
-        eligible
-            .entry(job.observer)
-            .and_modify(|eligible| *eligible = false)
-            .or_insert(job.attempt == 1 && job.end == End::Completed);
+        let (times, whole) = ran.entry(job.observer).or_insert((0, true));
+        *times += 1;
+        *whole &= job.attempt == *times && job.end == End::Completed;
     }
-    eligible
+    ran.into_iter().map(|(observer, (_, whole))| (observer, whole)).collect()
 }
 
 pub(crate) fn diagnostic_dir(
@@ -905,6 +924,7 @@ mod tests {
         let evicted = Digest([2; 32]);
         let retried = Digest([3; 32]);
         let twice = Digest([4; 32]);
+        let again = Digest([5; 32]);
         let id = Some(Digest([9; 32]));
         let jobs = [
             job(good, id),
@@ -913,12 +933,15 @@ mod tests {
             slip_model::Job { attempt: 2, ..job(retried, id) },
             job(twice, id),
             job(twice, id),
+            job(again, id),
+            slip_model::Job { attempt: 2, ..job(again, id) },
         ];
         let eligible = single_completed_jobs(&jobs);
         assert!(eligible[&good]);
         assert!(!eligible[&evicted]);
         assert!(!eligible[&retried]);
         assert!(!eligible[&twice]);
+        assert!(eligible[&again]);
     }
 
     // Review round 2 (F6, M13): a sidecar has no attempt nonce, so the fold
