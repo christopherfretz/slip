@@ -78,6 +78,14 @@ struct Lab {
     /// How many units each call of `project_each` had, and all calls of `project`.
     batches: Vec<usize>,
     projected: usize,
+    worse: Worse,
+}
+
+/// [`Driver::ends_when_worse`].
+#[derive(PartialEq)]
+enum Worse {
+    Charges,
+    Ends,
 }
 
 impl Lab {
@@ -102,6 +110,7 @@ impl Lab {
             at_once: false,
             batches: vec![],
             projected: 0,
+            worse: Worse::Charges,
         }
     }
     fn image(&self, bits: u32) -> Image {
@@ -161,6 +170,9 @@ impl Driver for Lab {
     }
     fn goes_back(&self, _: &TestControl, _: &[Unit]) -> bool {
         self.judged.len() >= self.back_after
+    }
+    fn ends_when_worse(&self) -> bool {
+        self.worse == Worse::Ends
     }
     fn refutes(&self, trial: &Judgment<u32>, _: &[Unit]) -> BTreeSet<UnitId> {
         (self.names)(trial.evidence).into_iter().map(|bit| unit(bit).deltas).collect()
@@ -2080,4 +2092,103 @@ fn wp1072_a_batch_that_loses_a_reader_is_halved_to_the_end() {
     assert_eq!(out.stop, Stop::Published);
     assert_eq!(out.control.as_ref().unwrap().image.bits, 0xef);
     assert_eq!(story(&out, &unit(4)).last(), Some(&&Decision::Declined("no_verdict")));
+}
+
+/// WP-1110. A batch of sixteen units, each with a file and a reader of its own. Those of `harm`
+/// make their reader `worse`, and the others cure theirs. `names` are refuted by a text.
+fn a_round(harm: u32, worse: fn(u8, u32) -> Reader, names: fn(u32) -> Vec<u8>) -> Lab {
+    let oracle = move |bits: u32| {
+        let one = |i: u32| {
+            let (file, has, harms) = (i as u8, bits >> i & 1 == 1, harm >> i & 1 == 1);
+            let answer = if has && harms { worse(file, 1) } else { reader(has || harms, file, 0) };
+            (digest(i), answer)
+        };
+        (0..16).map(one).collect()
+    };
+    let mut lab = Lab::new(oracle, vec![(0..16).map(unit).collect()]);
+    lab.files = std::array::from_fn(|i| i as u8);
+    (lab.names, lab.worse) = (names, Worse::Ends);
+    lab
+}
+
+fn rejects(file: u8, row: u32) -> Reader {
+    reader(false, file, row)
+}
+
+/// `spec/landed/migrate/WP-1110.md` §1: a round that made readers worse is the last one, and no
+/// unit of it is projected alone. The search ends on its image if more readers gained by it than
+/// lost, whether the loss is a rejection or a missing verdict. It never publishes that image.
+#[test]
+fn wp1110_a_round_that_makes_a_reader_worse_is_the_last() {
+    let all = (1_u32 << 16) - 1;
+    for worse in [rejects, without_a_verdict] {
+        // The last one is a tie.
+        for (harm, kept) in [(1 << 7, true), (0x7f, true), (0x1ff, false), (0xff, false)] {
+            let mut lab = a_round(harm, worse, |_| vec![]);
+            let out = lab.go();
+            let tag = format!("{harm:x} {kept}");
+            assert_eq!(
+                (out.stop, out.forward_stop),
+                (Stop::ReadersWorse, "readers_worse"),
+                "{tag}"
+            );
+            // The one projection is that of the whole batch.
+            assert_eq!((lab.projected, &*lab.batches, out.judgments), (1, &[][..], 2), "{tag}");
+            let [round] = &out.generations[..] else { panic!("{tag}: {out:?}") };
+            let [trial] = &round.trials[..] else { panic!("{tag}: {round:?}") };
+            assert_eq!(trial.declined, (!kept).then_some("readers_worse"), "{tag}");
+            assert!(trial.split.is_none() && trial.exact.is_empty(), "{tag}: {trial:?}");
+            let lost: Readers = (0..16).filter(|i| harm >> i & 1 == 1).map(digest).collect();
+            assert_eq!(trial.regressed, lost, "{tag}");
+
+            let control = out.control.as_ref().unwrap();
+            let batch: BTreeSet<_> = (0..16).map(|bit| unit(bit).deltas).collect();
+            let (bits, accepted) = if kept { (all, batch) } else { (0, BTreeSet::new()) };
+            assert_eq!((control.image.bits, &control.accepted), (bits, &accepted), "{tag}");
+            assert!(control.image.settled, "{tag}");
+            assert_eq!(control.judgment.readers, (lab.oracle)(bits), "{tag}");
+            assert_eq!((round.control, &round.accepted), (Some(control.id), &accepted), "{tag}");
+            assert_eq!(out.failure_readers, control.rejected(), "{tag}");
+            let end = story(&out, &unit(0)).pop().unwrap();
+            let declined = Decision::Declined("readers_worse");
+            assert_eq!(*end == declined, !kept, "{tag}: {end:?}");
+        }
+    }
+}
+
+/// §1: what a text names is refuted as before, and so is a batch of one unit. Neither builds an
+/// image of a unit alone. Without the flag every unit is found as before.
+#[test]
+fn wp1110_a_named_unit_and_a_batch_of_one_do_not_end_the_search() {
+    let named = |bits: u32| if bits >> 7 & 1 == 1 { vec![7] } else { vec![] };
+    let mut lab = a_round(1 << 7, rejects, named);
+    let out = lab.go();
+    assert_eq!((out.stop, out.judgments, lab.batches.len()), (Stop::Published, 3, 0));
+    assert_eq!(out.control.unwrap().image.bits, 0xffff ^ 1 << 7);
+
+    let mut lab = a_round(1, rejects, |_| vec![]);
+    lab.offers = vec![vec![unit(0)], (1..16).map(unit).collect()];
+    let out = lab.go();
+    assert_eq!((out.stop, out.judgments, lab.batches.len()), (Stop::Published, 3, 0));
+    assert_eq!(out.control.unwrap().image.bits, 0xfffe);
+
+    let mut lab = a_round(1 << 7, rejects, |_| vec![]);
+    lab.worse = Worse::Charges;
+    let out = lab.go();
+    assert_eq!((out.stop, &*lab.batches), (Stop::Published, &[16][..]));
+}
+
+/// §1: at any number of harmed readers, `Published` is an end at which no reader is rejected: here
+/// the image before the round, where the first image was accepted whole.
+#[test]
+fn wp1110_no_end_is_published_while_a_reader_is_rejected() {
+    for harmed in 0..=16 {
+        let harm = (1_u32 << harmed) - 1;
+        for worse in [rejects, without_a_verdict] {
+            let out = a_round(harm, worse, |_| vec![]).go();
+            let rejected = out.control.as_ref().unwrap().rejected();
+            assert_eq!(out.stop == Stop::Published, rejected.is_empty(), "{harmed}: {out:?}");
+            assert_eq!(out.stop == Stop::Published, harmed == 0 || harmed == 16, "{harmed}");
+        }
+    }
 }

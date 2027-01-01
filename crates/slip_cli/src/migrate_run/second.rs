@@ -28,7 +28,7 @@ use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
-use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
+use slip_verify::run::migration::{JudgedRow, MigrationReport, Undecided as OpenRows};
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, LITERAL_TABLE_COUNTER};
 
 pub(super) use super::super::emitted::SymbolList;
@@ -93,6 +93,11 @@ struct Said {
     texts: BTreeMap<Digest, TextRows>,
     /// Those in which verify leaves a row undecided, accepted or not.
     with_undecided_rows: BTreeSet<Digest>,
+    /// Of a run that asks the digest, by reader that verify cannot decide the rows that
+    /// differ and have no known place (WP-1104), whether or not it is accepted.
+    unplaced: BTreeMap<Digest, Vec<JudgedRow>>,
+    /// The readers that are accepted for the texts in their digests.
+    for_texts: BTreeSet<Digest>,
     /// The commands that the front end does not take and that may read a file
     /// which the image changes.
     outside: Vec<Held>,
@@ -124,6 +129,14 @@ impl Said {
     fn equal(&self) -> usize {
         let texts = self.over_records.as_ref().map_or(0, |over| over.for_texts.len());
         self.decided(self.readers).digest.unwrap_or_default() + self.overruled() - texts
+    }
+
+    /// The rows without a known place of the readers that the digest accepts: an equal
+    /// one, or one that is equal but for texts (WP-1104).
+    fn released_unplaced(&self) -> impl Iterator<Item = (Digest, &[JudgedRow])> {
+        let equal = |id: &Digest| self.by_digest.contains(id) && !self.against.contains(id);
+        let accepted = move |id: &Digest| equal(id) || self.for_texts.contains(id);
+        self.unplaced.iter().filter(move |(id, _)| accepted(id)).map(|(id, rows)| (*id, &**rows))
     }
 
     fn overruled(&self) -> usize {
@@ -382,11 +395,11 @@ impl Covered {
     /// The front end resolves everything in the reader to the same things
     /// (WP-953). `rows` are those that verify leaves to it. A row of code that
     /// is not live in this reader is not of the digest's verdict, so the
-    /// commands have to be all that will ever compile it, and what
-    /// [`rows::held`] says holds the reader here too: a row without a known place
-    /// always, and more with `--hold-unseen-rows`. The error is what bars an
-    /// equal digest, in the words of the compiled comparison, or `None` for one
-    /// that is not equal.
+    /// commands have to be all that will ever compile it. With
+    /// `--hold-unseen-rows` what [`rows::held`] says holds the reader here too;
+    /// without it no row does, also none without a known place (WP-1104). The
+    /// error is what bars an equal digest, in the words of the compiled
+    /// comparison, or `None` for one that is not equal.
     fn by_digest(
         reader: Digest,
         said: &Digested,
@@ -448,11 +461,16 @@ enum Left<'a> {
 const HOLDS_REFUSED: &str = "verify refuses it, and `--hold-unseen-rows` holds each such reader: no record says where all the code of its rows is compiled";
 
 /// Why no outcome digest accepts a reader of which verify leaves `rows` to it,
-/// whatever it says; `None`: it can.
+/// whatever it says; `None`: it can. The digest has the result of each row at its live
+/// uses, so it does not matter to it where a row happened
+/// (`spec/landed/migrate/WP-1104.md`): only `--hold-unseen-rows` bars.
 fn digest_barred(rows: Left<'_>, hold: bool) -> Option<String> {
+    if !hold {
+        return None;
+    }
     match rows {
         Left::Rows(rows) => rows::held(rows, hold),
-        Left::Refused => hold.then(|| HOLDS_REFUSED.to_owned()),
+        Left::Refused => Some(HOLDS_REFUSED.to_owned()),
     }
 }
 
@@ -1020,6 +1038,11 @@ impl Second {
             Decides::new(named(&settled.over_records), named(&settled.not_known))
         });
         said.texts.extend(texts);
+        if self.digests.digest != DigestUse::Off {
+            let of = |id: &Digest| Some((*id, rows::unplaced(verdict.undecided.get(id)?)));
+            let unplaced = readers.iter().filter_map(|r| of(&r.observer.id));
+            said.unplaced.extend(unplaced.filter(|(_, rows)| !rows.is_empty()));
+        }
         let mut digests = digests.of;
         let marked = |reader: &&Opened<'_>| {
             let id = &reader.observer.id;
@@ -1485,6 +1508,8 @@ impl Images {
             said.barred.remove(&reader);
             said.reading_only.remove(&reader);
             said.texts.remove(&reader);
+            said.unplaced.remove(&reader);
+            said.for_texts.remove(&reader);
             if let Some(over) = &mut said.over_records {
                 over.accepted.remove(&reader);
                 over.for_texts.remove(&reader);
@@ -1528,8 +1553,9 @@ impl Images {
         let asked = |id: &Digest| {
             matches!(said.answers.get(id), Some(Answer::Same(_) | Answer::Refused { .. }))
         };
-        let alone: Vec<_> = readers.filter(|id| !asked(id)).collect();
-        said.reading_only.extend(alone);
+        let (asked, alone): (Vec<_>, Vec<_>) = readers.partition(asked);
+        said.reading_only.extend(&alone);
+        said.for_texts.extend(asked.into_iter().chain(alone));
     }
 
     /// Whether the digest judged the readers of `image` ([`digest_judges`]).
@@ -1578,15 +1604,23 @@ impl Images {
     }
 
     /// The outcome digests of the readers of `image`, or of the one that the
-    /// search ended on: the fields of the summary, and lines of the output. Both
-    /// are empty if the run asks for none.
-    pub fn digests(&self, image: Option<Digest>) -> (Vec<(&'static str, Value)>, Vec<String>) {
+    /// search ended on, which have the main files that `observers` say: the fields of
+    /// the summary, and lines of the output. Both are empty if the run asks for none.
+    pub fn digests(
+        &self,
+        image: Option<Digest>,
+        observers: &[Observer],
+    ) -> (Vec<(&'static str, Value)>, Vec<String>) {
         let said = image.or(self.end).and_then(|image| self.said.get(&image));
         let table = said.and_then(|said| Some((said, said.digests.as_ref()?)));
         let Some((said, table)) = table else { return Default::default() };
         let mut fields = vec![(READING_ONLY, json_u64(said.reading_only.len() as u64))];
         fields.extend(table.json());
         let mut lines = table.lines();
+        let main = |id| observers.iter().find(|o| o.id == id).map_or_else(String::new, main_of);
+        let unplaced = rows::Unplaced::of(said.released_unplaced(), main);
+        fields.push((rows::BY_DIGEST, unplaced.json()));
+        lines.extend(unplaced.lines());
         if let Some(over) = &said.over_records {
             fields.extend(over.json());
             lines.extend(over.lines());
@@ -2537,12 +2571,14 @@ pub(super) mod tests {
         }
     }
 
-    /// WP-971: a row that differs and has no known place bars an equal digest as it
-    /// bars equal code, also without `--hold-unseen-rows`.
+    /// WP-1104, which turns what WP-971 had: an equal digest accepts a reader with a row
+    /// that differs and has no known place, as with one of every other class. Equal
+    /// code does not, and neither does a digest that is not equal.
+    /// `--hold-unseen-rows` holds the reader against both.
     #[test]
-    fn wp971_a_row_of_no_known_place_bars_an_equal_digest() {
+    fn wp1104_a_row_of_no_known_place_bars_equal_code_and_no_equal_digest() {
         let reader = Digest([1; 32]);
-        let equal = Digested { unit: UnitVerdict::Equal, ..Digested::unknown("") };
+        let of = |unit| Digested { unit, ..Digested::unknown("") };
         for class in RowClass::ALL {
             let row = JudgedRow {
                 key: Digest([3; 32]),
@@ -2556,10 +2592,19 @@ pub(super) mod tests {
                 further: false,
             };
             let rows = OpenRows { equal: 0, differing: vec![row] };
-            let by_digest = Covered::by_digest(reader, &equal, Left::Rows(&rows), false).err();
-            let by_code = Covered::of(reader, &same(1), &rows, false).err();
-            assert_eq!(by_digest, by_code.map(Some), "{class:?}");
-            assert_eq!(by_digest.is_some(), class == RowClass::Unknown, "{class:?}");
+            let by_digest = |unit, hold| {
+                let covered = Covered::by_digest(reader, &of(unit), Left::Rows(&rows), hold);
+                covered.map(|covered| covered.reader())
+            };
+            let by_code = |hold| Covered::of(reader, &same(1), &rows, hold).err();
+            assert_eq!(by_digest(UnitVerdict::Equal, false), Ok(reader), "{class:?}");
+            assert_eq!(by_code(false).is_some(), class == RowClass::Unknown, "{class:?}");
+            for unit in UnitVerdict::ALL.into_iter().filter(|unit| *unit != UnitVerdict::Equal) {
+                assert_eq!(by_digest(unit, false), Err(None), "{class:?} {unit:?}");
+            }
+            let held = by_digest(UnitVerdict::Equal, true).err();
+            assert_eq!(held, by_code(true).map(Some), "{class:?}");
+            assert_eq!(held.is_some(), class != RowClass::Compiled, "{class:?}");
         }
     }
 

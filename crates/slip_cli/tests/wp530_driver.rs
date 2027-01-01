@@ -23,6 +23,8 @@ mod proc;
 mod reread;
 #[path = "wp530_driver/waits.rs"]
 mod waits;
+#[path = "wp530_driver/worse.rs"]
+mod worse;
 
 use std::{env, fs, path::Path, process::ExitCode};
 
@@ -33,7 +35,7 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 13] = [
+const CASES: [(&str, &str); 14] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
@@ -47,6 +49,7 @@ const CASES: [(&str, &str); 13] = [
     ("wp584_a_reader_that_rejects_what_it_cannot_see_ends_the_run", "no_difference"),
     ("wp1015_a_worker_without_an_answer_changes_nothing", "reread"),
     ("wp1048_units_that_wait_for_the_readers_give_the_same_run", "waits"),
+    ("wp1110_a_round_that_makes_a_reader_worse_ends_the_run", "worse"),
 ];
 
 fn main() -> ExitCode {
@@ -85,6 +88,7 @@ fn main() -> ExitCode {
                 "no_difference" => check_fault("2", "regression_without_difference"),
                 "reread" => reread::check(),
                 "waits" => waits::check(),
+                "worse" => worse::check(),
                 _ => check(case),
             }
             println!("test {name} ... ok");

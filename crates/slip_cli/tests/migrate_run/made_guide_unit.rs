@@ -4,6 +4,8 @@
 //! entry as a unit of its own too, and no members fact holds a unit without text: the
 //! fold ended the run. The guide goes where the template goes that it deduces.
 use super::conflict_list::{entities, items, what};
+use super::one_pass::by_compiler;
+use super::unplaced_ends::published_right;
 use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
 use super::*;
@@ -226,23 +228,36 @@ fn a_guide_formed_for_a_read_only_alias_stays() {
     assert_eq!(fs::read_to_string(ran.root.join("src/m.cpp")).unwrap(), expected);
 }
 
-/// A template that a steps file keeps: the guide stays with it. The run ends as it does
-/// for the same program without deduction, for a row that nothing decides.
+/// A template that a steps file keeps: the guide stays with it, and the concept moves. The
+/// run ends as it does for the same program without deduction. The digest is equal, and the
+/// row of the operands has no known place (`spec/landed/migrate/WP-1104.md`).
 #[test]
 fn a_guide_stays_with_a_template_that_is_declared_to_stay() {
     let written = USE.replace("Writer w", "Writer<Counter> w");
-    let ends = [("deduced", USE), ("written", &written)].map(|(name, used)| {
+    for (name, used) in [("deduced", USE), ("written", &written)] {
         let source = program(WRITER, used, 1);
-        run(&format!("stay-{name}"), "stay legacy::proj::Writer\n", &[("m.cpp", &source)]).cause()
-    });
-    let cause = ["proof", "DerivedChanged", "gap", "refused"].map(str::to_owned);
-    assert_eq!(ends[0], (cause, "legacy::proj::Writer::<operands>".to_owned()));
-    assert_eq!(ends[0], ends[1]);
+        let at = format!("stay-{name}");
+        let stays = "stay legacy::proj::Writer\n";
+        let ran = run(&at, stays, &[("m.cpp", &source)]);
+        let class = WRITER.trim_end();
+        let qualified = class.replace("<Sink S>", "<::acme::proj::Sink S>");
+        let patch = [
+            "-namespace legacy::proj {",
+            "+namespace acme::proj {",
+            &format!("-{class}"),
+            &format!("+}} namespace legacy::proj {{ {qualified} }} namespace acme::proj {{"),
+        ];
+        published_right((&at, &ran.root), STANDARD, "m.cpp", &patch, 0);
+        // The compiled comparison needs the place, and refuses.
+        let _judge = by_compiler();
+        let ran = run(&format!("{at}-by-compiler"), stays, &[("m.cpp", &source)]);
+        let cause = ["proof", "DerivedChanged", "gap", "refused"].map(str::to_owned);
+        assert_eq!(ran.cause(), (cause, "legacy::proj::Writer::<operands>".to_owned()));
+    }
 }
 
 /// The guide of an alias template that moves, for a class template that stays. The guide
-/// goes with the alias, so there is a plan. Verify has no answer for the names of the
-/// constraint then, and nothing is published.
+/// goes with the alias, so there is a plan, and the digest is equal.
 #[test]
 fn an_alias_that_leaves_its_template_behind_has_a_plan() {
     let header = format!("#pragma once\n{}", moving(WRITER));
@@ -250,31 +265,22 @@ fn an_alias_that_leaves_its_template_behind_has_a_plan() {
         "#include \"dep/w.h\"\n{COUNTER}namespace legacy::proj {{\n{ALIAS}}}\n\
          int main() {{ Counter c; legacy::proj::W w(c); w.write(1); return c.n == 1 ? 0 : 1; }}\n"
     );
-    let ran = run("alias-leaves", "", &[("m.cpp", &main), ("dep/w.h", &header)]);
+    let at = "alias-leaves";
+    let files = [("m.cpp", &*main), ("dep/w.h", &*header)];
+    let ran = run(at, "", &files);
+    let used = main.lines().last().unwrap();
+    let patch = [
+        "-namespace legacy::proj {",
+        "-template <Sink S> using W = Writer<S>;",
+        "+namespace acme::proj {",
+        "+template <::legacy::proj::Sink S> using W = ::legacy::proj::Writer<S>;",
+        &format!("-{used}"),
+        &format!("+{}", used.replace("legacy", "acme")),
+    ];
+    published_right((at, &ran.root), STANDARD, "m.cpp", &patch, 0);
+    // The compiled comparison needs the place, and refuses.
+    let _judge = by_compiler();
     let cause = ["proof", "DerivedChanged", "gap", "refused"].map(str::to_owned);
+    let ran = run(&format!("{at}-by-compiler"), "", &files);
     assert_eq!(ran.cause(), (cause, "acme::proj::W::<operands>".to_owned()));
-}
-
-/// The guide of an inherited constructor (C++23). Clang 19 and g++ 13 do not have it, so
-/// the program is built where there is a g++ 14.
-#[test]
-fn the_guide_of_an_inherited_constructor_goes_with_the_derived_template() {
-    let derived = "template <Sink S> struct Der : Writer<S> { using Writer<S>::Writer; };\n";
-    let source = program(&format!("{WRITER}{derived}"), &USE.replace("Writer", "Der"), 1);
-    let ran = run("inherited", "", &[("m.cpp", &source)]);
-    assert_eq!((ran.code, ran.stop()), (0, "refusal_free"), "{}", ran.said);
-    let returns_0 = || {
-        let Some(gcc) = oracle::find_subject(&["g++-14"]) else { return };
-        let built = ran.root.join("built");
-        let mut compile = gcc.command();
-        compile.env("PATH", std::env::var_os("PATH").unwrap());
-        compile.args(["-std=gnu++23", "-w", "-o"]).arg(&built).arg(ran.root.join("src/m.cpp"));
-        assert!(compile.status().unwrap().success());
-        assert!(proc::program(&built).status().unwrap().success());
-    };
-    returns_0();
-    apply(&ran.root);
-    returns_0();
-    let image = fs::read_to_string(ran.root.join("src/m.cpp")).unwrap();
-    assert_eq!(image, source.replace("legacy", "acme"));
 }

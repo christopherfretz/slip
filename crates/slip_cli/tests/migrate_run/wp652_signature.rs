@@ -1,7 +1,9 @@
 //! WP-652 (`docs/wp/WP-652.md`): a class that the noexcept-specifier of a member function
 //! first declares is that function's own, not one of the block around a local class; and the
 //! limits of the places where a class can be declared.
+use super::one_pass::by_compiler;
 use super::refused::{TEXTS, refused_for};
+use super::unplaced_ends::published_right;
 use super::wp567_member_qualifier::refused_whole;
 use super::wp623_unedited::{NAME_TEXT, accepts_the_text_of};
 use super::wp630_kiln_pin::LADDERS;
@@ -260,12 +262,24 @@ fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
     }
 }
 
-/// The same program in one pass.
+/// The same program in one pass. The digest is equal, and the row of `pick` has no known place
+/// (`spec/landed/migrate/WP-1104.md`). The compiled comparison needs the place and refuses.
 #[test]
-fn wp652_limit_the_one_pass_refuses_a_lambda_in_an_enumerator_s_initializer() {
+fn wp1104_the_one_pass_publishes_a_lambda_in_an_enumerator_s_initializer() {
+    let patch = [
+        "-namespace legacy { enum { A = [] { return pick(0); }() }; int f() { return A; } }",
+        "-int main() { return legacy::f(); }",
+        "+namespace acme { enum { A = [] { return ::pick(0); }() }; int f() { return A; } }",
+        "+int main() { return acme::f(); }",
+    ];
     for standard in CXX {
         let tag = format!("wp652-enumerator-one-pass-{standard}");
-        let causes = refused_whole(&tag, standard, &ENUMERATOR, &[], Some(5));
+        let root = test_root(&tag);
+        wp343_migrate(&root, standard, &ENUMERATOR, &["a.cpp"], &[]);
+        published_right((&tag, &root), standard, "a.cpp", &patch, 5);
+        let _judge = by_compiler();
+        let causes =
+            refused_whole(&format!("{tag}-by-compiler"), standard, &ENUMERATOR, &[], Some(5));
         assert_eq!(causes, ["DerivedChanged a.cpp:3", "DerivedChanged dep/dep.h:1"], "{tag}");
     }
 }

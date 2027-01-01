@@ -340,7 +340,23 @@ impl<D: Driver> Search<'_, D> {
             self.advertised = advertised;
         } else {
             self.out.states.push(State::Charge);
-            self.charge(control, batch, &image, &judgment, trial, halves)?;
+            if self.charge(control, batch, &image, &judgment, trial, halves)? {
+                return Ok(true);
+            }
+            if trial.improved.len() > trial.regressed.len() {
+                generation.untargeted += self.observe(&judgment);
+                let files = self.driver.files(&image);
+                let lost = lost_by(&judgment, self.driver.files(&control.image), files);
+                self.out.ledger.commit(control, batch, &judgment, files, &lost);
+                self.driver.settled(&mut image);
+                exchange(control, image, id, judgment);
+                self.advertised = advertised;
+            } else {
+                let why = self.out.stop.as_str();
+                trial.declined = Some(why);
+                self.out.ledger.decline(batch, why);
+            }
+            return Ok(false);
         }
         Ok(true)
     }
@@ -433,6 +449,16 @@ pub(super) fn replace<I, E>(
         control.judgment.readers.iter().all(|(id, r)| !r.holds() || judgment.readers[id].holds()),
         "control regressed"
     );
+    exchange(control, image, id, judgment)
+}
+
+/// [`replace`] for an image that made a reader worse, on which the search ends.
+fn exchange<I, E>(
+    control: &mut Control<I, E>,
+    image: I,
+    id: ImageId,
+    judgment: Rc<Judgment<E>>,
+) -> Control<I, E> {
     let next = Control { image, id, judgment, accepted: control.accepted.clone() };
     std::mem::replace(control, next)
 }
@@ -442,6 +468,8 @@ fn changed_input(inputs: &BTreeSet<Vec<u8>>, a: &Files, b: &Files) -> bool {
 }
 
 impl<D: Driver> Search<'_, D> {
+    /// Find what made readers worse. False if the search ends instead
+    /// ([`Driver::ends_when_worse`]).
     fn charge(
         &mut self,
         control: &Current<D>,
@@ -450,7 +478,7 @@ impl<D: Driver> Search<'_, D> {
         answer: &Judgment<D::Evidence>,
         trial: &mut Trial,
         halves: &mut Vec<Vec<Unit>>,
-    ) -> Result<(), D::Error> {
+    ) -> Result<bool, D::Error> {
         let base = self.driver.files(&control.image);
         let full = self.driver.files(image);
         let heard = |id: &Digest| !answer.readers[id].lost;
@@ -468,8 +496,12 @@ impl<D: Driver> Search<'_, D> {
                     trial.suspects.insert(reader, suspects.clone());
                 }
                 halves.extend((!rest.is_empty()).then_some(rest));
-                return Ok(());
+                return Ok(true);
             }
+        }
+        if batch.len() > 1 && self.driver.ends_when_worse() {
+            self.out.stop = Stop::ReadersWorse;
+            return Ok(false);
         }
         // The proof for each unit alone: which readers of the failed trial
         // see *exactly* their input bytes on its own projection? Do not
@@ -518,7 +550,7 @@ impl<D: Driver> Search<'_, D> {
         if charged.is_empty() {
             self.out.states.push(State::Bisect);
             split(batch, trial, halves);
-            return Ok(());
+            return Ok(true);
         }
         let mut residual = Vec::new();
         for unit in batch {
@@ -554,7 +586,7 @@ impl<D: Driver> Search<'_, D> {
         if !residual.is_empty() {
             halves.push(residual);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn offer_compounds(&mut self, control: &Current<D>) -> Result<Vec<Unit>, D::Error> {

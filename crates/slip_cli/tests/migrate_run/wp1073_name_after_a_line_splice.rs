@@ -4,6 +4,7 @@
 use super::conflict_list::{at, entities, items, records, what};
 use super::emitted_images::{Compiler, Ran, gccs};
 use super::equal_undecided::{Case, moved};
+use super::wp463_ladders::rows;
 use super::*;
 
 const OPTIONS: [&str; 5] =
@@ -306,6 +307,33 @@ int main() { return legacy::app::use(); }\n";
     published_as(&case("inside", &of(""), main, &[]), &[("t.h", &*t), ("m.cpp", &*m)], 3);
     let blank = case("inside-blank", &of(" "), main, &[]);
     published(&blank, &[" ::acme::app::trace::Sink::the().out()"], 3);
+}
+
+/// WP-1115: the splice is between two parts of a name in a macro's body. The front end's answer
+/// for that gap does not tell a splice from a comment, so the name is refused `comment_in_name`
+/// and keeps its text, and the image does not parse. It is the same where the macro is used in
+/// the namespace that moves, where a certificate is needed too, and outside it. With the splice
+/// behind the name both programs are published.
+#[test]
+fn gap_wp1115_a_splice_between_the_parts_of_a_name_in_a_macro() {
+    let inside =
+        "#include \"t.h\"\nnamespace legacy { namespace app { int use() { return OUT; } } }
+int main() { return legacy::app::use(); }\n";
+    let outside = "#include \"t.h\"\nint main() { return OUT; }\n";
+    for (tag, main) in [("inside", inside), ("outside", outside)] {
+        let of = |name: &str| format!("#define OUT \\\n  ::legacy::app::trace::{name}.out()\n");
+        let cut = case(&format!("cut-{tag}"), &of(" \\\n    Sink::the()"), main, &[]);
+        each(&cut, |_, code, out, ran| {
+            assert_eq!((code, &*ran.patch), (1, ""), "{}: {out}", ran.at);
+            let [unit] = rows(&ran.summary, "units") else { panic!("{}", ran.at) };
+            let why: Vec<_> =
+                rows(unit, "final_refusal_reasons").iter().filter_map(Value::as_str).collect();
+            assert!(why.contains(&"comment_in_name"), "{}: {why:?}", ran.at);
+        });
+        let whole = case(&format!("whole-{tag}"), &of("Sink::the() \\\n    "), main, &[]);
+        let lines = ["  ::acme::app::trace::Sink::the() \\"];
+        published(&whole, &lines, 3);
+    }
 }
 
 /// The name of a namespace's opening after a splice is edited, and the judge refuses the image:
