@@ -5,7 +5,7 @@ Fifteen, each one commit on the stand-in's tree, made before the run by `tree.sh
 pass asked for (`../sixth/hand/next/`), unchanged: this is the first run with them. Nobody has reviewed them. "Missing
 ability" is the edit that Slip would have to make itself.
 
-PARSED
+After the fifteen the 869 units that read one of the 17 edited files were parsed (`parse-edited.sh`): exit 0, 0 with errors.
 
 ## 8. `clang/ASTMatchers/ASTMatchersMacros.h`: no name is split by a line break
 
