@@ -10,7 +10,7 @@ const FILE: &[u8] = b"/src/use.cpp";
 
 /// What the fold decides for `using namespace legacy;`, through which one unit is found.
 /// The unit moves. `None` is a directive that is kept.
-fn decided(existing: ExistingFact, physical_only: bool) -> Option<DirectiveAfter> {
+fn decided(existing: &ExistingFact, physical_only: bool) -> Option<DirectiveAfter> {
     let unit = d(1);
     let directive = DirectiveEntry {
         file_offset: 40,
@@ -37,7 +37,7 @@ fn decided(existing: ExistingFact, physical_only: bool) -> Option<DirectiveAfter
         DirectivesFact { entries: vec![directive] }.into_row(),
     ];
     if !(existing.program_wide.is_empty() && existing.local.is_empty()) {
-        rows.push(existing.into_row());
+        rows.push(existing.clone().into_row());
     }
     rows.sort_by_key(|row| row.kind);
     let mut store = BTreeMap::new();
@@ -64,7 +64,7 @@ fn wp1088_a_resident_keeps_a_directive_only_where_nothing_judges_the_image() {
     for (existing, unjudged) in
         [(none(), Some(DirectiveAfter::Retarget)), (wide(), None), (local(), None)]
     {
-        assert_eq!(decided(existing.clone(), false), unjudged, "{existing:?}");
-        assert_eq!(decided(existing.clone(), true), Some(DirectiveAfter::Retarget), "{existing:?}");
+        assert_eq!(decided(&existing, false), unjudged, "{existing:?}");
+        assert_eq!(decided(&existing, true), Some(DirectiveAfter::Retarget), "{existing:?}");
     }
 }
