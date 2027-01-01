@@ -48,8 +48,11 @@ enum Outcome<'a> {
     /// with every new text, is refused. The rows of its readers in the judged
     /// control, and what stays for them.
     Stays(&'a [&'a str], &'a [&'a str], &'a str),
+    /// [`Stays`] where only the judged control proposes a text. The reasons are those of
+    /// that mode, and the ladders have [`NOT_WRITTEN`].
+    StaysProposed(&'a [&'a str], &'a [&'a str], &'a str),
 }
-use Outcome::{Moves, Stays};
+use Outcome::{Moves, Stays, StaysProposed};
 
 const TAKE_MOVES: Outcome<'_> = Moves(&["EXPECT_TAKE"]);
 /// An expansion selects another function in the image, or nobody knows which.
@@ -111,7 +114,10 @@ impl Program<'_> {
                         assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
                         assert_eq!(macros(&run), names, "{tag}: {}", run.patch);
                     }
-                    Stays(why, first, stays) => {
+                    Stays(why, first, stays) | StaysProposed(why, first, stays) => {
+                        let ladders = mode == "--site-ladders";
+                        let proposed = matches!(self.outcome, StaysProposed(..));
+                        let why = if ladders && proposed { NOT_WRITTEN } else { why };
                         assert_eq!(run.stop(), "base_verified", "{tag}: {:?}", run.summary);
                         assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
                         let reasons = reasons(&run, self.header);
@@ -381,8 +387,9 @@ fn wp713_known_loss_one_text_that_becomes_two() {
 }
 
 /// The call is in a template and its overload is known at the instantiation,
-/// where one reader has a better match. If all calls are so, no reader proposes
-/// a new text for the macro (`only-dependent`).
+/// where one reader has a better match. If all calls are so (`only-dependent`), the
+/// judged control proposes the renamed and rooted text (WP-1105 §1). The string that
+/// `EXPECT` makes of it changes too, so the reader with the same overload is refused as well.
 #[test]
 fn wp610_a_dependent_call_with_a_better_match() {
     let _back_out = back_out::back_out();
@@ -394,9 +401,21 @@ fn wp610_a_dependent_call_with_a_better_match() {
     // The conversions of the call in the template are rows of their own.
     let changed = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged x2"];
     let dependent = Stays(COMPARED, &changed, BOTH_STAY);
+    let all_changed = [
+        changed[0],
+        changed[1],
+        "c.cpp: finding: Changed",
+        "c.cpp: finding: DerivedChanged",
+        "m.cpp: finding: Changed",
+        "m.cpp: finding: DerivedChanged",
+    ];
+    // A finding at the call in the template names no site, so all that is read stays.
+    let all_stay = "finding: Changed: all that b.cpp reads; \
+        finding: Changed: all that c.cpp reads; finding: Changed: all that m.cpp reads: \
+        legacy::detail::Take(int); legacy::detail::Take(long)";
     for (name, units, outcome) in [
         ("dependent", [MAIN, &*b, "int c() { return EXPECT_TAKE(1L); }\n"], dependent),
-        ("only-dependent", [&main, &b, &c], Stays(NOT_WRITTEN, NO_LEGACY, BOTH_STAY)),
+        ("only-dependent", [&main, &b, &c], StaysProposed(DIGEST, &all_changed, all_stay)),
     ] {
         Program { name, header: &format!("{STR}{TWO}"), units, outcome }.check();
     }

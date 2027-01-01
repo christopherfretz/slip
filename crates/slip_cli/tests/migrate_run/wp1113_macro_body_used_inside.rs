@@ -165,12 +165,16 @@ type Item = ([&'static str; 3], &'static str, u64);
 /// Nothing is published, after one judgment. The list is exactly `want`, and the program
 /// that was not changed has the value 0.
 fn refused(tag: &str, header: &str, main: &str, want: &[Item]) -> Value {
+    refused_files(tag, &[("trace.h", header)], main, want)
+}
+
+/// [`refused`], with more files than the header.
+fn refused_files(tag: &str, files: &[(&str, &str)], main: &str, want: &[Item]) -> Value {
     let root = test_root(&format!("wp1113-{tag}"));
     let out = root.join("rounds");
     let options = [&OPTIONS[..], &["--rounds-dir", out.to_str().unwrap()]].concat();
-    let files = [("trace.h", header)];
     let (code, said, summary) =
-        run_to_end(&root, "3", main, "", &files, (&options, "c++23"), |_| {});
+        run_to_end(&root, "3", main, "", files, (&options, "c++23"), |_| {});
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
     assert!(!root.join("final.patch").exists(), "{tag}: {said}");
     let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
@@ -264,4 +268,70 @@ fn wp1113_a_macro_named_as_the_new_root_is_refused() {
     let want = [(["spelling", "sema_undeclared_var_use", "gap"], "trace.h", 4)];
     let header = format!("#pragma once\n{MOVED}#define acme other\n{PUT}");
     refused("root-macro", &header, READER, &want);
+}
+
+/// Control, a wrong image in one reader of two. In `m.cpp` the destination has no such
+/// namespace, so the rooted name is proposed although the lookup is refused. In `k.cpp` a
+/// function of the destination is the better match for the same text, and its value would be 5.
+#[test]
+fn wp1113_a_name_that_finds_a_resident_in_another_reader_is_refused() {
+    let moved = MOVED.replace(", int)", ", long)");
+    let header = format!("#pragma once\n{moved}{PUT}");
+    let resident = MOVED.replace("legacy", "acme").replace("n = 0", "n = 5");
+    let other = format!(
+        "#include \"trace.h\"\n{resident}namespace legacy {{ namespace app {{ \
+         int other() {{ int n = 1; TRACE(3); return n; }} }} }}\n"
+    );
+    let main = READER
+        .replace("int main()", "namespace legacy { namespace app { int other(); } }\nint main()")
+        .replace("legacy::app::run();", "legacy::app::run() + legacy::app::other();");
+    let files = [("trace.h", header.as_str()), ("k.cpp", other.as_str())];
+    let want = [
+        (["collision/binding", "denotes_other", "conflict"], "trace.h", 3),
+        (["proof", "digest_different", "gap"], "k.cpp", 3),
+    ];
+    refused_files("two-readers", &files, &main, &want);
+}
+
+const MAKERS: &str = "#pragma once
+struct Base { int v; };
+template <class T> struct Box { int v; };
+namespace legacy { namespace app { \
+template <class T> struct Held { static int n() { return 3; } }; struct Kind {}; \
+inline int n = 3; Base make(); Box<int> box(); } }
+";
+
+/// The rooted name directly after `<`, after a splice behind `<`, and after an operator `>`
+/// reads as before, and is published.
+#[test]
+fn wp1113_a_rooted_name_after_a_bracket_is_written() {
+    let main = "#include \"trace.h\"
+namespace legacy { namespace app { inline int run() { return GET; } } }
+int main() { return legacy::app::run() - 3; }
+";
+    let get = [
+        ("less", "#define GET Held<legacy::app::Kind>::n()\n"),
+        ("less-splice", "#define GET Held<\\\nlegacy::app::Kind>::n()\n"),
+        ("greater", "#define GET 3+(4>legacy::app::n)-1\n"),
+    ];
+    for (tag, body) in get {
+        published(tag, MAKERS, body, main);
+    }
+}
+
+/// The rooted name after a class: `Base ::acme::app::Kind` is read as a member of `Base`. The
+/// image does not parse and nothing is published, with and without a splice before the name.
+#[test]
+fn wp1113_a_rooted_name_that_joins_the_class_before_it_is_refused() {
+    let main = "#include \"trace.h\"
+namespace legacy { namespace app { DEFINE } }
+int main() { return legacy::app::at != nullptr; }
+";
+    for (tag, class, line) in
+        [("member", "Base ", 5), ("member-splice", "Base \\\n", 6), ("angle", "Box<int>\\\n", 6)]
+    {
+        let body = format!("#define DEFINE inline {class}legacy::app::Kind::*at = nullptr;\n");
+        let want = [(["spelling", "sema_no_member", "gap"], "trace.h", line)];
+        refused(tag, &format!("{MAKERS}{body}"), main, &want);
+    }
 }

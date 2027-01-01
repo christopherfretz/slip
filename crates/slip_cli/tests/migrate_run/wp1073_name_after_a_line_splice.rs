@@ -298,8 +298,12 @@ fn wp1078_a_name_after_a_splice_in_a_macro_used_where_it_moves() {
 int main() { return legacy::app::use(); }\n";
     let of =
         |before: &str| format!("#define OUT \\\n{before}legacy::app::trace::Sink::the().out()\n");
-    let first = case("inside", &of(""), main, &[]);
-    published(&first, &["::acme::app::trace::Sink::the().out()"], 3);
+    // The backslash and the line break stay where they were.
+    let t = format!("{SINK}{}", of("")).replace("legacy::", "::acme::");
+    let t = t.replace("namespace legacy ", "namespace acme ");
+    assert!(t.ends_with("#define OUT \\\n::acme::app::trace::Sink::the().out()\n"), "{t}");
+    let m = main.replace("legacy", "acme");
+    published_as(&case("inside", &of(""), main, &[]), &[("t.h", &*t), ("m.cpp", &*m)], 3);
     let blank = case("inside-blank", &of(" "), main, &[]);
     published(&blank, &[" ::acme::app::trace::Sink::the().out()"], 3);
 }
