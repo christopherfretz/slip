@@ -68,17 +68,24 @@ struct Ended {
 
 /// Runs to the end, and compares what the program returns before and after.
 fn run(tag: &str, main: &str, files: &[(&str, &str)], value: i32) -> Ended {
-    run_values(tag, main, files, [value; 2])
+    run_values(tag, main, files, [value; 2], ("3", &["--outcome-digest", "only"]))
 }
 
-/// The same for a program that returns something else after.
-fn run_values(tag: &str, main: &str, files: &[(&str, &str)], returned: [i32; 2]) -> Ended {
+/// The same for a program that returns something else after, with a limit of judgments (none
+/// is given if it is empty) and the options of the digest.
+fn run_values(
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    returned: [i32; 2],
+    (limit, digest): (&str, &[&str]),
+) -> Ended {
     let root = test_root(&format!("wp1089-{tag}"));
     let rounds = root.join("rounds");
     let rounds = ["--rounds-dir", rounds.to_str().unwrap()];
-    let options = [&["--judged-control", "--outcome-digest", "only"][..], &rounds].concat();
+    let options = [&["--judged-control"], digest, &rounds].concat();
     let (code, said, summary) =
-        run_to_end(&root, "3", main, "", files, (&options, "c++23"), |_| {});
+        run_to_end(&root, limit, main, "", files, (&options, "c++23"), |_| {});
     values("c++23", &root, &summary, returned);
     Ended { root, code, said, summary }
 }
@@ -446,9 +453,11 @@ int other() { return 0
     refused("declares-and-needs", &main, &files, 1, [0, 2, 0], &want);
 }
 
-/// WP-1095, known limit: the string `s` has another text in the image, `main` reads it and
-/// returns 1 where it returned 2, and the run is published and lists `s` at `nodes.def` in
-/// `accepted_spelled_text` and in its output (`spec/landed/migrate/WP-982.md` §2).
+/// WP-1095, known limit: the string `s` has another text in the image, and `main` reads it and
+/// returns 1 where it returned 2. With `--outcome-digest only` or `first` the run is published
+/// and lists `s` at `nodes.def` in `accepted_spelled_text` and in its output
+/// (`spec/landed/migrate/WP-982.md` §2). Without the option the run is refused at `other.cpp`.
+/// A limit of 3 judgments and the default limit end the same.
 #[test]
 fn limit_wp1089_a_string_made_from_the_name_changes_with_it() {
     let main = "#include \"dep/old.h\"
@@ -461,16 +470,48 @@ int total = 0
 int main() { return total + (s[0] == 'M'); }\n";
     let other = function("#define NODE(T) const char *s = #T;LIST");
     let files = [OLD, TYPES, ONE, ("other.cpp", &*other)];
-    let Ended { root, code, said, summary } = run_values("string", main, &files, [2, 1]);
-    assert_eq!((code, get_str(&summary, "stop_reason")), (0, Some("refusal_free")), "{said}");
+    for limit in ["3", ""] {
+        for digest in ["only", "first"] {
+            let tag = format!("string-{digest}-{limit}");
+            let options = (limit, &["--outcome-digest", digest][..]);
+            string_told(&tag, &run_values(&tag, main, &files, [2, 1], options));
+        }
+        let tag = format!("string-off-{limit}");
+        string_refused(&tag, &run_values(&tag, main, &files, [2, 1], (limit, &[])));
+    }
+}
+
+/// The run is published, and lists the string.
+fn string_told(tag: &str, ended: &Ended) {
+    let Ended { root, code, said, summary } = ended;
+    let stop = get_str(summary, "stop_reason");
+    assert_eq!((*code, stop), (0, Some("refusal_free")), "{tag}: {said}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("-NODE(Mid)\n+NODE(::acme::Mid)\n"), "{patch}");
-    let told = get_field(&summary, "accepted_spelled_text").unwrap();
+    assert!(patch.contains("-NODE(Mid)\n+NODE(::acme::Mid)\n"), "{tag}: {patch}");
+    let told = get_field(summary, "accepted_spelled_text").unwrap();
     let [item] = get_field(told, "items").and_then(Value::as_array).unwrap() else {
-        panic!("{told:?}")
+        panic!("{tag}: {told:?}")
     };
     let [name, file, reader] = ["name", "file", "reader"].map(|key| get_str(item, key).unwrap());
-    assert_eq!(name, "s", "{told:?}");
-    assert!(file.ends_with("/nodes.def") && reader.ends_with("/other.cpp"), "{told:?}");
-    assert!(said.contains("\nspelled text of s at "), "{said}");
+    assert_eq!(name, "s", "{tag}: {told:?}");
+    assert!(file.ends_with("/nodes.def") && reader.ends_with("/other.cpp"), "{tag}: {told:?}");
+    assert!(said.contains("\nspelled text of s at "), "{tag}: {said}");
+}
+
+/// Nothing is published: the records of the source with the string differ, and no other
+/// source is refused.
+fn string_refused(tag: &str, ended: &Ended) {
+    let Ended { root, code, said, summary } = ended;
+    assert_eq!((*code, get_str(summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
+    assert!(!root.join("final.patch").exists(), "{tag}: {said}");
+    let list = json::parse(file(root, "conflicts.json").as_bytes()).unwrap();
+    let mut kinds = Vec::new();
+    for item in items(&list) {
+        let [class, kind, ..] = what(item);
+        let [reader] = strings(readers(item), "first")[..] else { panic!("{tag}: {item:?}") };
+        assert!(class == "proof" && reader.ends_with("/other.cpp"), "{tag}: {item:?}");
+        kinds.push(kind);
+    }
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["Changed", "DerivedChanged"], "{tag}: {list:?}");
 }

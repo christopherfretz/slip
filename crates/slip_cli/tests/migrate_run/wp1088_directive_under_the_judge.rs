@@ -687,7 +687,9 @@ fn limit_wp1088_an_opening_with_nothing_in_it_does_not_keep_the_directive() {
 /// no member row. So nothing shows it that a kept directive would parse: the directive is
 /// retargeted, the resident comes into view for the call in the instantiation, and the
 /// reader is refused at a limit of 1. At a limit of 3 the last image has the directive as
-/// written and the class without its path, so it does not parse. Nothing is published.
+/// written and the class without its path, so it does not parse. Nothing is published at
+/// either. With no `--judge-rounds` the third image has the directive as written and the
+/// class with its path, and it is published.
 fn not_shown_to_the_plan(tag: &str, body: &str) {
     let main = "#include \"dep/x.h\"
 #include \"lib.h\"
@@ -704,6 +706,13 @@ int main() { Widget w{0}; return w.n + call(1) - 1; }
     refused(&tag, &files, main, ("1", 1), &want);
     let want: [Item; 1] = [(["spelling", "sema_unknown_typename", "gap"], "m.cpp", 7)];
     refused(&tag, &files, main, ("3", 2), &want);
+    let tag = format!("wp1088-{tag}-default");
+    let run = migrate_limited("", &["-std=c++23"], &tag, main, &files, "", &OPTIONS);
+    assert_eq!((run.stop(), judgments(&run.summary)), ("refusal_free", 3), "{:?}", run.summary);
+    let line = main.lines().last().unwrap().replace("Widget w", "acme::Widget w");
+    assert_eq!(written(&run, "m.cpp"), [line], "{}", run.patch);
+    assert!(run.patch.contains("\n using namespace legacy;\n"), "{}", run.patch);
+    same_value("c++23", &run.root, &run.summary, 0);
 }
 
 #[test]
