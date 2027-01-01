@@ -472,9 +472,8 @@ impl<'a> Index<'a> {
         movers: &'a BTreeSet<Digest>,
     ) -> Self {
         let path = |(_, l): &(_, &Ladder)| l.goes_to_name() || l.came_from_name();
-        let kept = |(_, l): &(_, &Ladder)| {
-            l.is_kept() && !l.late().is_empty() && l.chosen() == &Rung::Base
-        };
+        // A ladder with late rungs is one of a kept name.
+        let kept = |(_, l): &(_, &Ladder)| !l.late().is_empty() && l.chosen() == &Rung::Base;
         let mut this = Self {
             deliveries: BTreeMap::new(),
             pre: BTreeMap::new(),
@@ -1808,7 +1807,12 @@ mod tests {
         let beside = diag(&[(Kind::Caret, 6), (Kind::Declaration, 10)]);
         let index = Index::new(&survey, &image, &ladders, &movers);
         assert_eq!(index.diagnostic(&beside), Target::Unattributed);
-        // With the late spelling in the ladder's hand the place is a write like any other.
+        // Two such names at the caret: neither is taken.
+        let mut two = ladders.clone();
+        let wider = Site::Range(Range { path: PATH.to_vec(), lo: 2, hi: 4 });
+        two.sites.insert(wider.clone(), kept_name(&wider));
+        assert_eq!(target(&survey, &two, &movers), Target::Unattributed);
+        // A place whose late spelling is chosen is a write like any other.
         let late = Rung::replace(vec![Piece::Literal(b"::a::b".to_vec())]);
         assert!(ladders.choose_late(&range(2), &late));
         assert!(Index::new(&survey, &image, &ladders, &movers).kept.is_empty());
