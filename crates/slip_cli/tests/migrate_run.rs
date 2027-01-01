@@ -3193,3 +3193,6 @@ mod wp1121_verify_estimate;
 
 #[path = "migrate_run/wp1126_error_at_a_kept_name.rs"]
 mod wp1126_error_at_a_kept_name;
+
+#[path = "migrate_run/wp1134_step_for_the_mover.rs"]
+mod wp1134_step_for_the_mover;
