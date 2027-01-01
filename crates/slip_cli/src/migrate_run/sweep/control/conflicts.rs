@@ -855,8 +855,11 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 id,
             };
             if item.digest.is_some() {
-                // One cause can have any number of entities. The item is of its witness's.
+                // One cause can have any number of entities. The item is of its witness's, and
+                // names what differs in the others (WP-1092).
                 item.rows = rows.iter().filter_map(|row| Some((row.reader?, 1))).collect();
+                let others = rows.iter().filter_map(|row| row.cause.as_ref());
+                item.subjects = others.flat_map(digest::OfDigest::movers).collect();
                 rows.truncate(1);
             }
             for row in rows {
@@ -1220,6 +1223,13 @@ fn covers(site: &Site, path: &[u8], at: u64) -> bool {
     file == path && (lo == at || (lo..hi).contains(&at))
 }
 
+/// The real path of `file`, which a command that runs in `directory` names so.
+fn real_file(directory: &Path, file: &[u8]) -> Option<Vec<u8>> {
+    let path = directory.join(OsStr::from_bytes(file));
+    let path = slip_spelling::real_path(&path).ok().filter(|_| !file.is_empty())?;
+    Some(path.into_os_string().into_vec())
+}
+
 impl Judged<'_> {
     fn listed_unit(&self, unit: &Digest) -> bool {
         self.image.1.contains(unit) || self.owned.contains(unit)
@@ -1444,6 +1454,13 @@ impl Judged<'_> {
         Ok(texts.and_then(|(rows, said, _)| self.of_name_text(reader, rows, said)))
     }
 
+    /// The directory in which the command of `reader` runs. The front end names a file as the
+    /// command does, and commands differ in that.
+    fn directory(&self, reader: &Digest) -> Option<&Path> {
+        let observer = self.basis.selected.iter().find(|o| o.id == *reader)?;
+        Some(Path::new(OsStr::from_bytes(&observer.command.directory)))
+    }
+
     /// The row that says so, of a reader with the texts `rows` and the digest `said`.
     fn of_name_text(&self, reader: Digest, rows: &TextRows, said: &Digested) -> Option<Row> {
         let refusal = self.m.verdict.emitted.get(&reader);
@@ -1451,14 +1468,8 @@ impl Judged<'_> {
         let of_name = || rows.iter().filter(|of| TextClass::Name.is_in(of));
         let spelled = rows.iter().filter(|of| TextClass::Spelled.is_in(of)).count();
         let mut row = Row::new(Some(reader), Class::NameText, "name_text");
-        // The front end names a file as the command does, and commands differ in that.
-        let observer = self.basis.selected.iter().find(|o| o.id == reader)?;
-        let directory = Path::new(OsStr::from_bytes(&observer.command.directory));
-        let place = |of: &&OutcomeRow| {
-            let path = directory.join(OsStr::from_bytes(&of.file));
-            let path = slip_spelling::real_path(&path).ok().filter(|_| !of.file.is_empty())?;
-            Some((path.into_os_string().into_vec(), of.offset))
-        };
+        let directory = self.directory(&reader)?;
+        let place = |of: &&OutcomeRow| Some((real_file(directory, &of.file)?, of.offset));
         row.digest.clone_from(&said.rows);
         for (path, lo) in said.rows.iter().filter_map(|of| place(&of)) {
             row.subjects.extend(self.enclosing(&path, lo));
@@ -1670,11 +1681,7 @@ impl Judged<'_> {
             }
             return;
         }
-        let place = |of: &OutcomeRow| {
-            let added = of.verdict == RowVerdict::Added;
-            let before = |lo| if added { blame::before(self.image.0, &of.file, lo) } else { lo };
-            (!of.file.is_empty()).then(|| (of.file.clone(), before(of.offset)))
-        };
+        let place = |of| self.before(of);
         for (path, lo) in said.rows.iter().filter_map(place) {
             row.subjects.extend(self.enclosing(&path, lo));
         }
@@ -1691,6 +1698,20 @@ impl Judged<'_> {
         if said.rows.is_empty() {
             row.no_digest = Some(self.root.without(&said.reason));
         }
+    }
+
+    /// The place of a row of the digest before the edits.
+    fn before(&self, of: &OutcomeRow) -> Option<(Vec<u8>, u64)> {
+        let added = of.verdict == RowVerdict::Added;
+        let before = |lo| if added { blame::before(self.image.0, &of.file, lo) } else { lo };
+        (!of.file.is_empty()).then(|| (of.file.clone(), before(of.offset)))
+    }
+
+    /// The key of an entity that no table has: of its name and its file.
+    fn keyless(&self, of: &OutcomeRow) -> Digest {
+        let mut row = Encoder::new();
+        row.str(&of.name).bytes(self.root.shown(&of.file));
+        tagged_digest("slip.control.keyless.v1", row.as_bytes())
     }
 
     /// The front end refuses the move of the source (WP-1047): the item is of the
@@ -1728,11 +1749,7 @@ impl Judged<'_> {
         let mut movers = self.enclosing(&of.file, of.offset);
         let mover = movers.pop_first().filter(|_| movers.is_empty());
         let known = mover.or_else(|| self.table.named(&of.name, &of.file));
-        let key = known.unwrap_or_else(|| {
-            let mut row = Encoder::new();
-            row.str(&of.name).bytes(self.root.shown(&of.file));
-            tagged_digest("slip.control.keyless.v1", row.as_bytes())
-        });
+        let key = known.unwrap_or_else(|| self.keyless(of));
         let told = Told {
             name: of.name.clone(),
             read_only: !self.basis.request.1.ownership.is_owned(&of.file),
@@ -2104,9 +2121,16 @@ impl Judged<'_> {
         let mut subjects: Vec<_> = item.subjects.iter().collect();
         if item.digest.is_some() {
             // The key of a file-local one depends on where the tree is.
-            subjects.sort_by_cached_key(|key| self.without_root(key));
+            subjects.sort_by_cached_key(|key| self.subject_order(item, key));
         }
         subjects.into_iter().chain(item.met.keys()).chain(around).map(side).collect()
+    }
+
+    /// In an item of the digest the subjects of the witness are first: the first step that is
+    /// proposed is of one, if a step is proposed for any. Else it can be of another reader's.
+    fn subject_order(&self, item: &Item, key: &Digest) -> (bool, Digest) {
+        let of_other = item.digest.is_some() && !item.row.subjects.contains(key);
+        (of_other, self.without_root(key))
     }
 
     /// Whether an item of no reader is about a place that only readers without a verdict
@@ -2326,7 +2350,7 @@ impl Judged<'_> {
         }
         let in_order = |keys: &BTreeSet<Digest>, role: &'static str| {
             let mut keys: Vec<_> = keys.iter().copied().collect();
-            keys.sort_by_cached_key(|key| self.without_root(key));
+            keys.sort_by_cached_key(|key| self.subject_order(item, key));
             keys.into_iter().map(move |key| (key, (role, None)))
         };
         let around = in_order(&item.enclosing, "enclosing").chain(in_order(&item.near, "near"));
