@@ -84,6 +84,47 @@ pub(super) fn placed_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '
     })
 }
 
+/// Why a reader has no movement ([`World::identity_move`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoMovement {
+    /// A declaration under the old root is on no side of the plan.
+    SideOut,
+    /// The declarations of one entity are on two sides.
+    TwoSides,
+    /// The reader has nothing that moves.
+    NothingMoves,
+    /// Kiln refuses the movement, for the first entity it cannot place.
+    Refused(DeclIdentityMoveError),
+}
+
+impl NoMovement {
+    /// The last part of the counter `m4.rq.movement.<reason>`. A refusal of Kiln has
+    /// the name of its error.
+    pub(super) const fn name(self) -> &'static str {
+        use DeclIdentityMoveError as Error;
+        match self {
+            Self::SideOut => "side_out",
+            Self::TwoSides => "two_sides",
+            Self::NothingMoves => "nothing_moves",
+            Self::Refused(error) => match error {
+                Error::InvalidNamespacePath => "invalid_namespace_path",
+                Error::InvalidSelection(_) => "invalid_selection",
+                Error::InvalidStay(_) => "invalid_stay",
+                Error::StayInUnnamedNamespace(_) => "stay_in_unnamed_namespace",
+                Error::StayIsSpecialization(_) => "stay_is_specialization",
+                Error::InvalidRetainedSpecialization(_) => "invalid_retained_specialization",
+                Error::ConflictingSelection(_) => "conflicting_selection",
+                Error::SpecializationWithoutTemplate(_) => "specialization_without_template",
+                Error::DestinationAmbiguous { .. } => "destination_ambiguous",
+                Error::DestinationCollision { .. } => "destination_collision",
+                Error::DestinationInlineMismatch { .. } => "destination_inline_mismatch",
+                Error::Unkeyable(_) => "unkeyable",
+                Error::UndecidedQualifier { .. } => "undecided_qualifier",
+            },
+        }
+    }
+}
+
 /// Kiln's movement of `moved`, less each using-declaration that comes to stand
 /// beside what it names. `using acme::f;` that moves into `acme` declares nothing
 /// new there, and the compilers accept it; Kiln counts it as a collision with that
@@ -479,7 +520,7 @@ impl<'u> World<'u> {
     pub(super) fn identity_move<'a>(
         &self,
         rename: NamespaceRename<'a>,
-    ) -> Option<DeclIdentityMove<'a>>
+    ) -> Result<DeclIdentityMove<'a>, NoMovement>
     where
         'u: 'a,
     {
@@ -491,8 +532,11 @@ impl<'u> World<'u> {
             }
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
             let side = self.compute_side(decl);
-            if side == Side::Out || placements.insert(entity, side).is_some_and(|old| old != side) {
-                return None;
+            if side == Side::Out {
+                return Err(NoMovement::SideOut);
+            }
+            if placements.insert(entity, side).is_some_and(|old| old != side) {
+                return Err(NoMovement::TwoSides);
             }
         }
         let mut moved = Vec::new();
@@ -505,11 +549,11 @@ impl<'u> World<'u> {
             }
         }
         if moved.is_empty() {
-            return None;
+            return Err(NoMovement::NothingMoves);
         }
         moved.sort_unstable();
         retained.sort_unstable();
-        select(ast, self.sm, rename, &mut moved, &retained).ok()
+        select(ast, self.sm, rename, &mut moved, &retained).map_err(NoMovement::Refused)
     }
 
     /// Non-specialization entities under `--from` that move unambiguously in
