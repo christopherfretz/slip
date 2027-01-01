@@ -176,6 +176,7 @@ fn with_engine_and<R>(
         owned: &BTreeSet::new(),
         counts: Counts::default(),
         judges: 0,
+        trial: false,
         budget: 0,
         steps: BTreeMap::new(),
         written: BTreeSet::new(),
