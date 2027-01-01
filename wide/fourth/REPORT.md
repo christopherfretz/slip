@@ -238,7 +238,24 @@ Does not apply. No stack samples were taken: the log was never silent for long.
 
 ## The extra check: `slip rename` on the tree without renames
 
-Still running when this version was pushed.
+The pass ended at minute 105 of the work, so this was run: `clang::TargetOptions` to `TargetOptions_clang` with `--patch`, a new store, all of clang.
+
+**No reader is refused any more (0, then 22). The run still ends with exit 1, for a reason that lies in the tree.**
+
+| | Before (`wide/renames`) | Now |
+|---|---|---|
+| Readers not accepted | 22 | **0** |
+| Readers decided by the rule for fresh names | 545 | 567 |
+| Readers unchanged | 675 | 673 |
+| Units that do not parse in the tree given | 0 | 2 |
+| Exit, state | 1, `not_verified` | 1, `not_verified` (run reason `partial`) |
+| Edits, files | 217, 69 | 217, 69 |
+| Wall, minutes | 35.7 | 33.7 |
+
+- The two units are `ClangFuzzer.cpp` and `ClangObjectiveCFuzzer.cpp` in `tools/clang-fuzzer`: `unknown type name 'uint8_t'`. The earlier run had the small patch `00-handle_cxx-cstdint.patch` below it, which cures them; this tree has no patch at all.
+- `partial` is the only reason the run gives, and `--patch` wrote nothing because of it. *Reading:* with that patch the state would be an accepted one. It was not run.
+- The message on the error output, `mismatch 567`, counts the accepted readers too. It reads like 567 refusals.
+- The run's own lines: `analysis/rename.txt`.
 
 ## (g) What was not measured
 
@@ -247,6 +264,7 @@ Still running when this version was pushed.
 - **The readings of causes.** None was tested with a changed tool.
 - **The same run again.** No figure has a spread.
 - **Which of the eighteen renames or tool changes** made which difference to the third pass.
+- **The rename check on a tree in which all units parse.**
 - The moved tree was not built, and the list was not resolved.
 
 ## Files
