@@ -4606,7 +4606,7 @@ from the census entry points, a shard does not carry them yet):
 | `m4.rq.round.refused_tus` | 1 when the unit's plan holds a `refuse` claim, else 0; across observers (`ContestTally`), the observers whose plan does |
 | `m4.rq.round.refused_nested` | Nested openings (under `--from`, not roots) at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
 | `m4.rq.round.refused_roots` | Root openings at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
-| `m4.rq.movement.<state>` | 1 for each reader in a judged mode, under exactly one state ([WP-1106](landed/migrate/WP-1106.md) §2): `whole_renamed`, `has_movement`, or why the reader has no movement: `side_out`, `two_sides`, `nothing_moves`, `no_namespace_path`, or the name of Kiln's `DeclIdentityMoveError` in lower case with `_`, such as `destination_collision` |
+| `m4.rq.movement.<state>` | With `--judged-control`, 1 for each reader, under exactly one state ([WP-1106](landed/migrate/WP-1106.md) §2): `whole_renamed`, `has_movement`, or why the reader has no movement: `side_out`, `two_sides`, `nothing_moves`, `no_namespace_path`, or the name of Kiln's `DeclIdentityMoveError` in lower case with `_`, such as `destination_collision` |
 | `m4.rq.unplanned_waived` | `survey_unit` only: unplanned basis refusals left unclaimed (§11.2) |
 | `m4.rq.round.unplanned_waived` | Across observers (`ContestTally`): the sum of the observers' `m4.rq.unplanned_waived`; a round with any is not refusal-free (WP-253 F5) |
 | `m4.rq.shared_sites` | Across observers: claim sites two or more observers propose at |

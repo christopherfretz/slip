@@ -392,8 +392,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     };
     let partial_move =
         partial_paths.as_ref().map(|(from, to)| world.identity_move(NamespaceRename { from, to }));
-    // Each reader of a judged mode counts in exactly one of these (WP-1106).
-    if builder.judge_sites.is_some() {
+    // With the judged control each reader counts in exactly one of these (WP-1106).
+    // The site ladders alone leave the counters of the plan as they are.
+    if builder.judged {
         let state = match &partial_move {
             Some(Ok(_)) => "has_movement",
             Some(Err(why)) => why.name(),
