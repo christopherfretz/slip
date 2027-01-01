@@ -3261,6 +3261,55 @@ int f() { return sizeof(legacy::tok::Kind); }
         }
     }
 
+    /// WP-1113 §2: a macro with the name of a word that the edit writes. `namespace` is a macro
+    /// after the last opening, so a new opening there would be another text. `inline` is one
+    /// that the text of the namespace uses. Neither name is left to the judged image.
+    #[test]
+    fn wp1113_a_macro_named_as_a_keyword_of_an_opening_is_refused() {
+        for source in [
+            "namespace legacy { namespace tok { enum Kind { a, b }; } }
+#define namespace namespace
+int f() { return sizeof(legacy::tok::Kind); }
+",
+            "#define inline static
+namespace legacy { namespace tok { enum Kind { a, b }; inline int g() { return 0; } } }
+int f() { return sizeof(legacy::tok::Kind); }
+",
+        ] {
+            with_name(source, "legacy::tok::Kind", "legacy", "acme", |ask, keys, view| {
+                let why = spell(ask, keys, Rung::Full, Side::M, view).err().unwrap();
+                assert_eq!(why, Why::from(R::AdmitImageLookupFailed), "{source}");
+                let rooted = body_rooted(ask, keys, (Side::M, view), false, why);
+                assert!(rooted.is_none(), "{source}");
+            });
+        }
+    }
+
+    /// WP-1113 §1: a name in file text whose lookup was refused for a macro at the modelled
+    /// paste is not offered to the judge, in any form. One whose lookup has no answer is.
+    #[test]
+    fn wp1113_a_macro_at_the_modelled_paste_offers_no_name_in_file_text() {
+        for (first, offered) in [("__LINE__", true), ("FIRST", false)] {
+            let source = format!(
+                "#define FIRST 1
+namespace legacy {{ namespace tok {{ enum Kind {{ a = {first}, b }}; }} }}
+int f() {{ return sizeof(legacy::tok::Kind); }}
+"
+            );
+            with_name(&source, "legacy::tok::Kind", "legacy", "acme", |ask, keys, view| {
+                assert!(judge_binding(ask, keys).is_some(), "{first}");
+                let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
+                let refused = PostReason::LookupRefused(R::AdmitImageLookupFailed.into());
+                let asked = |c: &JudgeSpelling| matches!(c.check, SpellingCheck::Post { reason, .. } if reason == refused);
+                let all = rungs.iter().all(|(_, c)| c.as_ref().is_ok_and(asked));
+                let none = rungs.iter().all(|(_, c)| c.is_err());
+                let checks: Vec<_> =
+                    rungs.iter().map(|(_, c)| c.as_ref().map(|c| c.check)).collect();
+                assert_eq!((all, none), (offered, !offered), "{first}: {checks:?}");
+            });
+        }
+    }
+
     /// WP-567: a replacement is written only after Kiln admits a respelling of
     /// the name, so without a session to ask there is none, in a plan or as a
     /// judge's candidate.

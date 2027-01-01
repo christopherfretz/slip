@@ -6,8 +6,8 @@ use super::conflict_list::{at, items, what};
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::report;
-use super::wp571_split::migrate_limited;
-use super::wp636_stays::same_value;
+use super::wp571_split::{migrate_limited, migrate_values};
+use super::wp636_stays::{same_value, values};
 use super::*;
 
 const OPTIONS: [&str; 3] = ["--judged-control", "--outcome-digest", "only"];
@@ -170,11 +170,22 @@ fn refused(tag: &str, header: &str, main: &str, want: &[Item]) -> Value {
 
 /// [`refused`], with more files than the header.
 fn refused_files(tag: &str, files: &[(&str, &str)], main: &str, want: &[Item]) -> Value {
+    refused_with(tag, files, main, "", want)
+}
+
+/// [`refused_files`], with a policy.
+fn refused_with(
+    tag: &str,
+    files: &[(&str, &str)],
+    main: &str,
+    policy: &str,
+    want: &[Item],
+) -> Value {
     let root = test_root(&format!("wp1113-{tag}"));
     let out = root.join("rounds");
     let options = [&OPTIONS[..], &["--rounds-dir", out.to_str().unwrap()]].concat();
     let (code, said, summary) =
-        run_to_end(&root, "3", main, "", files, (&options, "c++23"), |_| {});
+        run_to_end(&root, "3", main, policy, files, (&options, "c++23"), |_| {});
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
     assert!(!root.join("final.patch").exists(), "{tag}: {said}");
     let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
@@ -259,6 +270,82 @@ fn wp1113_a_name_that_is_also_an_operand_is_refused() {
 #define TRACE(v) if (true) BOTH(legacy::app::trace::put)\n";
     let want = [(["spelling", "sema_undeclared_var_use", "gap"], "trace.h", 5)];
     refused("paste", &format!("#pragma once\n{MOVED}{pasted}{body}"), READER, &want);
+}
+
+/// Two readers, and the body makes the name a string in one of them alone. That reader does not
+/// propose the body's edit (§2), the other one does, and the one text serves both. So the
+/// string changes, as it does where the macro is used outside (WP-373 §3 (S)): the program
+/// prints the new name and returns 1 where it returned 0. The run lists the string.
+#[test]
+fn wp1113_a_name_made_a_string_in_another_reader_is_written_and_listed() {
+    let header = "#pragma once
+#include <cstdio>
+namespace legacy { namespace app { namespace trace { \
+inline void put(int &n, const char *s) { std::printf(\"%s;\", s); n = s[0] == ':'; } } } }
+#ifdef K
+#define BOTH(f) f(n, #f)
+#else
+#define BOTH(f) f(n, \"-\")
+#endif
+#define TRACE(v) if (true) BOTH(legacy::app::trace::put)
+";
+    let other = "#define K
+#include \"trace.h\"
+namespace legacy { namespace app { int other() { int n = 1; TRACE(3); return n; } } }
+";
+    let main = READER
+        .replace("int main()", "namespace legacy { namespace app { int other(); } }\nint main()")
+        .replace(
+            "return legacy::app::run();",
+            "int n = legacy::app::run(); return n + legacy::app::other();",
+        );
+    let files = [("trace.h", header), ("k.cpp", other)];
+    for digest in ["only", "first"] {
+        let options = ["--judged-control", "--outcome-digest", digest];
+        let tag = format!("wp1113-string-in-another-{digest}");
+        let (run, printed) = migrate_values("c++23", &tag, &main, &files, "", &options, None);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert_eq!(judgments(&run.summary), 1, "{tag}: {:?}", run.summary);
+        let body = "-#define TRACE(v) if (true) BOTH(legacy::app::trace::put)
++#define TRACE(v) if (true) BOTH(::acme::app::trace::put)\n";
+        assert!(run.patch.contains(body), "{tag}: {}", run.patch);
+        let want = [(0, "-;legacy::app::trace::put;"), (1, "-;::acme::app::trace::put;")];
+        assert_eq!(printed, want.map(|(code, text)| (code, text.to_owned())), "{tag}");
+        values("c++23", &run.root, &run.summary, [0, 1]);
+        let told = get_field(&run.summary, "accepted_spelled_text").unwrap();
+        let counts = ["readers", "rows"].map(|key| get_u64(told, key).unwrap());
+        let [row] = get_field(told, "items").and_then(Value::as_array).unwrap() else {
+            panic!("{tag}: {told:?}")
+        };
+        let [name, file, reader] = ["name", "file", "reader"].map(|key| get_str(row, key).unwrap());
+        assert_eq!((counts, name), ([1, 1], "legacy::app::other()"), "{tag}: {told:?}");
+        assert!(file.ends_with("/k.cpp") && reader.ends_with("/k.cpp"), "{tag}: {told:?}");
+    }
+}
+
+/// A relative name that the body makes a string. The use in `legacy` stays and needs the rooted
+/// name, the use in `other` needs the text as it is. The first is refused for the string, so it
+/// tells no text that it needs, and the list has no clash of two texts beside the parse error:
+/// with both uses in one reader, and with one in each of two.
+#[test]
+fn wp1113_a_relative_name_that_is_made_a_string_tells_no_text() {
+    let string = MOVED.replace("int)", "const char *)");
+    let other = "namespace other { namespace trace { inline void put(int &n, const char *) { n = 0; } } }\n";
+    let header = format!(
+        "#pragma once\n{string}{other}#define BOTH(f) f(n, #f)
+#define TRACE(v) if (true) BOTH(trace::put)\n"
+    );
+    let inside = READER.replace("int main() { return legacy::app::run(); }\n", "");
+    let stays = "namespace other { int run() { int n = 1; TRACE(3); return n; } }\n";
+    let end = "int main() { return legacy::app::run() + other::run(); }\n";
+    let want = [(["spelling", "sema_undeclared_var_use", "gap"], "trace.h", 5)];
+    let stay = "stay legacy::app::run";
+    let one = format!("{inside}{stays}{end}");
+    refused_with("relative-one", &[("trace.h", &header)], &one, stay, &want);
+    let second = format!("#include \"trace.h\"\n{stays}");
+    let files = [("trace.h", header.as_str()), ("k.cpp", second.as_str())];
+    let two = format!("{inside}namespace other {{ int run(); }}\n{end}");
+    refused_with("relative-two", &files, &two, stay, &want);
 }
 
 /// A macro with the name of the new root: the written name would not be the name that is
