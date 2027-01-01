@@ -3179,3 +3179,6 @@ mod wp1114_directive_unknown_entity;
 
 #[path = "migrate_run/wp1120_directive_namespace_by_its_readers.rs"]
 mod wp1120_directive_namespace_by_its_readers;
+
+#[path = "migrate_run/wp1128_an_equal_digest_settles_a_name.rs"]
+mod wp1128_an_equal_digest_settles_a_name;

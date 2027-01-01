@@ -1,0 +1,305 @@
+//! WP-1128 (`spec/landed/migrate/WP-1128.md`). With `--outcome-digest only`, a name that
+//! finds another declaration of its name after the move is settled by the digest of each
+//! reader that finds it: where all are equal, the image is published and the name is told.
+//! Where one differs or has no digest, nothing is published. Each run has one judgment.
+use super::conflict_resolutions::file;
+use super::wp438_judge::run_to_end;
+use super::wp463_ladders::rows;
+use super::wp636_stays::same_value;
+use super::wp1088_directive_under_the_judge::{OPTIONS, judgments};
+use super::*;
+
+const STANDARDS: [&str; 2] = ["c++20", "c++23"];
+
+type Files<'a> = &'a [(&'a str, &'a str)];
+
+/// `Int i;` finds the alias, and after the move the class of that name too. Both are one
+/// type.
+const INT: (&str, &str) =
+    ("dep/dep.h", "#pragma once\nnamespace neu { struct Int { int v = 0; }; }\n");
+const ALIAS: (&str, &str) = (
+    "res.h",
+    "#pragma once
+#include \"dep/dep.h\"
+namespace legacy { struct Here {}; namespace inner { using Int = neu::Int; struct Other { Int i; }; } }
+",
+);
+const ALIAS_MAIN: &str = "#include \"res.h\"
+using namespace legacy;
+using namespace legacy::inner;
+int main() { Here h; Int i; Other o; return i.v + o.i.v; }
+";
+
+/// After the move the call finds `neu::pick(char)`, which fits better.
+const PICK: (&str, &str) =
+    ("dep/dep.h", "#pragma once\nnamespace neu { inline int pick(char) { return 1; } }\n");
+const PICKS: (&str, &str) = (
+    "res.h",
+    "#pragma once
+#include \"dep/dep.h\"
+namespace legacy { inline int pick(unsigned char) { return 0; } }
+",
+);
+/// One line that two units read.
+const TEMPLATE: (&str, &str) = (
+    "call.h",
+    "#pragma once
+#include \"res.h\"
+template <class T> int call(T) { return legacy::pick((char)1); }
+",
+);
+
+/// What ended a run of one judgment.
+struct Ended {
+    root: case_scratch::Scratch,
+    tag: String,
+    code: i32,
+    out: String,
+    summary: Value,
+    patch: String,
+}
+
+impl Ended {
+    /// The names that an equal digest overrules, by reader.
+    fn told(&self) -> Vec<(&str, Vec<&str>)> {
+        let of = |row| match get_str(row, "kind") {
+            Some("denotes_other") => get_str(row, "entity"),
+            _ => None,
+        };
+        let main = |of| get_str(of, "reader").unwrap().rsplit('/').next().unwrap();
+        let all = rows(&self.summary, "overruled_records").iter();
+        all.map(|by| (main(by), rows(by, "rows").iter().filter_map(of).collect())).collect()
+    }
+
+    /// Class, kind and message of each item of the list.
+    fn listed(&self) -> Vec<String> {
+        let list = json::parse(file(&self.root, "conflicts.json").as_bytes()).unwrap();
+        let of = |item| ["class", "kind", "message"].map(|key| get_str(item, key).unwrap());
+        rows(&list, "items").iter().map(|item| of(item).join(" ")).collect()
+    }
+}
+
+/// The program moves from `legacy` to `neu`, with each standard. It has the value 0 before,
+/// and after if it is published.
+fn end(tag: &str, main: &str, files: Files<'_>, digest: &str, each: impl Fn(Ended)) {
+    for standard in STANDARDS {
+        let tag = format!("wp1128-{tag}-{digest}-{standard}");
+        let root = test_root(&tag);
+        let out = root.join("rounds");
+        let out = ["--rounds-dir", out.to_str().unwrap(), "--from", "legacy", "--to", "neu"];
+        let options = [&OPTIONS[..2], &[digest], &out].concat();
+        let (code, out, summary) =
+            run_to_end(&root, "1", main, "", files, (&options, standard), |_| {});
+        assert_eq!(judgments(&summary), 1, "{tag}: {out}");
+        same_value(standard, &root, &summary, 0);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        each(Ended { root, tag, code, out, summary, patch });
+    }
+}
+
+/// Nothing is published, and the list has an item that starts with `what`. `told`: the
+/// readers that find another entity and whose digest is equal. They hold nothing back.
+fn refused(tag: &str, main: &str, files: Files<'_>, what: &str, told: &[(&str, &str)]) {
+    end(tag, main, files, "only", |ended| {
+        let Ended { tag, code, out, .. } = &ended;
+        assert_eq!((*code, &*ended.patch), (1, ""), "{tag}: {out}");
+        let listed = ended.listed();
+        assert!(listed.iter().any(|item| item.starts_with(what)), "{tag}: {listed:?}");
+        let told: Vec<_> = told.iter().map(|(main, name)| (*main, vec![*name])).collect();
+        assert_eq!(ended.told(), told, "{tag}: {out}");
+    });
+}
+
+/// The image is published, `uses` are the lines of it in `m.cpp`, and `told` is what the
+/// digest overrules, by reader.
+fn published(tag: &str, main: &str, files: Files<'_>, uses: &[&str], told: &[(&str, &[&str])]) {
+    end(tag, main, files, "only", |ended| {
+        let Ended { tag, code, out, patch, .. } = &ended;
+        assert_eq!(*code, 0, "{tag}: {out}");
+        let told: Vec<_> = told.iter().map(|(main, names)| (*main, names.to_vec())).collect();
+        assert_eq!(ended.told(), told, "{tag}: {out}");
+        let of_main = patch.split("--- ").find(|part| part.starts_with("m.cpp\n"));
+        let lines = of_main.unwrap_or_default().lines().skip(2);
+        let lines: Vec<_> = lines.filter_map(|line| line.strip_prefix('+')).collect();
+        assert_eq!(lines, uses, "{tag}: {patch}");
+    });
+}
+
+/// (1) Verify accepts the reader, and the name alone was against it. The use stays as it is
+/// written.
+#[test]
+fn wp1128_alias_beside_its_class() {
+    let uses = ["using namespace neu;", "using namespace neu::inner;"];
+    published("alias", ALIAS_MAIN, &[INT, ALIAS], &uses, &[("m.cpp", &["neu::Int"])]);
+}
+
+/// With another judge the name refuses its reader as before.
+#[test]
+fn wp1128_another_judge_refuses_the_alias_beside_its_class() {
+    for digest in ["first", "off"] {
+        end("alias", ALIAS_MAIN, &[INT, ALIAS], digest, |ended| {
+            assert_eq!((ended.code, &*ended.patch), (1, ""), "{}: {}", ended.tag, ended.out);
+            let want = "collision/binding denotes_other the name of legacy::inner::Int is bound";
+            let listed = ended.listed();
+            assert!(listed.iter().any(|item| item.starts_with(want)), "{}: {listed:?}", ended.tag);
+        });
+    }
+}
+
+/// Two readers of the line that finds the class: both are told.
+#[test]
+fn wp1128_alias_beside_its_class_in_a_header_of_two_readers() {
+    let shared = "#pragma once
+#include \"res.h\"
+using namespace legacy;
+using namespace legacy::inner;
+inline int shared() { Here h; Int i; Other o; return i.v + o.i.v; }
+";
+    let other = ("o.cpp", "#include \"shared.h\"\nint other() { return shared(); }\n");
+    let main = "#include \"shared.h\"\nint other();\nint main() { return shared() + other(); }\n";
+    let files = [INT, ALIAS, ("shared.h", shared), other];
+    let told: &[&str] = &["neu::Int"];
+    published("alias-shared", main, &files, &[], &[("m.cpp", told), ("o.cpp", told)]);
+}
+
+/// Of two readers of that line, one has an error in the image, so it has no digest.
+#[test]
+fn wp1128_a_reader_without_a_digest_settles_nothing() {
+    let dep = "#pragma once
+namespace third { struct Two { int n = 0; }; }
+namespace neu { struct Int { int v = 0; }; struct Two { long n = 0; }; }
+";
+    let two = "using Two = third::Two; using Int = neu::Int;";
+    let res = ALIAS.1.replace("using Int = neu::Int;", two);
+    let shared = "#pragma once
+#include \"res.h\"
+using namespace legacy;
+using namespace legacy::inner;
+inline int shared() { Here h; Int i; Other o; return i.v + o.i.v; }
+";
+    let other = "#include \"shared.h\"\nint other() { Two two; return shared() + two.n; }\n";
+    let main = "#include \"shared.h\"\nint other();\nint main() { return shared() + other(); }\n";
+    let files = [("dep/dep.h", dep), (ALIAS.0, &*res), ("shared.h", shared), ("o.cpp", other)];
+    refused(
+        "no-digest",
+        main,
+        &files,
+        "spelling sema_ambiguous_reference",
+        &[("m.cpp", "neu::Int")],
+    );
+}
+
+const OTHER: (&str, &str) = ("o.cpp", "#include \"call.h\"\nint other() { return call(1); }\n");
+const CALLS_OTHER: &str = "#include \"call.h\"\nint other();\nint main() { return other(); }\n";
+/// The same calls, written without the namespace: their text stays as it is.
+const UNEDITED: &str = "#pragma once
+#include \"res.h\"
+using namespace legacy;
+";
+
+/// (2) `neu::Int` is a class of another size, and the alias names a third one. The name is
+/// ambiguous then, so the front end has no digest of the image.
+#[test]
+fn wp1128_alias_beside_another_class_is_not_published() {
+    let dep = "#pragma once
+namespace third { struct Int { int v = 0; }; }
+namespace neu { struct Int { int v = 0; long w = 7; }; }
+";
+    let res = ALIAS.1.replace("neu::Int", "third::Int");
+    let files = [("dep/dep.h", dep), (ALIAS.0, &*res)];
+    refused("third", ALIAS_MAIN, &files, "spelling sema_ambiguous_reference", &[]);
+}
+
+/// (3) The call finds the other function, so its digest differs.
+#[test]
+fn wp1128_a_call_that_finds_another_function_is_not_published() {
+    let edited = "#include \"res.h\"\nint main() { return legacy::pick('a'); }\n";
+    let unedited = "#include \"res.h\"
+using namespace legacy;
+int main() { return pick('a'); }
+";
+    for (tag, main) in [("call", edited), ("call-unedited", unedited)] {
+        refused(
+            tag,
+            main,
+            &[PICK, PICKS],
+            "collision/binding denotes_other the name of legacy::pick",
+            &[],
+        );
+    }
+}
+
+/// (4) The stated limit: in a template that no unit instantiates the call finds the other
+/// function too. The compiler emits nothing for it in any unit, so each digest is equal.
+/// The image is published, and the name is told.
+#[test]
+fn limit_wp1128_a_call_in_a_template_that_is_never_instantiated_is_published() {
+    let call = format!("{UNEDITED}template <class T> int call(T) {{ return pick((char)1); }}\n");
+    let main = "#include \"call.h\"\nint main() { return 0; }\n";
+    let files = [PICK, PICKS, ("call.h", &*call)];
+    published("template", main, &files, &[], &[("m.cpp", &["neu::pick(char)"])]);
+}
+
+/// The same template where the text of the call changes. Its spelling is then an obligation
+/// of verify, which refuses the image as a whole for it, and not a name of its readers.
+#[test]
+fn gap_wp1128_an_edited_call_in_a_template_that_is_never_instantiated_is_refused() {
+    let main = "#include \"call.h\"\nint main() { return 0; }\n";
+    end("template-edited", main, &[PICK, PICKS, TEMPLATE], "only", |ended| {
+        let why = "m.cpp: the image is refused for more than its readers";
+        assert_eq!((ended.code, &*ended.patch), (1, ""), "{}: {}", ended.tag, ended.out);
+        assert!(ended.out.contains(why), "{}: {}", ended.tag, ended.out);
+    });
+}
+
+/// (5) A second unit instantiates it, and the digest of that one differs.
+#[test]
+fn wp1128_a_template_that_another_unit_instantiates_is_not_published() {
+    let call = format!("{UNEDITED}template <class T> int call(T) {{ return pick((char)1); }}\n");
+    for (tag, call) in [("instantiated", TEMPLATE.1), ("instantiated-unedited", &*call)] {
+        let files = [PICK, PICKS, ("call.h", call), OTHER];
+        refused(
+            tag,
+            CALLS_OTHER,
+            &files,
+            "collision/binding denotes_other the name of legacy::pick",
+            &[("m.cpp", "neu::pick(char)")],
+        );
+    }
+}
+
+/// (6) One line of a header is equal in the unit that does not use it, and differs in the
+/// one that does.
+#[test]
+fn wp1128_a_shared_line_that_differs_in_one_unit_is_not_published() {
+    let edited = "#pragma once
+#include \"res.h\"
+static inline int call(int) { return legacy::pick((char)1); }
+";
+    let unedited = format!("{UNEDITED}static inline int call(int) {{ return pick((char)1); }}\n");
+    for (tag, call) in [("shared", edited), ("shared-unedited", &*unedited)] {
+        let files = [PICK, PICKS, ("call.h", call), OTHER];
+        refused(
+            tag,
+            CALLS_OTHER,
+            &files,
+            "collision/binding denotes_other the name of legacy::pick",
+            &[("m.cpp", "neu::pick(char)")],
+        );
+    }
+}
+
+/// (7) The size of the type is an array bound.
+#[test]
+fn wp1128_a_size_of_another_type_is_not_published() {
+    let dep = "#pragma once
+struct Int { char c[3]; };
+namespace neu { struct Int { int v[4]; }; }
+";
+    let res = "#pragma once
+#include \"dep/dep.h\"
+namespace legacy { inline int size() { char b[sizeof(Int)]; return sizeof b; } }
+";
+    let main = "#include \"res.h\"\nint main() { return legacy::size() - 3; }\n";
+    refused("bound", main, &[("dep/dep.h", dep), ("res.h", res)], "proof digest_different", &[]);
+}

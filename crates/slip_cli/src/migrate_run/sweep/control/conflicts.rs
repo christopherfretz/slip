@@ -2461,9 +2461,13 @@ impl Judged<'_> {
             (NO_STEPS, Value::Null),
             (ALL_ITEMS, Value::Null),
         ];
+        // The comparison counted those that verify accepts.
+        let named = |id: &&Digest| self.m.verdict.over.get(id).is_some_and(|by| !by.by_records);
+        let named = over.accepted.keys().filter(named).count();
         fields.extend(
             self.decided
-                .overruled(over.accepted.len())
+                .over_names(named)
+                .overruled(over.accepted.len() - named)
                 .counts()
                 .into_iter()
                 .map(|(name, n)| (name, count(n))),

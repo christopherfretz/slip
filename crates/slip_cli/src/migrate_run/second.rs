@@ -284,6 +284,13 @@ impl Decided {
         Self { nobody: self.nobody - n, over_records, ..self }
     }
 
+    /// The same with `n` of the readers that verify and their digests accept counted as
+    /// accepted over a name that finds another entity (WP-1128).
+    pub fn over_names(self, n: usize) -> Self {
+        let digest = self.digest.map(|by| by - n);
+        Self { records: self.records - n, nobody: self.nobody + n, digest, ..self }.overruled(n)
+    }
+
     fn parts(self) -> [(&'static str, usize); 4] {
         [
             ("decided_by_records", self.records),
@@ -421,10 +428,10 @@ impl Covered {
 }
 
 /// Whether the digest judges a move: with `only` (`spec/landed/migrate/WP-984.md`). The one
-/// place that says it of a run. The look-up of the compilers and the report ask it. The
+/// place that says it of a run. The look-up of the compilers, the gate and the report ask it. The
 /// commands of the plan are all that will ever compile what the run changes
 /// (`spec/migrate.md` §1.1), so what no command emits is nowhere.
-fn digest_judges(uses: DigestUse) -> bool {
+pub(super) fn digest_judges(uses: DigestUse) -> bool {
     uses == DigestUse::Only
 }
 
@@ -920,7 +927,8 @@ impl Second {
 
     /// Asks about the readers of an image that moves the units `movers`,
     /// apart from `refused`, those that verify does not accept, and refuses
-    /// in `verdict` those whose comparison does not say `equal`. Of those that
+    /// in `verdict` those whose comparison does not say `equal`. Of the others, a name of
+    /// those in `finds` finds another entity: what the digest says of them is noted too. Of those that
     /// verify cannot decide it accepts there the ones that are [`Covered`].
     /// The level at which verify accepts a reader is not asked: a strict
     /// answer is compared too. A pass that edits the image of an earlier one is not
@@ -934,7 +942,11 @@ impl Second {
         (id, overlay, movers): (Digest, &Overlay, &BTreeSet<Digest>),
         inputs: &BTreeMap<Digest, BTreeSet<Vec<u8>>>,
         round: u64,
-        (checked, refused, verdict): (&MigrationReport, &BTreeSet<Digest>, &mut Verdict),
+        (checked, [refused, finds], verdict): (
+            &MigrationReport,
+            [&BTreeSet<Digest>; 2],
+            &mut Verdict,
+        ),
     ) -> Result<()> {
         // Only for its cost: a doubt here could hold units back, not publish more.
         if basis.pass.is_some_and(|p| p.bank.is_some()) {
@@ -960,6 +972,16 @@ impl Second {
         );
         let settled = settle_by_digest(how, &mut digests.of, (&readers, &changed), verdict);
         let mut over = over_records(how, &mut digests.of, (&against, &changed));
+        // WP-1128: each of these goes on as any reader that verify accepts.
+        let finds = |r: &&Opened<'_>| {
+            let id = &r.observer.id;
+            finds.contains(id) && settled.accepted.contains(id)
+        };
+        let finds: Vec<_> = readers.iter().filter(finds).collect();
+        let said = finds.iter().map(|r| r.observer.id);
+        let mut said = said.filter_map(|id| Some((id, digests.of.get(&id)?.clone()))).collect();
+        let said = over_records(how, &mut said, (finds, &changed)).into_iter();
+        over.extend(said.map(|(id, over)| (id, Over { by_records: false, ..over })));
         let to_compile: Vec<_> = readers
             .iter()
             .filter(|r| self.digests.asks_compiler(settled.accepted.contains(&r.observer.id)))
@@ -1004,7 +1026,8 @@ impl Second {
         }
         // They are no answers of the image until something accepts the reader.
         for (reader, over) in &mut over {
-            over.answer = answers.remove(reader);
+            over.answer =
+                if over.by_records { answers.remove(reader) } else { answers.get(reader).cloned() };
             // Of a reader that it refuses verify lists no undecided row, and it does not
             // write that nothing found differs. What was found is in the equal digest.
             let rows = (&OpenRows::default(), self.hold);
@@ -1411,10 +1434,10 @@ fn spelled_texts<'a>(
 
 /// What the digest says of `readers`, which verify refuses (WP-979): it is asked as
 /// it is of one that verify cannot decide.
-fn over_records(
+fn over_records<'a>(
     (uses, hold): (DigestUse, bool),
     digests: &mut BTreeMap<Digest, Digested>,
-    (readers, changed): (&[Opened<'_>], &BTreeSet<PathBuf>),
+    (readers, changed): (impl IntoIterator<Item = &'a Opened<'a>>, &BTreeSet<PathBuf>),
 ) -> BTreeMap<Digest, Over> {
     if uses == DigestUse::Off {
         return BTreeMap::new();
@@ -1432,9 +1455,9 @@ fn over_records(
             if unread { Err(why()) } else { Ok(covered) }
         });
         let texts = TextRows::default();
-        Some((id, Over { digest, said, answer: None, unconfirmed: None, texts }))
+        Some((id, Over { digest, said, answer: None, unconfirmed: None, texts, by_records: true }))
     };
-    readers.iter().filter_map(ask).collect()
+    readers.into_iter().filter_map(ask).collect()
 }
 
 impl Images {
