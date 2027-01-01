@@ -2938,6 +2938,11 @@ pub(super) fn of_judgment(number: u64) -> [String; 2] {
     ["json", "txt"].map(|end| format!("{JUDGMENT}{number}.{end}"))
 }
 
+/// The steps file `policy`, if it is one of the two files of the list of judgment `number`.
+pub(super) fn given(dir: &Path, number: u64, policy: Option<&Path>) -> Option<PathBuf> {
+    of_judgment(number).map(|name| dir.join(name)).into_iter().find(|path| is_file(path, policy))
+}
+
 /// Write the list as JSON and in words, and say where the JSON is and how many items it has.
 pub(super) fn write_list(
     dir: &Path,

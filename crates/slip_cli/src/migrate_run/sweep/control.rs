@@ -51,6 +51,8 @@ struct Engine<'a, 'b> {
     owned: &'a BTreeSet<Digest>,
     counts: Counts,
     judges: u64,
+    /// The first image of the search is judged, so the next one is of a batch that it tries.
+    trial: bool,
     /// What the searches before this one left of `--judge-rounds`.
     budget: u64,
     /// The site and rung of every step offered so far.
@@ -105,6 +107,7 @@ impl protocol::Driver for Engine<'_, '_> {
             }
             self.list_judgment(image, &answer)?;
         }
+        self.trial = true;
         Ok(answer)
     }
 
@@ -175,6 +178,14 @@ impl Engine<'_, '_> {
         let Some(dir) = self.basis.args.rounds_dir.as_ref().filter(|_| first) else {
             return Ok(());
         };
+        let number = self.driver.judge_passes();
+        if let Some(given) = conflicts::given(dir, number, self.basis.args.policy.as_deref()) {
+            slip_exec::progress::note(|| {
+                let given = given.display();
+                format!("list of judgment {number}: not written, {given} is the given steps file")
+            });
+            return Ok(());
+        }
         let since = Instant::now();
         let (m, id) = (&answer.evidence, Digest(image.id.overlay));
         let refused = answer.readers.iter().filter(|(_, reader)| !reader.accepted);
@@ -202,10 +213,10 @@ impl Engine<'_, '_> {
         };
         let in_core = if images.digest_judges(id) { judged.in_core(None)? } else { Vec::new() };
         judged.for_texts = &in_core;
-        let (path, items) = past::write_judgment(dir, self.judges, judged.by_itself()?)?;
+        let (path, items) = past::write_judgment(dir, number, self.trial, judged.by_itself()?)?;
         slip_exec::progress::note(|| {
-            let (n, s, path) = (self.judges, since.elapsed().as_secs_f64(), path.display());
-            format!("list of judgment {n}: {items} items, {s:.1} s, {path}")
+            let (s, path) = (since.elapsed().as_secs_f64(), path.display());
+            format!("list of judgment {number}: {items} items, {s:.1} s, {path}")
         });
         Ok(())
     }
@@ -288,10 +299,6 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
-    if let Some(dir) = basis.args.rounds_dir.as_ref().filter(|_| judged == 0) {
-        // The numbers of the judgments begin anew.
-        conflicts::clear_judgments(dir, basis.args.policy.as_deref())?;
-    }
     if complete && p.keep_unwritten(basis, first_id, (context.table, &plan.stay_why))? {
         let pins = Pins::Exactly(p.trace.pins_with([]));
         return Ok(p.plan_again((basis.round, basis_id, 0), counts, judged, pins));
@@ -299,6 +306,7 @@ pub(super) fn run(
     let mut engine = Engine {
         counts,
         judges: judged,
+        trial: false,
         budget: basis.args.judge_rounds.saturating_sub(judged),
         p: &mut p,
         basis,

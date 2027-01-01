@@ -1823,9 +1823,10 @@ impl VerifyTask {
 /// The one place a verify job's [`Params`] are made (`spec/exec.md` §8.6):
 /// from `post`, the job's store and the worker's `limit` and `locate`.
 /// `kept` is the previous job's, reused while `post.declared` and
-/// `post.image` are the same. An overlay is read for `observer`, the job's
-/// reader, and again for a job of another one: of the overlay's roles the
-/// image has the rows of one reader (`spec/landed/exec/WP-1090.md`).
+/// `post.image` are the same. Of the overlay's `spelling_roles` the worker
+/// keeps the rows of the observer it read the overlay for; for a job of
+/// another observer it reads the overlay again, unless no row was dropped
+/// (`spec/landed/exec/WP-1090.md`).
 ///
 /// # Errors
 ///

@@ -133,10 +133,12 @@ impl LookPast {
 }
 
 /// WP-1091. Write the list of judgment `number` alone, and say where it is and how many items
-/// it has. It has the header of the list of a run, but for why the search stopped.
+/// it has. It has the header of the list of a run, but for why the search stopped. `trial`: the
+/// image is of a batch that the search tries, and not the first one of a plan.
 pub(super) fn write_judgment(
     dir: &Path,
     number: u64,
+    trial: bool,
     (list, _, steps): conflicts::Listed,
 ) -> Result<(PathBuf, usize)> {
     let mut only = LookPast::default();
@@ -146,6 +148,7 @@ pub(super) fn write_judgment(
     if let Value::Object(fields) = &mut list {
         let of = [
             (conflicts::OF_JUDGMENT.to_owned(), json_u64(number)),
+            ("trial".to_owned(), Value::Bool(trial)),
             ("search".to_owned(), Value::Str("went_on".into())),
         ];
         fields.splice(1..1, of);
