@@ -320,7 +320,7 @@ int main() { return a() * 10 + z(); }
 ";
     let run = migrate("wp584-doubled-directive", main, &[], "", JUDGED);
     assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
-    let doubled = "+using namespace ::acme;\n using namespace acme;";
+    let doubled = "+using namespace acme;\n using namespace acme;";
     assert!(run.patch.contains(doubled), "{}", run.patch);
 }
 

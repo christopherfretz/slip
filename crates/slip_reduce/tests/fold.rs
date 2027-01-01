@@ -9567,3 +9567,6 @@ fn another_use_of_a_class_allocation_function_holds_the_class_in_either_order_of
 
 #[path = "fold_cases/plan_gaps.rs"]
 mod plan_gaps;
+
+#[path = "fold_cases/directive_with_residents.rs"]
+mod directive_with_residents;

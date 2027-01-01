@@ -108,6 +108,7 @@ kiln = 435.0
 "slip_cli::test::migrate_run::emitted_images::wp862_what_is_made_for_an_entity_is_published" = 20.8
 "slip_cli::test::migrate_run::emitted_rows::three_programs_that_were_held_once" = 15.7
 "slip_cli::test::migrate_run::emitted_rows::wp915_a_variable_called_like_the_name_of_a_type_is_compared" = 14.4
+"slip_cli::test::migrate_run::emitted_texts::wp1088_an_argument_of_one_token_keeps_its_text" = 10.9
 "slip_cli::test::migrate_run::emitted_texts::wp713_a_number_that_is_the_length_of_a_text_is_refused" = 23.1
 "slip_cli::test::migrate_run::emitted_texts::wp713_a_text_does_not_explain_another_with_the_same_address" = 12.4
 "slip_cli::test::migrate_run::emitted_texts::wp713_a_text_that_is_never_emitted_does_not_explain_another" = 12.2

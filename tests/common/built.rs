@@ -60,6 +60,14 @@ pub fn same_value(root: &Path, overlay: &str, units: &[&str], calls: &str, value
             fs::copy(&path, image.join(path.file_name().unwrap())).unwrap();
         }
     }
+    // The files that no run edits.
+    if let Ok(fixed) = fs::read_dir(src.join("dep")) {
+        fs::create_dir(image.join("dep")).unwrap();
+        for entry in fixed {
+            let path = entry.unwrap().path();
+            fs::copy(&path, image.join("dep").join(path.file_name().unwrap())).unwrap();
+        }
+    }
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let id = Digest::from_hex(overlay).unwrap();
     let raw = store.read_object(Object::Overlay, &id).unwrap().unwrap();
