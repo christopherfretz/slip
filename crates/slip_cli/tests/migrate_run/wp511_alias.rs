@@ -198,15 +198,15 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
             RESIDENT,
             "",
             "",
-            "namespace outer { int Name(double); namespace inner {\n#include \"dep/open.h\"\nint value=Name(2.5); } }",
-            "Added",
+            "namespace outer { int Name(double); namespace inner { using namespace legacy; int value=Name(2.5); } }",
+            "Removed",
         ),
         (
             "ambiguous",
             RESIDENT,
             "",
             "",
-            "int Name(double);\n#include \"dep/open.h\"\nint result=Name(0.4);",
+            "int Name(double); using namespace legacy; int result=Name(0.4);",
             "ambiguous",
         ),
         (
@@ -231,10 +231,6 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
         let mut extra = Vec::new();
         if !reader.is_empty() {
             extra.push(("third.cpp", source.as_str()));
-        }
-        // In a file that no run edits, so that the first image keeps the directive.
-        if reader.contains("dep/open.h") {
-            extra.push(("dep/open.h", "using namespace legacy;\n"));
         }
         if tag == "dependency" {
             extra.push(("dep/d.h", "namespace legacy { int Name(double); }\n"));

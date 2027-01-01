@@ -519,6 +519,14 @@ fn wp569_a_lambda_in_a_definition_outside_its_namespace() {
     assert_eq!(run.causes(), BTreeSet::from(named.map(|name| (name, ""))));
 }
 
+/// Verify's only finding is `using namespace legacy;`, which names less once
+/// something moved out of `legacy`. WP-264's program with no lambda gets it too.
+fn split_directive(run: &Ran) {
+    assert_eq!(run.verdict(), "not_verified");
+    let part = "<using_directive legacy (the part the rule leaves)>";
+    assert_eq!(run.causes(), BTreeSet::from([("<using_directive legacy>", ""), (part, "")]));
+}
+
 /// A closure, or a class local to a lambda, brings its namespace to an
 /// argument-dependent lookup. Moved, the calls in `g` would find the two `do_f` of the
 /// destination. The one pass ends `conflicts`.
@@ -534,7 +542,10 @@ fn wp569_a_closure_that_brings_a_candidate_is_refused() {
         #define CALL(p, x) p##_f(x, 0)\n\
         int g() { auto local = make(); return CALL(do, closure) + CALL(do, local); }\n\
         int main() { return g(); }";
-    assert_eq!(refused("bringers", body, &[], 2, ""), ["Changed a.cpp:12"]);
+    assert_eq!(
+        refused("bringers", body, &[], 2, ""),
+        ["Added a.cpp:10", "Changed a.cpp:12", "Removed a.cpp:10"]
+    );
 }
 
 /// WP-264's repair in a lambda. As written, `f(r, 0)` would find the destination's `f`
@@ -552,19 +563,18 @@ fn wp569_a_call_in_a_lambda_is_spelled_for_its_old_namespace() {
         let run =
             ran(tag, &format!("{resident}\n{holder}\nint main() {{ return g(); }}"), &[], 1, &[]);
         assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-        let spelled = holder.replace("return f(", "return legacy::f(");
+        let spelled = holder.replace("R r; return f(", "::acme::R r; return legacy::f(");
         assert_eq!(
             run.lines,
             [
                 "namespace acme { struct R {}; }",
                 "namespace acme { int f(acme::R &, int) { return 5; } }",
-                "using namespace legacy; using namespace ::acme;",
                 &spelled,
                 MOVED
             ],
             "{tag}"
         );
-        assert_eq!(run.verdict(), "verified", "{tag}: {:?}", run.report);
+        split_directive(&run);
     }
 }
 

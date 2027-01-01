@@ -987,42 +987,33 @@ struct L { M m; L() = default; };
 int u1() { L l; return l.m.v; }
 int g() { return u1(); }
 int main() { return g(); }
-//== dir_ns_class c++20 7 - derived_changed L::operator==(const L &) const::<definition>
+//== dir_ns_class c++20 7 - removed <using_directive llvm::sys::dir_ns_class>
 //stay llvm::sys::dir_ns_class::s
 struct E { int v; };
 namespace fb { template<class T> inline bool operator==(const T&, const T&) { return false; } }
 namespace llvm { namespace sys { namespace dir_ns_class { inline bool operator==(const E&, const E&) { return true; } inline int s() { return 4; } } } }
-using namespace fb;
-#include "../dir_ns_class_open.h"
+using namespace fb; using namespace llvm::sys::dir_ns_class; 
 struct L { E e; bool operator==(const L&) const = default; };
 int g() { return L{} == L{} ? 7 : 50; }
 int main() { return g(); }
-//-- ../open.h
-using namespace llvm::sys::dir_ns_class;
-//== dir_ns_friend c++20 7 - derived_changed operator==(const L &, const L &)::<definition>
+//== dir_ns_friend c++20 7 - removed <using_directive llvm::sys::dir_ns_friend>
 //stay llvm::sys::dir_ns_friend::s
 struct E { int v; };
 namespace fb { template<class T> inline bool operator==(const T&, const T&) { return false; } }
 namespace llvm { namespace sys { namespace dir_ns_friend { inline bool operator==(const E&, const E&) { return true; } inline int s() { return 4; } } } }
-using namespace fb;
-#include "../dir_ns_friend_open.h"
+using namespace fb; using namespace llvm::sys::dir_ns_friend; 
 struct L { E e; friend bool operator==(const L&, const L&) = default; };
 int g() { return L{} == L{} ? 7 : 50; }
 int main() { return g(); }
-//-- ../open.h
-using namespace llvm::sys::dir_ns_friend;
-//== dir_w c++20 7 - derived_changed w::L::operator==(const w::L &) const::<definition>
+//== dir_w c++20 7 - removed w::<using_directive llvm::sys::dir_w>
 //stay llvm::sys::dir_w::s
 struct E { int v; };
 namespace fb { template<class T> inline bool operator==(const T&, const T&) { return false; } }
 namespace llvm { namespace sys { namespace dir_w { inline bool operator==(const E&, const E&) { return true; } inline int s() { return 4; } } } }
-namespace w { using namespace fb;
-#include "../dir_w_open.h"
+namespace w { using namespace fb; using namespace llvm::sys::dir_w; 
 struct L { E e; bool operator==(const L&) const = default; }; }
 int g() { return w::L{} == w::L{} ? 7 : 50; }
 int main() { return g(); }
-//-- ../open.h
-using namespace llvm::sys::dir_w;
 //== gain_class c++20 7 - derived_changed L::operator==(const L &) const::<definition>
 struct E { int v; };
 namespace llvm { namespace msys { namespace gain_class { template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_class { inline bool operator==(const E&, const E&) { return false; } } } }

@@ -837,12 +837,6 @@ fn a_changed_row_rejects() {
     check("indeterminate", include_str!("derived_rows/indeterminate.txt"), kept);
 }
 
-/// WP-1088: the programs `dir_*` of `entity.txt`, where the run can edit the directive.
-#[test]
-fn wp1088_a_directive_that_brings_an_operator_is_written() {
-    check("directive", include_str!("derived_rows/directive.txt"), moved);
-}
-
 /// One pass over a closed world publishes the image of `name` alone, and prints
 /// the `rows` of the records that an equal outcome digest overrules. The exit
 /// values are those before the move and after, with Clang and with GCC.

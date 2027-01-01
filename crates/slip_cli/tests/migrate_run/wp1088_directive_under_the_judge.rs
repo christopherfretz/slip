@@ -1,8 +1,9 @@
 //! WP-1088 (`spec/migrate.md` §2.2, `spec/landed/migrate/WP-1088.md`). The destination has
 //! entities already, and an owned using-directive names the namespace that moves. The plan
 //! used to keep each such directive, since a lookup could find a resident through the new
-//! one. Now the first image has the directive that an empty destination would give, and
-//! the digest of the image judges what a resident changes.
+//! one. Where no part of the old root stays declared for a reader, that image does not
+//! parse. There the first image now has the new directive, and the digest judges what a
+//! resident changes. Where a part stays, the directive is kept as written, as before.
 use super::conflict_list::{at, items, what};
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
@@ -121,15 +122,48 @@ const EMPTY: &str = "--- lib.cpp
  int main() { Widget w{1}; return twice(w.n) - 2; }
 ";
 
-/// (3) `Widget` stays, and both functions reach it through the directive: it names both
-/// parts. Before, it named only the old one, and `twice` was qualified.
+/// (3) `Widget` stays, and both functions reach it through the directive. Beside a resident
+/// the directive is kept as written, as before, and what moved is qualified.
 #[test]
-fn wp1088_a_directive_that_reaches_a_stayer_names_both_parts() {
+fn wp1088_a_directive_that_reaches_a_stayer_is_kept_beside_a_resident() {
     let run = published("stayer", USE, &[RES, LIB_H, LIB], "stay legacy::Widget\n", 1);
-    let both = "using namespace legacy; using namespace ::acme;";
-    assert_eq!(written(&run, "m.cpp"), [both], "{}", run.patch);
-    assert_eq!(written(&run, "lib.cpp")[0], both, "{}", run.patch);
+    let line = "int main() { Widget w{1}; return ::acme::twice(w.n) - 2; }";
+    assert_eq!(written(&run, "m.cpp"), [line], "{}", run.patch);
+    let line = "int acme::twice(int v) { ::legacy::Widget w{v}; return 2 * w.n; }";
+    assert_eq!(written(&run, "lib.cpp"), [line], "{}", run.patch);
 }
+
+/// (3) The same with an empty destination: the directive names both parts, as before.
+#[test]
+fn wp1088_a_directive_that_reaches_a_stayer_names_both_parts_of_an_empty_destination() {
+    let files = [("res.h", "#pragma once\n"), LIB_H, LIB];
+    let run = published("stayer-empty", USE, &files, "stay legacy::Widget\n", 1);
+    assert_eq!(run.patch, BOTH_PARTS);
+}
+
+const BOTH_PARTS: &str = "--- lib.cpp
++++ lib.cpp
+@@ -1,3 +1,3 @@
+ #include \"lib.h\"
+-using namespace legacy;
+-int legacy::twice(int v) { Widget w{v}; return 2 * w.n; }
++using namespace legacy; using namespace ::acme;
++int acme::twice(int v) { ::legacy::Widget w{v}; return 2 * w.n; }
+--- lib.h
++++ lib.h
+@@ -1,2 +1,2 @@
+ #pragma once
+-namespace legacy { struct Widget { int n; }; int twice(int); }
++namespace acme { } namespace legacy { struct Widget { int n; }; } namespace acme { int twice(int); }
+--- m.cpp
++++ m.cpp
+@@ -1,4 +1,4 @@
+ #include \"lib.h\"
+ #include \"res.h\"
+-using namespace legacy;
++using namespace legacy; using namespace ::acme;
+ int main() { Widget w{1}; return twice(w.n) - 2; }
+";
 
 /// (4) A directive in the body of a function of another namespace. Before, no search
 /// published this program.
@@ -333,15 +367,313 @@ fn wp1088_a_dependent_call_that_a_resident_takes_is_refused() {
         (["proof", "Changed", "gap"], "m.cpp", 5),
         (["proof", "DerivedChanged", "gap"], "m.cpp", 5),
     ];
-    for rounds in ["1", "3"] {
+    for rounds in ["1", "3", "8"] {
         refused("dependent-call", &[LIB_H, LIB, ("res.h", HALF)], &main, (rounds, 1), &want);
     }
 }
 
 /// Known limit. No build given instantiates the template, so no reader shows that a later
-/// `part(1L)` would call the resident. The search gave the same directive before.
+/// `part(1L)` would call the resident. The search gave the same directive before, in the
+/// second image.
 #[test]
 fn limit_wp1088_a_template_that_nothing_instantiates_is_not_judged() {
     let run = published("template", PART, &[LIB_H, LIB, ("res.h", HALF)], "", 0);
     assert_eq!(written(&run, "m.cpp"), ["using namespace acme;"], "{}", run.patch);
+
+    // New with the rule: where `legacy` is still opened, the directive was kept before.
+    let main = format!("#include \"dep/opened.h\"\n{PART}");
+    let opened = ("dep/opened.h", "#pragma once\nnamespace legacy {}\n");
+    let files = [LIB_H, LIB, ("res.h", HALF), opened];
+    let run = published("template-opened", &main, &files, "", 0);
+    assert_eq!(written(&run, "m.cpp"), ["using namespace acme;"], "{}", run.patch);
+}
+
+const PICK_RES: (&str, &str) =
+    ("res.h", "#pragma once\nnamespace acme { inline int pick(int) { return 2; } }\n");
+const OLD_H: (&str, &str) = (
+    "lib.h",
+    "#pragma once\nnamespace legacy { struct Widget { int n; }; struct Old { int o; }; }\n",
+);
+
+/// `main` is published at judgment 1 with its directive as written and the value 0.
+fn kept(tag: &str, main: &str, files: &[(&str, &str)], steps: &str, line: (&str, &str)) {
+    let run = published(tag, main, files, steps, 1);
+    let (from, to) = line;
+    assert_eq!(main.matches(from).count(), 1, "{tag}");
+    let changed = main.lines().find(|l| l.contains(from)).unwrap().replace(from, to);
+    assert_eq!(written(&run, "m.cpp"), [changed.as_str()], "{tag}: {}", run.patch);
+}
+
+const WIDGET: (&str, &str) = ("Widget w{", "::acme::Widget w{");
+const PICKED: &str = "#include \"lib.h\"
+#include \"res.h\"
+int pick(long) { return 1; }
+using namespace legacy;
+template<class T> int call(T t) { return pick(t); }
+int main() { Old o{0}; Widget w{0}; return w.n + o.o + call(1) - 1; }
+";
+
+/// (a) A part of `legacy` stays, so the directive can stay as written, and the resident
+/// does not come into view for the call in the instantiation.
+#[test]
+fn wp1088_a_directive_beside_a_stayer_is_kept_for_a_dependent_call() {
+    kept("kept-call", PICKED, &[OLD_H, PICK_RES], "stay legacy::Old\n", WIDGET);
+}
+
+#[test]
+fn wp1088_a_directive_beside_a_stayer_is_kept_for_a_requires_expression() {
+    let main = "#include \"lib.h\"
+#include \"res.h\"
+int pick(long) { return 1; }
+using namespace legacy;
+template<class T> concept Has = requires(T v){ pick(v); };
+int main() { Old o{0}; Widget w{0}; return w.n + o.o + Has<int> - 1; }
+";
+    let res = ("res.h", "#pragma once\nnamespace acme { inline void pick(int) {} }\n");
+    kept("kept-concept", main, &[OLD_H, res], "stay legacy::Old\n", WIDGET);
+}
+
+#[test]
+fn wp1088_a_directive_beside_a_stayer_is_kept_for_an_operator_symbol() {
+    let main = "struct S {};
+#include \"lib.h\"
+#include \"res.h\"
+int operator+(S, long) { return 1; }
+using namespace legacy;
+int main() { Old o{0}; Widget w{0}; return w.n + o.o + (S{} + 1) - 1; }
+";
+    let res =
+        ("res.h", "#pragma once\nnamespace acme { inline int operator+(S, int) { return 2; } }\n");
+    kept("kept-operator", main, &[OLD_H, res], "stay legacy::Old\n", WIDGET);
+}
+
+#[test]
+fn wp1088_a_directive_beside_a_stayer_is_kept_for_a_literal_suffix() {
+    let main = "#include \"lib.h\"
+#include \"res.h\"
+int operator\"\"_x(const char *) { return 1; }
+using namespace legacy;
+int main() { Old o{0}; Widget w{0}; return w.n + o.o + 1_x - 1; }
+";
+    let res = (
+        "res.h",
+        "#pragma once
+namespace acme { inline int operator\"\"_x(unsigned long long) { return 2; } }\n",
+    );
+    kept("kept-suffix", main, &[OLD_H, res], "stay legacy::Old\n", WIDGET);
+}
+
+const ONLY_WIDGET: (&str, &str) =
+    ("lib.h", "#pragma once\nnamespace legacy { struct Widget { int n; }; }\n");
+const OLD: (&str, &str) =
+    ("dep/old.h", "#pragma once\nnamespace legacy { struct Old { int o; }; }\n");
+
+/// (c) The part that stays is in a header that no run edits.
+#[test]
+fn wp1088_a_directive_beside_a_read_only_part_is_kept() {
+    let main = PICKED.replace("#include \"res.h\"", "#include \"dep/old.h\"\n#include \"res.h\"");
+    kept("kept-read-only", &main, &[ONLY_WIDGET, OLD, PICK_RES], "", WIDGET);
+}
+
+/// The part that stays is declared after the directive, and an opening with nothing in it
+/// before. Without a resident this is the refusal `refuse_visibility`.
+#[test]
+fn wp1088_a_directive_before_a_stayer_is_kept_beside_a_resident() {
+    let main = "#include \"dep/opened.h\"
+#include \"lib.h\"
+#include \"res.h\"
+int pick(long) { return 1; }
+using namespace legacy;
+#include \"dep/old.h\"
+template<class T> int call(T t) { return pick(t); }
+int main() { Old o{0}; Widget w{0}; return w.n + o.o + call(1) - 1; }
+";
+    let opened = ("dep/opened.h", "#pragma once\nnamespace legacy {}\n");
+    kept("kept-before", main, &[ONLY_WIDGET, OLD, opened, PICK_RES], "", WIDGET);
+}
+
+/// Nothing is found through the directive, and the part that stays is declared after it.
+#[test]
+fn wp1088_an_unused_directive_before_a_stayer_is_kept_beside_a_resident() {
+    let main = "#include \"dep/opened.h\"
+#include \"lib.h\"
+#include \"res.h\"
+int pick(long) { return 1; }
+using namespace legacy;
+#include \"dep/old.h\"
+template<class T> int call(T t) { return pick(t); }
+int main() { legacy::Old o{0}; legacy::Widget w{0}; return w.n + o.o + call(1) - 1; }
+";
+    let opened = ("dep/opened.h", "#pragma once\nnamespace legacy {}\n");
+    let line = ("legacy::Widget w", "acme::Widget w");
+    kept("kept-unused", main, &[ONLY_WIDGET, OLD, opened, PICK_RES], "", line);
+}
+
+const INNER_OLD: (&str, &str) = (
+    "dep/old.h",
+    "#pragma once\nnamespace legacy { namespace inner { struct Old { int o; }; } }\n",
+);
+const OPEN_H: &str = "#include \"lib.h\"
+using namespace legacy;
+inline int get() { Widget w{1}; return w.n; }
+";
+
+/// One reader of a header declares a part that stays, in a namespace below `legacy`, and
+/// the other one only opens `legacy`. The directive is kept for both.
+#[test]
+fn wp1088_a_header_with_a_stayer_in_one_reader_keeps_its_directive() {
+    let open = format!("#pragma once\n#include \"dep/opened.h\"\n{OPEN_H}");
+    let main = "#include \"dep/old.h\"
+#include \"res.h\"
+#include \"open.h\"
+int four();
+int pick(long) { return 1; }
+template<class T> int call(T t) { return pick(t); }
+int main() { legacy::inner::Old o{0}; return get() + o.o + four() + call(1) - 3; }
+";
+    let four = ("four.cpp", "#include \"open.h\"\nint four() { return get(); }\n");
+    let opened = ("dep/opened.h", "#pragma once\nnamespace legacy {}\n");
+    let files = [ONLY_WIDGET, INNER_OLD, PICK_RES, opened, ("open.h", &open), four];
+    let run = published("kept-header", main, &files, "", 1);
+    let line = "inline int get() { ::acme::Widget w{1}; return w.n; }";
+    assert_eq!(written(&run, "open.h"), [line], "{}", run.patch);
+    assert!(written(&run, "m.cpp").is_empty(), "{}", run.patch);
+}
+
+/// No reader of the directive declares the part that stays. That another file does keeps
+/// nothing.
+#[test]
+fn wp1088_a_stayer_that_no_reader_declares_does_not_keep_the_directive() {
+    let open = format!("#pragma once\n{OPEN_H}");
+    let main = "#include \"res.h\"
+#include \"open.h\"
+int four();
+int main() { return get() + four() - 1; }
+";
+    let four = "#include \"dep/old.h\"
+int four() { legacy::inner::Old o{0}; return o.o; }
+";
+    let files = [ONLY_WIDGET, INNER_OLD, RES, ("open.h", &open), ("four.cpp", four)];
+    let run = published("elsewhere", main, &files, "", 1);
+    assert_eq!(written(&run, "open.h"), ["using namespace acme;"], "{}", run.patch);
+}
+
+/// Known limit, as before WP-1088: one reader of the kept directive declares no part of
+/// `legacy` any more, or declares it only after the directive. That image does not parse,
+/// and the second one has the new name.
+#[test]
+fn limit_wp1088_a_directive_kept_for_one_reader_takes_a_second_judgment() {
+    let open = format!("#pragma once\n{OPEN_H}");
+    let main = "#include \"dep/old.h\"
+#include \"res.h\"
+#include \"open.h\"
+int four();
+int main() { legacy::inner::Old o{0}; return get() + o.o + four() - 2; }
+";
+    let four = ("four.cpp", "#include \"open.h\"\nint four() { return get(); }\n");
+    let files = [ONLY_WIDGET, INNER_OLD, RES, ("open.h", open.as_str()), four];
+    let error = ["spelling", "parse_expected_namespace_name", "gap"];
+    refused("one-reader", &files, main, ("1", 1), &[(error, "open.h", 3)]);
+    second("one-reader", main, &files, "open.h");
+
+    let main = "#include \"lib.h\"
+#include \"res.h\"
+using namespace legacy;
+#include \"dep/old.h\"
+int main() { legacy::Old o{0}; legacy::Widget w{0}; return w.n + o.o; }
+";
+    let files = [ONLY_WIDGET, OLD, RES];
+    refused("declared-after", &files, main, ("1", 1), &[(error, "m.cpp", 3)]);
+    second("declared-after", main, &files, "m.cpp");
+}
+
+/// The second image is published, and the directive of `path` has the new name alone.
+fn second(tag: &str, main: &str, files: &[(&str, &str)], path: &str) {
+    let tag = format!("wp1088-{tag}-three");
+    let run = migrate_limited("3", &["-std=c++23"], &tag, main, files, "", &OPTIONS);
+    assert_eq!((run.stop(), judgments(&run.summary)), ("refusal_free", 2), "{:?}", run.summary);
+    assert_eq!(written(&run, path)[0], "using namespace ::acme;", "{}", run.patch);
+    same_value("c++23", &run.root, &run.summary, 0);
+}
+
+/// A kind of use for which a resident competes: its name, the resident, what the file
+/// declares, and the use. Nothing of `legacy` stays.
+type Kind = (&'static str, &'static str, &'static str, &'static str);
+const KINDS: [Kind; 5] = [
+    ("call", "inline int pick(int) { return 2; }", "int pick(long) { return 1; }", "pick(1)"),
+    ("dependent", "inline int pick(int) { return 2; }", "int pick(long) { return 1; }", "call(1)"),
+    (
+        "operator",
+        "inline int operator+(S, int) { return 2; }",
+        "int operator+(S, long) { return 1; }",
+        "(S{} + 1)",
+    ),
+    (
+        "suffix",
+        "inline int operator\"\"_x(unsigned long long) { return 2; }",
+        "int operator\"\"_x(const char *) { return 1; }",
+        "1_x",
+    ),
+    // The resident makes the answer `true`, and it was `false`.
+    ("concept", "inline void pick(int) {}", "int pick(S) { return 1; }", "!Has<int>"),
+];
+
+/// The program of a kind, where `opened` is what stands before everything else.
+fn program(kind: &Kind, opened: &str) -> (String, String) {
+    let &(name, resident, own, used) = kind;
+    let after = match name {
+        "dependent" => "template<class T> int call(T t) { return pick(t); }",
+        "concept" => "template<class T> concept Has = requires(T v) { pick(v); };",
+        _ => "",
+    };
+    let main = format!(
+        "{opened}struct S {{}};
+#include \"lib.h\"
+#include \"res.h\"
+{own}
+using namespace legacy;
+{after}
+int main() {{ Widget w{{0}}; return w.n + {used} - 1; }}
+"
+    );
+    (main, format!("#pragma once\nnamespace acme {{ {resident} }}\n"))
+}
+
+/// An operator symbol, a literal suffix and a requires-expression have no text that leaves
+/// the resident out, as the dependent call above has none. More judgments change nothing.
+#[test]
+fn limit_wp1088_a_use_that_has_no_other_text_is_refused_at_every_limit() {
+    for kind in &KINDS[2..] {
+        let (main, res) = program(kind, "");
+        for rounds in ["1", "8"] {
+            let files = [ONLY_WIDGET, ("res.h", res.as_str())];
+            let tag = format!("no-text-{}", kind.0);
+            let line = if kind.0 == "concept" { 6 } else { 7 };
+            let want: [Item; 1] = [(["proof", "Changed", "gap"], "m.cpp", line)];
+            refused(&tag, &files, &main, (rounds, 1), &want);
+        }
+    }
+}
+
+/// Known limit, and the cost of the rule. Nothing of `legacy` stays declared, but a
+/// read-only header opens it, so a kept directive would parse. The facts of the plan do not
+/// show an opening with nothing in it. Before, each program was published at judgment 1.
+/// Now that image is refused, and the third one has the directive as written.
+#[test]
+fn limit_wp1088_an_opening_with_nothing_in_it_does_not_keep_the_directive() {
+    for kind in &KINDS {
+        let (main, res) = program(kind, "#include \"dep/opened.h\"\n");
+        let opened = ("dep/opened.h", "#pragma once\nnamespace legacy {}\n");
+        let files = [ONLY_WIDGET, opened, ("res.h", res.as_str())];
+        let tag = format!("wp1088-opened-{}", kind.0);
+        let root = test_root(&format!("{tag}-one"));
+        let (code, said, summary) =
+            run_to_end(&root, "1", &main, "", &files, (&OPTIONS, "c++23"), |_| {});
+        assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{said}");
+        let run = migrate_limited("8", &["-std=c++23"], &tag, &main, &files, "", &OPTIONS);
+        assert_eq!((run.stop(), judgments(&run.summary)), ("refusal_free", 3), "{:?}", run.summary);
+        let line = main.lines().last().unwrap().replace("Widget w", "acme::Widget w");
+        assert_eq!(written(&run, "m.cpp"), [line], "{}", run.patch);
+        same_value("c++23", &run.root, &run.summary, 0);
+    }
 }

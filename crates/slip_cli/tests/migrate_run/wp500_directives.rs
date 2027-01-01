@@ -69,11 +69,10 @@ fn wp500_unqualified_calls_reach_a_mover_and_a_stayer_in_the_same_namespace() {
     assert_image_contains(&vfs, "m.cpp", "return moving() + keep();");
 }
 
-/// The existing acme nomination makes the bare name ambiguous after the move. Until
-/// WP-1088 the resident kept both directives, and a diagnostic offered both views. Now
-/// the first image has them, in source order.
+/// The existing acme nomination makes the bare name ambiguous only after
+/// the move. The diagnostic must offer both visible views in source order.
 #[test]
-fn wp500_bare_directive_names_staying_then_moved_at_rung_one() {
+fn wp500_bare_directive_retries_staying_then_moved_at_rung_one() {
     let root = test_root("wp500-bare");
     let source = r#"namespace acme { struct Box {}; }
 using namespace acme;
@@ -92,9 +91,17 @@ int x=keep();
         &["--site-ladders"],
     );
     let ladder = report(&summary);
-    let [only] = rows(ladder, "blame") else { panic!("one image: {ladder:?}") };
-    assert!(rows(only, "refutations").is_empty(), "{only:?}");
+    let [first, _] = rows(ladder, "blame") else { panic!("one retry: {ladder:?}") };
     let lo = source.find("inner2;").unwrap() as u64;
+    assert!(rows(first, "refutations").iter().any(|r| {
+        let at = r.get("target").unwrap();
+        get_str(r, "reason") == Some("diagnostic")
+            && get_str(r, "blame") == Some("unedited")
+            && get_u64(at, "lo") == Some(lo)
+            && get_u64(at, "hi") == Some(lo + 6)
+            && get_str(r.get("evidence").unwrap(), "message")
+                == Some("reference to 'inner2' is ambiguous")
+    }));
     assert!(rows(ladder, "sites").iter().any(|s| {
         get_str(s, "path").unwrap().ends_with("/m.cpp")
             && get_u64(s, "lo") == Some(lo)

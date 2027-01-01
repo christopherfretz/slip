@@ -84,6 +84,21 @@ pub(super) fn published_compiled(
     out
 }
 
+/// As [`published_under`], where one unit's records differ and only what it emits
+/// shows that the image keeps its meaning.
+pub(super) fn published_by_outcome(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    policy: &str,
+) -> Published {
+    let out = published(&ONE_PASS, tag, files, tus, policy);
+    let observers = get_field(&out.report, "observers").unwrap();
+    assert_eq!(get_u64(observers, "verified_by_outcome"), Some(1), "{tag}: {:?}", out.report);
+    assert_eq!(get_u64(observers, "selected"), Some(1), "{tag}: {:?}", out.report);
+    out
+}
+
 /// A plan of directive retargets and one checked using-declarator (an
 /// operator). In the image B's own `acme::mv` is inline and the moved one is not, so
 /// B does not compile, and it vetoes the edit where A alone would publish it:

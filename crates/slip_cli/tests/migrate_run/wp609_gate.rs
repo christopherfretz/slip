@@ -993,30 +993,25 @@ const DIRECTIVE: &str = "struct E {};\n\
     namespace fb { template <class T> bool operator==(const T &, const T &) { return false; } }\n\
     namespace legacy { bool operator==(const E &, const E &) { return true; } int s(); }\n\
     using namespace fb;\n\
-    USE\n\
+    using namespace legacy;\n\
     struct L { E e; bool operator==(const L &) const = default; };\n\
     int main() { return L{} == L{} ? 7 : 50; }\n";
 
-/// The gate refuses an image without the directive that the destination needs, which
-/// returns 50. Until WP-1088 the run wrote none for a destination that is declared before
-/// the move. Now only a directive in a file that no run edits gives such an image.
+/// The run writes no using-directive for a destination that is declared
+/// before the move. The gate refuses the image, which returns 50, and the
+/// right move with the directive is lost until WP-647 writes it.
 #[test]
 fn a_missing_directive_of_a_declared_destination_is_refused() {
     for standard in ["c++20", "c++23"] {
-        let run = |tag: &str, dep: &str, main: &str| {
-            migrate_by_policy(tag, standard, BY_LADDERS, "stay legacy::s\n", dep, main)
+        let run = |tag: &str, main: &str| {
+            migrate_by_policy(tag, standard, BY_LADDERS, "stay legacy::s\n", "", main)
         };
-        let owned = DIRECTIVE.replace("USE", "using namespace legacy;");
-        let declared = format!("namespace acme {{ struct Z; }}\n{owned}");
-        for (tag, main) in [("declared", &declared), ("undeclared", &owned)] {
-            let end = run(tag, "", main);
-            assert_eq!(end.exits, (7, Some(7)), "{standard}: {tag}");
-            assert!(end.patch.contains("using namespace ::acme;"), "{}", end.patch);
-        }
-        let fixed = DIRECTIVE.replace("USE", "#include \"dep/d.h\"");
-        let end = run("read-only", "using namespace legacy;\n", &fixed);
+        let end = run("declared", &format!("namespace acme {{ struct Z; }}\n{DIRECTIVE}"));
         assert_eq!(end.exits, (7, None), "{standard}: {}", end.patch);
         assert_eq!(end.frozen, ["verify_rejected"], "{standard}");
+        let twin = run("undeclared", DIRECTIVE);
+        assert_eq!(twin.exits, (7, Some(7)), "{standard}");
+        assert!(twin.patch.contains("using namespace ::acme;"), "{}", twin.patch);
     }
 }
 
