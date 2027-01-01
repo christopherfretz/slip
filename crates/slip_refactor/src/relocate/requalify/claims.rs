@@ -390,14 +390,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     } else {
         None
     };
-    let partial_move = partial_paths
-        .as_ref()
-        .and_then(|(from, to)| world.identity_move(NamespaceRename { from, to }));
+    let partial_move =
+        partial_paths.as_ref().map(|(from, to)| world.identity_move(NamespaceRename { from, to }));
     let movement = match &partial_move {
-        Some(selected) => spell::Movement::Selected(selected),
+        Some(Ok(selected)) => spell::Movement::Selected(selected),
         // The guard keeps the change to the judged modes (WP-798). It decides
         // nothing: no program is known that ends otherwise without it.
-        None if partial_paths.is_some() => spell::Movement::Unplanned,
+        Some(Err(why)) => {
+            builder.add_counter(&format!("m4.rq.movement.{}", why.name()), 1);
+            spell::Movement::Unplanned
+        }
         None => spell::Movement::Unasked,
     };
     let mut ns_cache = NsCache::new(rule);
@@ -994,6 +996,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 }
                                 if let Some(offer) = &mut offer {
                                     offer.unanswered = unanswered;
+                                }
+                                // This reader cannot say what the name has to find, as
+                                // one without a movement. No binding is promised: the
+                                // image alone decides on the renamed qualifier (WP-1106).
+                                if builder.judged
+                                    && tier == Tier::File
+                                    && offer.is_none()
+                                    && matches!(
+                                        planned,
+                                        Err(Why::Spell(SpellRejected::AnchorUnnamed))
+                                    )
+                                    && let Some((renamed, rooted)) = spell::renamed_qualifier(
+                                        &ask,
+                                        keys,
+                                        spell::argument_writable,
+                                    )
+                                {
+                                    next_rung = rooted.unwrap_or(renamed).bytes();
                                 }
                             }
                             match planned {
@@ -1826,6 +1846,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             Stance::Replace { .. } => true,
             Stance::Keep => !taken,
             Stance::Refuse { reason: Why::Other(Reason::UnnamedView), .. } => offer.is_some(),
+            // The renamed qualifier that no reader's binding stands behind (WP-1106).
+            Stance::Refuse { reason: Why::Spell(SpellRejected::AnchorUnnamed), .. } => {
+                !taken && offer.is_none()
+            }
             _ => false,
         });
         match c.stance {
