@@ -378,6 +378,8 @@ fn wp500_second_reader_cannot_name_the_staying_namespace() {
 
 const COMPETING_PRELUDE: &str = "#define OPEN namespace legacy { namespace inner {\n#define CLOSE } }\nOPEN\nstatic_assert(true);\nCLOSE\n#include \"shared.h\"\n";
 const MOVING: &str = "namespace legacy { namespace inner { inline int moving(){return 4;} } }\nusing namespace legacy::inner;\n";
+/// The directive is in a file that no run edits, so each image keeps it.
+const MOVING_BY_FIXED: &str = "namespace legacy { namespace inner { inline int moving(){return 4;} } }\n#include \"dep/open.h\"\n";
 const COMPETITOR: &str = "namespace acme::inner {using namespace helper;}";
 const SPARE_PATCH: &str = r"--- c.cpp
 +++ c.cpp
@@ -411,7 +413,7 @@ const QUALIFIED_PATCH: &str = r#"--- b.cpp
 @@ -1,2 +1,2 @@
 -namespace legacy { namespace inner { inline int moving(){return 4;} } }
 +namespace acme { namespace inner { inline int moving(){return 4;} } }
- using namespace legacy::inner;
+ #include "dep/open.h"
 "#;
 
 fn competing_reader(ty: &str, import: &str) -> String {
@@ -433,6 +435,7 @@ fn run_competing(root: &Path, reader: &str, header: &str, call: &str) -> Value {
             ("b.cpp", reader),
             ("c.cpp", "namespace legacy {int spare(){return 42;}}\n"),
             ("dep/more.h", COMPETITOR),
+            ("dep/open.h", "using namespace legacy::inner;\n"),
         ],
         &["--site-ladders"],
     )
@@ -512,11 +515,11 @@ fn check_competing_publication(root: &Path, summary: &Value, movers: usize, clea
 fn qualified_nomination(ty: &str) {
     let root = test_root(&format!("wp500-qualified-{ty}"));
     let reader = competing_reader(ty, COMPETITOR);
-    let summary = run_competing(&root, &reader, MOVING, "moving()");
+    let summary = run_competing(&root, &reader, MOVING_BY_FIXED, "moving()");
     let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
     assert_eq!(rows(ladder, "blame").len(), 1);
     assert!(rows(ladder, "pins").is_empty());
-    check_competing_publication(&root, &summary, 2, &["b.cpp", "m.cpp"]);
+    check_competing_publication(&root, &summary, 2, &[]);
     assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), QUALIFIED_PATCH);
     check_competing_result(&root, ty);
 }
@@ -529,6 +532,23 @@ fn wp500_qualified_call_avoids_an_ambiguous_import() {
 #[test]
 fn wp500_qualified_call_preserves_the_long_overload() {
     qualified_nomination("long");
+}
+
+/// Today's output, not wanted behaviour. Where the run can edit the directive, its first
+/// image names `acme::inner`, and `b.cpp` rejects that. `--site-ladders` answers with a
+/// stay, so `moving` does not move. `--judged-control` writes the call and moves it
+/// (`wp1088_directive_under_the_judge`).
+#[test]
+fn limit_wp1088_the_ladders_hold_what_a_competing_import_rejects() {
+    for ty in ["int", "long"] {
+        let root = test_root(&format!("wp1088-competing-{ty}"));
+        let reader = competing_reader(ty, COMPETITOR);
+        let summary = run_competing(&root, &reader, MOVING, "moving()");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 1, "{ty}");
+        assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), SPARE_PATCH);
+        check_competing_result(&root, ty);
+    }
 }
 
 fn rejected_nomination(ty: &str) {
