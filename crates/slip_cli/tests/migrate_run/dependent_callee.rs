@@ -648,7 +648,11 @@ fn wp973_an_out_of_line_member_with_a_callee_in_its_signature_is_published() {
     let check = |tag: &str, body: &str, standard: &str, options: &[&str]| {
         let ended = run(&format!("redeclared-{tag}"), LIB, body, (&compiler, standard), options);
         assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
-        assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
+        // The digest of the first image of the friend is equal, which settles the name of the
+        // function (WP-1128). So the callee keeps its path, in each of the three.
+        let paths = ended.ran.patch.matches("::legacy::conv").count();
+        let first = tag == "friend" && options == ONE_PASS;
+        assert_eq!(paths, if first { 3 } else { 0 }, "{}", ended.ran.patch);
         ended.writes("conv<::legacy::Nano, ::legacy::Micro>(T{})", 3);
     };
     for (tag, text) in cases {

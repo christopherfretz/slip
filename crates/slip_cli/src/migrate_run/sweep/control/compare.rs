@@ -25,7 +25,8 @@ pub(super) struct Measured {
     /// Those that only a reader without a verdict leaves open ([`gate::Judged::unheard`]).
     pub unheard: BTreeSet<Site>,
     /// The places whose name finds another entity in each reader of the set, where the digest
-    /// of all of them is equal and no other reader names the place (WP-1128).
+    /// of all of them is equal, no other reader names the place, and its text is the first one
+    /// (WP-1128).
     pub settled: BTreeMap<Site, BTreeSet<Digest>>,
     /// What the notes of each error at a kept name say ([`blame::Round::notes`]).
     pub notes: BTreeMap<(Digest, usize), blame::Notes>,
@@ -498,12 +499,17 @@ fn unread(
 }
 
 /// Those of `places`, each with the readers that the digest settles it for, at which no
-/// other reader asks for another spelling.
+/// other reader asks for another spelling, and whose text is the first one (`first`). A later
+/// text is one of the search, which goes on as for any other (WP-1128 §1).
 fn settled(
     mut places: BTreeMap<Site, BTreeSet<Digest>>,
     requests: &Requests,
+    first: impl Fn(&Site) -> bool,
 ) -> BTreeMap<Site, BTreeSet<Digest>> {
     places.retain(|at, readers| {
+        if !first(at) {
+            return false;
+        }
         let mut asked = requests.get(at).into_iter().flat_map(BTreeMap::keys);
         asked.all(|&id| readers.contains(&Digest(id)))
     });
@@ -588,7 +594,9 @@ impl Engine<'_, '_> {
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
         let evidence = Measured {
-            settled: settled(std::mem::take(&mut judged.settled), &requests),
+            settled: settled(std::mem::take(&mut judged.settled), &requests, |at| {
+                self.p.ladders.sites[at].number() == 0
+            }),
             but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
             by_rows,
             overruled: readers.iter().filter(|(_, r)| r.overruled).map(|(&id, _)| id).collect(),

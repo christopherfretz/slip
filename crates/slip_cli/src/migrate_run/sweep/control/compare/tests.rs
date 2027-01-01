@@ -205,7 +205,7 @@ fn wp1128_only_the_readers_of_settled_names_end_the_search() {
 }
 
 /// WP-1128. A place is settled for the readers of its name. Where another reader asks for a
-/// spelling there too, it steps.
+/// spelling there too, it steps, and so does one that has a later text.
 #[test]
 fn wp1128_a_place_that_another_reader_names_is_not_settled() {
     let other = Digest([7; 32]);
@@ -214,7 +214,8 @@ fn wp1128_a_place_that_another_reader_names_is_not_settled() {
     let asked = |readers: &[Digest]| -> Requests {
         [(at(10), readers.iter().map(|id| (id.0, rows.clone())).collect())].into()
     };
-    assert_eq!(settled(places(), &asked(&[READER])), places());
-    assert_eq!(settled(places(), &Requests::new()), places());
-    assert!(settled(places(), &asked(&[READER, other])).is_empty());
+    assert_eq!(settled(places(), &asked(&[READER]), |_| true), places());
+    assert_eq!(settled(places(), &Requests::new(), |_| true), places());
+    assert!(settled(places(), &asked(&[READER, other]), |_| true).is_empty());
+    assert!(settled(places(), &asked(&[READER]), |_| false).is_empty());
 }

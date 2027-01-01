@@ -365,7 +365,8 @@ using namespace legacy;
 ";
 
 /// (2) `neu::Int` is a class of another size, and the alias names a third one. The name is
-/// ambiguous then, so the front end has no digest of the image.
+/// ambiguous then, so the front end has no digest of the image. With judgments left the name
+/// gets the text that finds the alias (WP-1126), and the digest overrules nothing.
 #[test]
 fn wp1128_alias_beside_another_class_is_not_published() {
     let dep = "#pragma once
@@ -375,7 +376,13 @@ namespace neu { struct Int { int v = 0; long w = 7; }; }
     let res = ALIAS.1.replace("neu::Int", "third::Int");
     let files = [("dep/dep.h", dep), (ALIAS.0, &*res)];
     refused("third", ALIAS_MAIN, &files, "spelling sema_ambiguous_reference", &[]);
-    refused_with_more("third", ALIAS_MAIN, &files);
+    for (standard, limit) in STANDARDS.iter().flat_map(|std| MORE.map(|limit| (*std, limit))) {
+        let ended = run("third", ALIAS_MAIN, &files, (standard, limit), &OPTIONS[1..]);
+        let Ended { tag, out, patch, .. } = &ended;
+        assert_eq!((ended.code, judgments(&ended.summary)), (0, 2), "{tag}: {out}");
+        assert!(patch.contains("neu::inner::Int i;"), "{tag}: {patch}");
+        assert!(ended.told().is_empty(), "{tag}: {out}");
+    }
 }
 
 /// (3) The call finds the other function, so its digest differs.
@@ -419,6 +426,31 @@ fn gap_wp1128_an_edited_call_in_a_template_that_is_never_instantiated_is_refused
         assert_eq!((ended.code, &*ended.patch), (1, ""), "{}: {}", ended.tag, ended.out);
         assert!(ended.out.contains(why), "{}: {}", ended.tag, ended.out);
     });
+}
+
+/// With judgments left the call gets a later text, which is no such obligation. It finds the
+/// other function too. No unit emits it, so each digest is equal and the end accepts the image:
+/// the same limit. The function that no unit uses ends as the template does.
+#[test]
+fn wp1128_a_later_text_of_a_call_that_no_unit_emits_is_published() {
+    let main = "#include \"call.h\"\nint main() { return 0; }\n";
+    let unused = "#pragma once
+#include \"res.h\"
+inline int call() { char c = 0; return legacy::pick(c); }
+";
+    for (tag, call) in [("template-edited", TEMPLATE.1), ("unused-edited", unused)] {
+        let files = [PICK, PICKS, ("call.h", call)];
+        end(tag, main, &files, "only", |ended| {
+            assert_eq!((ended.code, &*ended.patch), (1, ""), "{}: {}", ended.tag, ended.out);
+        });
+        for (standard, limit) in STANDARDS.iter().flat_map(|std| MORE.map(|limit| (*std, limit))) {
+            let ended = run(tag, main, &files, (standard, limit), &OPTIONS[1..]);
+            let Ended { tag, out, .. } = &ended;
+            assert_eq!((ended.code, judgments(&ended.summary)), (0, 2), "{tag}: {out}");
+            assert!(ended.patch.contains("return ::neu::pick("), "{tag}: {}", ended.patch);
+            assert_eq!(ended.told(), [("m.cpp", vec!["neu::pick(char)"])], "{tag}: {out}");
+        }
+    }
 }
 
 /// (5) A second unit instantiates it, and the digest of that one differs.
