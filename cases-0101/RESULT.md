@@ -1,4 +1,4 @@
-small cases at main b5deb466a40239f7469664d1db4eab27dd15b51c (A) and with 5 branches merged, unreviewed (B), GCC 13.3.0, glibc 2.41: run 148 of 148; A: GONE 53, still failing 8, published as before 83, CHANGED 4, NEW FAILURE 0, WRONG IMAGE 0, TIMEOUT 0; B: GONE 55, still failing 6, published as before 83, CHANGED 4, NEW FAILURE 0, WRONG IMAGE 0, TIMEOUT 0; by cause on A / B: B15 part / part, B4 gone / gone, B5 gone / gone, B3 (p82) gone / gone, B17 (p81) published as before / published as before, B16 left / left, C1 left / left, B8 part / part, B7 left / gone, B6 gone / gone, B19 (p43) left / gone, B20 gone / gone, B23 published as before / published as before; C: not run yet
+small cases at main b5deb466a40239f7469664d1db4eab27dd15b51c (A) and with 5 branches merged, unreviewed (B), GCC 13.3.0, glibc 2.41: run 148 of 148; A: GONE 53, still failing 8, published as before 83, CHANGED 4, NEW FAILURE 0, WRONG IMAGE 0, TIMEOUT 0; B: GONE 55, still failing 6, published as before 83, CHANGED 4, NEW FAILURE 0, WRONG IMAGE 0, TIMEOUT 0; by cause on A / B: B15 part / part, B4 gone / gone, B5 gone / gone, B3 (p82) gone / gone, B17 (p81) published as before / published as before, B16 left / left, C1 left / left, B8 part / part, B7 left / gone, B6 gone / gone, B19 (p43) left / gone, B20 gone / gone, B23 published as before / published as before; C: B15 part, B16 left
 
 How to read it. `judgments` is `judge_rounds` of `out/summary.json`; `moved` is `movers / (movers + stayers)` of its `stayer_census`. The first item is that of `out/rounds/conflicts.txt`; `step y: stay / 1` means it proposes one line, of the kind `stay`.
 B is UNREVIEWED, every figure of it. It is A with these branches, in this order:
@@ -11,23 +11,27 @@ Every published image was applied to a copy and given to `g++ -fsyntax-only` at 
 
 ## B15
 
-| case | expected (older tool) | A: exit / patch lines / judgments / moved | A: first item | A | B (unreviewed): the same | B: first item | B | A against B |
-|---|---|---|---|---|---|---|---|---|
-| `p57` | gap spelling sema_undeclared_var_use at macro line 2 | 0 / 17 / 1 / 1/1 | none | **GONE** | 0 / 17 / 1 / 1/1 | none | **GONE** | same |
-| `p57b` | published, 16 lines | 0 / 16 / 1 / 1/1 | none | SAME | 0 / 16 / 1 / 1/1 | none | SAME | same |
-| `p57c` | gap spelling sema_undeclared_var_use, macro line 3 | 0 / 15 / 1 / 1/1 | none | **GONE** | 0 / 15 / 1 / 1/1 | none | **GONE** | same |
-| `p57d` | published, 14 lines | 0 / 14 / 1 / 1/1 | none | SAME | 0 / 14 / 1 / 1/1 | none | SAME | same |
-| `p57e` | published, 14 lines | 0 / 14 / 1 / 1/1 | none | SAME | 0 / 14 / 1 / 1/1 | none | SAME | same |
-| `p57f` | published, 15 lines | 0 / 15 / 1 / 1/1 | none | SAME | 0 / 15 / 1 / 1/1 | none | SAME | same |
-| `p57g` | published, 15 lines | 0 / 15 / 1 / 1/1 | none | SAME | 0 / 15 / 1 / 1/1 | none | SAME | same |
-| `p47g` | gap spelling sema_undeclared_var_use, macro body | 1 / 0 / 1 / 0/3 | `gap spelling (sema_undeclared_var_use)` use of undeclared identifier 'legacy'; step n | SAME | 1 / 0 / 1 / 0/3 | `gap spelling (sema_undeclared_var_use)` use of undeclared identifier 'legacy'; step n | SAME | same |
+| case | expected (older tool) | A: exit / patch lines / judgments / moved | A: first item | A | B (unreviewed): the same | B: first item | B | A against B | C (unreviewed) | C: first item | C |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `p57` | gap spelling sema_undeclared_var_use at macro line 2 | 0 / 17 / 1 / 1/1 | none | **GONE** | 0 / 17 / 1 / 1/1 | none | **GONE** | same | 0 / 17 / 1 / 1/1 | none | **GONE** |
+| `p57b` | published, 16 lines | 0 / 16 / 1 / 1/1 | none | SAME | 0 / 16 / 1 / 1/1 | none | SAME | same | 0 / 16 / 1 / 1/1 | none | SAME |
+| `p57c` | gap spelling sema_undeclared_var_use, macro line 3 | 0 / 15 / 1 / 1/1 | none | **GONE** | 0 / 15 / 1 / 1/1 | none | **GONE** | same | 0 / 15 / 1 / 1/1 | none | **GONE** |
+| `p57d` | published, 14 lines | 0 / 14 / 1 / 1/1 | none | SAME | 0 / 14 / 1 / 1/1 | none | SAME | same | 0 / 14 / 1 / 1/1 | none | SAME |
+| `p57e` | published, 14 lines | 0 / 14 / 1 / 1/1 | none | SAME | 0 / 14 / 1 / 1/1 | none | SAME | same | 0 / 14 / 1 / 1/1 | none | SAME |
+| `p57f` | published, 15 lines | 0 / 15 / 1 / 1/1 | none | SAME | 0 / 15 / 1 / 1/1 | none | SAME | same | 0 / 15 / 1 / 1/1 | none | SAME |
+| `p57g` | published, 15 lines | 0 / 15 / 1 / 1/1 | none | SAME | 0 / 15 / 1 / 1/1 | none | SAME | same | 0 / 15 / 1 / 1/1 | none | SAME |
+| `p47g` | gap spelling sema_undeclared_var_use, macro body | 1 / 0 / 1 / 0/3 | `gap spelling (sema_undeclared_var_use)` use of undeclared identifier 'legacy'; step n | SAME | 1 / 0 / 1 / 0/3 | `gap spelling (sema_undeclared_var_use)` use of undeclared identifier 'legacy'; step n | SAME | same | 1 / 0 / 1 / 0/3 | `gap spelling (sema_undeclared_var_use)` use of undeclared identifier 'legacy'; step n | SAME |
 
 Left: `p47g`.
 
 - Place: `src/base.h:6`, column 1, the return type of the function that the body declares.
 - What is printed: `gap spelling (sema_undeclared_var_use)`, `use of undeclared identifier 'legacy'`, no step; counter `m4.rq.refused.spell_rejected`; the unit's reasons are `rq_unemitted`, `spell_rejected`, `verify_rejected`; one `reroot` was proposed and dropped (`rq_dropped`).
 - The refusing word is the tool's own: it refused its spelling (`spell_rejected`), and the front end only reports the old name that was left. `p57` and `p57c` have the same column but a name in an expression, and publish.
-- Which check inside `spell_rejected` refused is not in the artifacts, so it is not named here. One candidate, not proved, is `writable` in `crates/slip_refactor/src/relocate/requalify/spell.rs:936` (`splice_joins_tokens`).
+- **B15 is wider than these rows show.** In `p57` to `p57g` the macro is used outside the moving namespace; in `p47g` inside it. The seven were run again with one change, the use moved into the moving namespace, on A, B and C, with the same end on all three: `p57`, `p57c`, `p57e`, `p57f`, `p57g` FAIL (exit 1, no patch, `gap spelling (sema_undeclared_var_use)`, `spell_rejected`, the `reroot` dropped); only `p57b` and `p57d` publish. So main's first cure holds for a use outside, and neither it nor WP-1105 covers a use inside.
+- There the column is not the cause: `p57e` is on one line, `p57f` is indented and `p57g` has a cast before the name, and all three fail.
+- `p47g` itself, varied on A: it publishes with two blanks or a keyword before the name on its line; it still fails with that keyword on the line above, without the paste, without the macro's parameter, and with the name in an expression instead. So column 1 matters in that shape, and not in the five above.
+- Which check inside `spell_rejected` refuses is not printed and was not found in the time given. These reruns are extra and are not in the counts of the first line.
+- C (WP-1105 alone) adds nothing here: all eight rows are those of A, `p47g` with the same refusal.
 
 ## B4
 
@@ -77,17 +81,18 @@ Nothing is left. `p46e` publishes but moves 1 of 3: the function and the unnamed
 
 ## B16
 
-| case | expected (older tool) | A: exit / patch lines / judgments / moved | A: first item | A | B (unreviewed): the same | B: first item | B | A against B |
-|---|---|---|---|---|---|---|---|---|
-| `p52` | gap spelling sema_no_member, head split | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME | same |
-| `p52b` | published, 21 lines | 0 / 21 / 1 / 2/3 | none | SAME | 0 / 21 / 1 / 2/3 | none | SAME | same |
-| `p52c` | gap spelling sema_no_member, head split | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME | same |
+| case | expected (older tool) | A: exit / patch lines / judgments / moved | A: first item | A | B (unreviewed): the same | B: first item | B | A against B | C (unreviewed) | C: first item | C |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `p52` | gap spelling sema_no_member, head split | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME | same | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME |
+| `p52b` | published, 21 lines | 0 / 21 / 1 / 2/3 | none | SAME | 0 / 21 / 1 / 2/3 | none | SAME | same | 0 / 21 / 1 / 2/3 | none | SAME |
+| `p52c` | gap spelling sema_no_member, head split | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME | same | 1 / 0 / 2 / 0/3 | `gap spelling (sema_no_member)` no member named '…' in namespace '…'; step y: stay / 1; 3 items | SAME |
 
 Left: `p52`, `p52c` (`p52b`, the control, publishes).
 
 - Place: `src/traits.h:8`, the template argument of the specialization; the head is in the body, the rest comes from the macro's argument.
 - What is printed: `gap spelling (sema_no_member)`, `no member named '…' in namespace '…'`, one `stay` of the specialization; counters `m4.rq.refused.crossing` and `m4.rq.head.mixed_head`.
 - The refusing word is the tool's own: a head that is not written in one place is no site to edit (`crossing`, `mixed_head`). The front end then reports the name that was left.
+- C (WP-1105 alone) adds nothing here: the three rows are those of A.
 - Function: `head_cause`, `crates/slip_refactor/src/relocate/requalify/claims.rs:3573`.
 
 ## C1
@@ -330,5 +335,6 @@ Left: `p48k`, and only under its policy `stay` of the class; `p48j`, the same pr
 - The compiler is Debian's GCC 13.3.0, the older table's was 13.3.1. The stand-in text names no GCC 13 set-up; this is the one the recipe installs.
 - A `GONE` counts a case that published nothing before and publishes now. `p30` is one: it ended with exit 0 and an empty patch before.
 - Patch lengths that differ from the older table although the case published then too: `p43e` 21 (was 26), `p51` 22 (20), `p51b` 22 (11), `p30b` 15 (32), `p31a` 15 (18).
-- No run tells which merged branch makes a difference: only A and B were built. Where a row names one, it is an inference from what the branch changes.
+- No run tells which merged branch makes a difference: A against B is the only pair of builds for that (C has WP-1105 alone). Where a row names one, it is an inference from what the branch changes.
 - The line numbers of product code are those of A.
+- machine: AMD EPYC 9555P, 8 CPUs; builds A 9 minutes (beside another build), B 5, C 5; the 148 cases in 2 to 3 minutes, 4 at a time; the longest case 33 s.
