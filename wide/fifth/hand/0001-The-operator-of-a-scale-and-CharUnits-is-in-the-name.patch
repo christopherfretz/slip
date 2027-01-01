@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 02:30:13 -0500
+Subject: [PATCH 1/5] The operator of a scale and CharUnits is in the namespace
+ of CharUnits
+
+---
+ src/clang/include/clang/AST/CharUnits.h | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/clang/include/clang/AST/CharUnits.h b/src/clang/include/clang/AST/CharUnits.h
+index c063544..221acd4 100644
+--- a/src/clang/include/clang/AST/CharUnits.h
++++ b/src/clang/include/clang/AST/CharUnits.h
+@@ -220,12 +220,12 @@ namespace clang {
+ 
+ 
+   }; // class CharUnit
+-} // namespace clang
+ 
+-inline clang::CharUnits operator* (clang::CharUnits::QuantityType Scale,
+-                                   const clang::CharUnits &CU) {
++inline CharUnits operator* (CharUnits::QuantityType Scale,
++                            const CharUnits &CU) {
+   return CU * Scale;
+ }
++} // namespace clang
+ 
+ namespace llvm {
+ 

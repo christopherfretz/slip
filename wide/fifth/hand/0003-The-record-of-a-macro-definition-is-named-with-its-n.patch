@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 02:30:13 -0500
+Subject: [PATCH 3/5] The record of a macro definition is named with its
+ namespace
+
+---
+ src/clang/lib/ExtractAPI/API.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/clang/lib/ExtractAPI/API.cpp b/src/clang/lib/ExtractAPI/API.cpp
+index ab1108f..22bcfee 100644
+--- a/src/clang/lib/ExtractAPI/API.cpp
++++ b/src/clang/lib/ExtractAPI/API.cpp
+@@ -145,5 +145,5 @@ void ObjCClassMethodRecord::anchor() {}
+ void ObjCCategoryRecord::anchor() {}
+ void ObjCInterfaceRecord::anchor() {}
+ void ObjCProtocolRecord::anchor() {}
+-void MacroDefinitionRecord::anchor() {}
++void clang::extractapi::MacroDefinitionRecord::anchor() {}
+ void TypedefRecord::anchor() {}
