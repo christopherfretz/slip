@@ -811,12 +811,14 @@ written tier-0 nomination vetoes a different reader's retarget over the
 same text. A macro-spelled nomination or an unwritable sole reading takes
 the per-use fallback.
 
-**What is in the destination already (WP-1088).** A resident could be found through the
-directive of the image. In a judged run, which is every `slip migrate run`, that keeps no
-directive: U1 decides by the rules above as for an empty destination, the image is parsed
-again, and the digest of each reader judges what a resident changes. A fold that nothing
-judges still keeps every directive as soon as the destination holds an entity. The rule is
-in `spec/landed/migrate/WP-1088.md`.
+**What is in the destination already (WP-1088).** A resident can be found through a
+directive that names the destination. Where the destination holds an entity, a judged run,
+which is every `slip migrate run`, retargets a directive by the rules above only where no
+reader shows a part of the nominee that stays, before the directive or after it. The image
+is then parsed again, and the digest of each reader judges what a resident changes. Every
+other directive is kept as written there, where an empty destination would get a pair or a
+refusal. A fold that nothing judges keeps every directive as soon as the destination holds
+an entity. The rule is in `spec/landed/migrate/WP-1088.md`.
 
 **Where the readers of a directive disagree (WP-1045).** One header can be read
 by a unit that has a part of the nominee which stays and by one that has not, or
