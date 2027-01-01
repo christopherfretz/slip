@@ -47,7 +47,7 @@ pub(super) fn in_every_inclusion(unit: &Unit<'_>, arguments: Arguments) -> Argum
         }
     }
     let mut all = arguments.clone();
-    for (_, &place) in &arguments {
+    for &place in arguments.values() {
         let (Some(path), Ok(lo)) = (unit.real_path(place.0), u32::try_from(place.1)) else {
             continue;
         };
