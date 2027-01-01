@@ -345,3 +345,26 @@ fn wp1092_a_refused_move_in_two_files_is_two_items() {
         assert_eq!(get_u64(readers(item), "count"), Some(1), "{text}");
     }
 }
+
+/// WP-1092 §2, known limit. An inline function that the plan does not list, and that two
+/// files each define for themselves, is one entity. It is two items, for it is told by its file.
+#[test]
+fn limit_wp1092_an_unlisted_function_of_two_files_is_two_items() {
+    let of = |unit: &str| {
+        format!(
+            "#include \"h.h\"\n\
+             template<class T> inline int len() {{ return (int)sizeof(__PRETTY_FUNCTION__); }}\n\
+             int {unit}() {{ return len<legacy::Row>(); }}\n"
+        )
+    };
+    let (a, b) = (of("a"), of("b"));
+    let header = "namespace legacy { struct Row {}; }\n";
+    let files = [MAIN, ("h.h", header), ("a.cpp", &a), ("b.cpp", &b)];
+    let (_, list, text) = listed("unlisted", "c++17", &files);
+    let found = of_kind(&list, "digest_different");
+    assert_eq!((found.len(), items(&list).len()), (2, 2), "{text}");
+    for item in found {
+        assert!(get_str(item, "message").unwrap().contains("first function `len"), "{text}");
+        assert_eq!(get_u64(readers(item), "count"), Some(1), "{text}");
+    }
+}

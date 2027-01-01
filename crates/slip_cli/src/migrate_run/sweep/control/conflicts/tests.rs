@@ -785,47 +785,66 @@ fn wp1057_a_refusal_that_names_nothing_leaves_no_place() {
     assert_eq!(item.row.at, None, "{item:?}");
 }
 
-/// `spec/landed/migrate/WP-1092.md` §3: an item names ten of the entities that differ in
-/// its readers beside the first, and counts all. An entity of two readers is one, two of one
-/// name in two files are two, and a row that is not known does not differ.
-#[test]
-fn wp1092_an_item_names_ten_of_what_also_differs() {
+/// The `also differs:` lines of the one item of readers whose digests have these rows that
+/// differ, each a name and a file, and then one row that is not known.
+fn also_differs(readers: &[Vec<(String, String)>]) -> Vec<String> {
     let row = |name: &str, file: &str, verdict| OutcomeRow {
         file: file.into(),
         verdict,
         kind: RowKind::Function,
         ..named(name, 7)
     };
-    let differs = |name: &str, file: &str| row(name, file, RowVerdict::Different);
     let mut m = nothing();
-    for n in 1..=4 {
-        let file = format!("/src/{n}.cpp");
-        let mut rows = vec![differs("old::shared", "/src/t.h"), differs("old::twin", &file)];
-        rows.extend((0..2).map(|i| differs(&format!("old::more_{n}{i}"), &file)));
-        rows.push(differs("old::beside", "/src/t.h"));
-        rows.push(row("old::open", &file, RowVerdict::Unknown));
+    for (n, differ) in (1..).zip(readers) {
+        let differ = differ.iter().map(|(name, file)| row(name, file, RowVerdict::Different));
+        let rows = differ.chain([row("old::open", "/src/t.h", RowVerdict::Unknown)]).collect();
         let said =
             OutcomeDigest { unit: UnitVerdict::Different, rows, ..OutcomeDigest::unknown("") };
         let mut refusal = Refusal::default();
         refusal.digest = Digested::of(&said, false).beside();
         m.verdict.emitted.insert(reader(n), refusal);
     }
+    let refused = m.verdict.emitted.keys().copied().collect();
     let item = with_judge(true, &m, &Physical::default(), &Projection::default(), |judged| {
         let mut rows = Vec::new();
-        judged.under_digest(&(1..=4).map(reader).collect(), &mut rows).unwrap();
+        judged.under_digest(&refused, &mut rows).unwrap();
         fields(judged, rows)
     });
     let lines = digest::lines(&item);
-    let also: Vec<_> = lines.iter().filter_map(|l| l.strip_prefix("also differs: ")).collect();
-    // `beside`, and of each reader `twin` and two more.
-    let (Some(("13 in all", first)), 11) = (also.split_last().map(|(l, f)| (*l, f)), also.len())
-    else {
-        panic!("{lines:?}")
-    };
-    let witness = ["twin", "more_10", "more_11", "beside"];
-    assert_eq!(first[..4], witness.map(|name| format!("function old::{name}")), "{lines:?}");
-    assert_eq!(first.iter().filter(|of| **of == "function old::twin").count(), 3, "{lines:?}");
-    assert!(!lines.concat().contains("old::open"), "{lines:?}");
+    let also = lines.iter().filter_map(|line| line.strip_prefix("also differs: "));
+    also.map(|of| of.strip_prefix("function old::").unwrap_or(of).to_owned()).collect()
+}
+
+/// `spec/landed/migrate/WP-1092.md` §3: an item names ten of the entities that differ in
+/// its readers beside the first, and counts all. An entity of two readers is one, two of one
+/// name in two files are two, and a row that is not known does not differ.
+#[test]
+fn wp1092_an_item_names_ten_of_what_also_differs() {
+    let readers: Vec<_> = (1..=6)
+        .map(|n| {
+            let (own, more) = (format!("/src/{n}.cpp"), format!("old::more_{n}"));
+            let all = [
+                ("old::shared", "/src/t.h"),
+                ("old::twin", &own),
+                (&more, &own),
+                ("old::beside", "/src/t.h"),
+            ];
+            all.map(|(name, file)| (name.to_owned(), file.to_owned())).to_vec()
+        })
+        .collect();
+    let also = also_differs(&readers);
+    // `beside`, and two of each reader.
+    let first =
+        ["twin", "more_1", "beside", "twin", "more_2", "twin", "more_3", "twin", "more_4", "twin"];
+    assert_eq!(also, [&first[..], &["13 in all"]].concat());
+}
+
+/// §3, known limit. A digest keeps the first five rows, and what is in a later one is neither
+/// named nor counted.
+#[test]
+fn limit_wp1092_what_differs_in_the_sixth_row_is_not_named() {
+    let rows = (0..7).map(|n| (format!("old::f{n}"), "/src/t.h".to_owned())).collect();
+    assert_eq!(also_differs(&[rows]), ["f1", "f2", "f3", "f4", "4 in all"]);
 }
 
 /// The symbols are in neither the id nor the evidence of an item.
