@@ -66,7 +66,9 @@
 //!   an unkeyed declaration that is reached, or that is in the record as declared in or
 //!   below the nominee, before the directive or after it. Otherwise it is retargeted: kept,
 //!   it could name a namespace that is gone. A stayer that only another file declares, or
-//!   that a cut sample may leave out, keeps nothing (WP-1107). The image is parsed again,
+//!   that a cut sample may leave out, keeps nothing (WP-1107). Neither does an entity that
+//!   is found through the directive and not shown to be declared in or below the nominee,
+//!   such as one that a using-declaration there names (WP-1114). The image is parsed again,
 //!   and the digest judges what a resident changes. A fold that nothing judges keeps every
 //!   directive beside residents (`SF-1` of the WP-245 review).
 
@@ -158,10 +160,39 @@ impl Sides {
 
     /// A key the fold does not know (no members fact declares it; e.g. a C-linkage
     /// function declared in a dependency's namespace) is never shown to move: it
-    /// counts as a stayer (fail closed, as the fold's WA3).
+    /// counts as a stayer (fail closed, as the fold's WA3). Nothing says where such an
+    /// entity is declared: beside judged residents one that is found through a directive
+    /// keeps it only as [`Self::stays_in`] and [`Self::witnessed_stayer`] say (WP-1114).
     pub(crate) fn stays(&self, ctx: &FoldContext<'_>, k: &Digest) -> bool {
         ctx.stay_set.contains_key(k)
             || !(ctx.entities.contains_key(k) || self.locals.contains_key(k))
+    }
+
+    /// The namespace that `k` is declared in, where the fold knows `k`.
+    fn declared_in<'a>(&'a self, ctx: &'a FoldContext<'_>, k: &Digest) -> Option<&'a [Vec<u8>]> {
+        let wide = ctx.entities.get(k).map(|e| &e.namespace_path);
+        wide.or_else(|| self.locals.get(k)).map(Vec::as_slice)
+    }
+
+    /// WP-1114: `k` is known to stay, and to be declared in `ns` or below it.
+    fn stays_in(&self, ctx: &FoldContext<'_>, ns: &[Vec<u8>], k: &Digest) -> bool {
+        self.stays(ctx, k) && self.declared_in(ctx, k).is_some_and(|path| path.starts_with(ns))
+    }
+
+    /// WP-1114: Kiln's exact list for a directive that nominates `ns` has a declaration
+    /// that stays, in `ns` or below it. The list holds only declarations under `--from`, so
+    /// where `ns` is that root, one that the fold does not know is there too.
+    fn witnessed_stayer(
+        &self,
+        ctx: &FoldContext<'_>,
+        ns: &[Vec<u8>],
+        list: &DirectiveWitnessRecord,
+    ) -> bool {
+        let DirectiveWitnessRecord::Exact { keys, .. } = list else { return false };
+        keys.iter().any(|k| match self.declared_in(ctx, k) {
+            Some(_) => self.stays_in(ctx, ns, k),
+            None => ns == ctx.rule.from,
+        })
     }
 
     /// The moving units declared in `ns` or below it, least keys first, at most
@@ -215,11 +246,18 @@ impl U1Directives {
 /// `path`, a stayer is declared in a namespace nested in it).
 pub type NsStays<'a> = dyn Fn(&[Vec<u8>]) -> (bool, bool) + 'a;
 
+/// `stays_in(path, key)` in [`decide`]: `key` is known to stay, and to be declared in
+/// namespace `path` or below it (WP-1114).
+pub type StaysIn<'a> = dyn Fn(&[Vec<u8>], &Digest) -> bool + 'a;
+
 /// The decision for one directive from its observers' records under `stays`
 /// (module docs). `residents`: whether the destination already holds entities. Where the
 /// image is judged, the answer is then `Keep` where a record in `seen` shows a part that
 /// stays, and `Retarget` otherwise. `ns_stays` and `movers_below`, which are corpus-wide,
-/// are not read for it.
+/// are not read for it. What is declared in the nominee shows such a part where it `stays`.
+/// What is found through the directive can be declared elsewhere, so it shows one only
+/// where it `stays_in` the nominee, or where the observer has a `witnessed_stayer`
+/// (WP-1114). `stays_in` is read for nothing else.
 /// `movers_below`: some unit declared in the nominated namespace, or in one nested
 /// in it, moves (corpus-wide, the converged stay set).
 pub fn decide(
@@ -227,6 +265,7 @@ pub fn decide(
     residents: Residents,
     movers_below: bool,
     stays: &dyn Fn(&Digest) -> bool,
+    stays_in: &StaysIn<'_>,
     ns_stays: &NsStays<'_>,
 ) -> DirectiveAfter {
     let Some(first) = seen.first() else { return DirectiveAfter::Keep };
@@ -237,8 +276,12 @@ pub fn decide(
         // WP-1107: only what the directive's own readers show keeps it. Where a record does
         // not tell, the judge does.
         let shown = seen.iter().any(|s| {
+            // WP-1114: a using-declaration of the nominee can name what is declared in the
+            // destination or in `std`. That stays, and no part of the nominee does.
+            let found = s.reached.iter().any(stays)
+                && (s.witnessed_stayer || s.reached.iter().any(|k| stays_in(s.nominated, k)));
             s.reached_unkeyed
-                || s.reached.iter().any(stays)
+                || found
                 || s.before_unkeyed
                 || s.before_sample.iter().any(stays)
                 || s.before_nested_unkeyed
@@ -386,6 +429,9 @@ pub struct SeenDirective<'a> {
     /// Kiln's witnesses of the directive in this observer under the converged
     /// stay set (WP-255).
     pub witnesses: Witnesses,
+    /// WP-1114: Kiln's list is exact and has a declaration that stays, in the nominated
+    /// namespace or below it.
+    pub witnessed_stayer: bool,
     /// WP-266: up to eight members in or below the nominee declared after the
     /// directive in this observer.
     pub after_sample: &'a [Digest],
@@ -469,6 +515,7 @@ impl FoldRule for U1Directives {
             };
         let sides = self.sides.get_or_insert_with(|| Sides::new(ctx));
         let stays = |k: &Digest| sides.stays(ctx, k);
+        let stays_in = |ns: &[Vec<u8>], k: &Digest| sides.stays_in(ctx, ns, k);
         let movers_below = |ns: &[Vec<u8>], cap: usize| sides.movers_below(ns, cap);
         let ns_stays = |ns: &[Vec<u8>]| sides.ns_stays(ns);
         // WP-255: which side of the edit Kiln's witnesses are on, under the converged
@@ -505,12 +552,13 @@ impl FoldRule for U1Directives {
                                         })
                             }),
                         witnesses(&s.witnesses),
+                        sides.witnessed_stayer(ctx, &s.nominated, &s.witnesses),
                     )
                 })
                 .collect();
             let below = views.first().map(|v| movers_below(v.nominated, PAIR_SUBJECTS_CAP));
             let has_movers_below = below.as_ref().is_some_and(|b| !b.is_empty());
-            let after = decide(&views, residents, has_movers_below, &stays, &ns_stays);
+            let after = decide(&views, residents, has_movers_below, &stays, &stays_in, &ns_stays);
             // WP-1088: beside residents the answer is `Keep` or `Retarget`, never a pair. With
             // the new name added to the old one, each resident would come into view.
             if after == DirectiveAfter::Keep {
@@ -544,6 +592,7 @@ impl Seen {
         &self,
         nested_mover_without_prior_member: bool,
         witnesses: Witnesses,
+        witnessed_stayer: bool,
     ) -> SeenDirective<'_> {
         SeenDirective {
             nominated: &self.nominated,
@@ -559,6 +608,7 @@ impl Seen {
             tu_scope: self.tu_scope,
             nested_mover_without_prior_member,
             witnesses,
+            witnessed_stayer,
             after_sample: &self.after_sample,
             has_more_after: self.has_more_after,
             after_unkeyed: self.after_unkeyed,
@@ -615,7 +665,7 @@ mod tests {
         ns_stays: &NsStays<'_>,
     ) -> DirectiveAfter {
         let residents = if residents { Residents::Unjudged } else { Residents::None };
-        super::decide(seen, residents, movers_below, stays, ns_stays)
+        super::decide(seen, residents, movers_below, stays, &|_, k| stays(k), ns_stays)
     }
 
     /// WP-1088: beside residents whose image is judged, `Retarget` is the answer only where
@@ -626,8 +676,9 @@ mod tests {
         let (legacy, mover, stayer) = (vec![b"legacy".to_vec()], [k(1)], [k(9)]);
         let stays = |key: &Digest| *key == k(9);
         let both = |seen: &[SeenDirective<'_>], ns: (bool, bool)| {
-            [Residents::None, Residents::Judged]
-                .map(|residents| super::decide(seen, residents, false, &stays, &|_| ns))
+            [Residents::None, Residents::Judged].map(|residents| {
+                super::decide(seen, residents, false, &stays, &|_, k| stays(k), &|_| ns)
+            })
         };
         // Each name found through it moves. Another namespace below `legacy` has a stayer,
         // which no reader declares, or which one declares before the directive.
@@ -648,8 +699,9 @@ mod tests {
     /// `ns` says whether the corpus has a stayer in the namespace and below it.
     fn none_and_judged(seen: SeenDirective<'_>, ns: (bool, bool)) -> [DirectiveAfter; 2] {
         let stays = |key: &Digest| *key == k(9);
-        [Residents::None, Residents::Judged]
-            .map(|residents| super::decide(&[seen], residents, false, &stays, &|_| ns))
+        [Residents::None, Residents::Judged].map(|residents| {
+            super::decide(&[seen], residents, false, &stays, &|_, k| stays(k), &|_| ns)
+        })
     }
 
     /// WP-1107 (`spec/landed/migrate/WP-1107.md`): beside judged residents, a stayer that
@@ -706,6 +758,41 @@ mod tests {
         }
     }
 
+    /// WP-1114: of what is found through the directive, only a stayer that is declared in
+    /// the nominee or below it keeps the directive, where the image is judged. `k(8)` is
+    /// unknown to the fold, and `k(9)` stays in another namespace of the old root.
+    #[test]
+    fn wp1114_only_a_stayer_in_the_nominee_keeps_the_directive_by_what_is_found() {
+        use DirectiveAfter::{Keep, Pair, Retarget};
+        let (legacy, mover) = (vec![b"legacy".to_vec()], [k(1)]);
+        let stays = |key: &Digest| *key != k(1);
+        let of = |seen: SeenDirective<'_>| {
+            [Residents::None, Residents::Judged].map(|residents| {
+                let stays_in = |path: &[Vec<u8>], key: &Digest| path == legacy && *key == k(7);
+                super::decide(&[seen], residents, false, &stays, &stays_in, &|_| (false, false))
+            })
+        };
+        let plain = seen(&legacy, &mover, &mover);
+        for (found, want) in [(k(7), Keep), (k(8), Retarget), (k(9), Retarget)] {
+            let reached = [k(1), found];
+            let row = SeenDirective { reached: &reached, ..plain };
+            assert_eq!(of(row), [Pair, want], "{found:?}");
+            // Declared in the nominee, each of them is a part of it that stays.
+            for declared in [
+                SeenDirective { before_sample: &reached, ..plain },
+                SeenDirective { before_nested_sample: &reached, ..plain },
+                SeenDirective { after_sample: &reached, ..plain },
+            ] {
+                assert_eq!(of(declared)[1], Keep, "{found:?}");
+            }
+            // So does one that only Kiln's exact list shows to be declared there.
+            assert_eq!(of(SeenDirective { witnessed_stayer: true, ..row }), [Pair, Keep]);
+        }
+        // The list has what a lookup found and did not select, too. That alone keeps nothing.
+        let not_selected = SeenDirective { witnessed_stayer: true, ..plain };
+        assert_eq!(of(not_selected), [Retarget, Retarget]);
+    }
+
     fn k(n: u8) -> Digest {
         Digest([n; 32])
     }
@@ -730,6 +817,7 @@ mod tests {
             tu_scope: false,
             nested_mover_without_prior_member: false,
             witnesses: Witnesses::Exact { all_move: false },
+            witnessed_stayer: false,
             after_sample: &[],
             has_more_after: false,
             after_unkeyed: false,
