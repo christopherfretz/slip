@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 mod digest;
 mod overrule;
 mod resolutions;
+pub(super) mod slots;
 mod spaces;
 mod stays;
 pub(super) mod worse;
@@ -557,6 +558,8 @@ struct Row {
     finding: Option<digest::Finding>,
     /// The cause of a reader that the digest refuses, where the digest judges (WP-1084).
     cause: Option<digest::OfDigest>,
+    /// The open places of a file, if the row is of these (WP-1133).
+    open: Option<slots::Places>,
 }
 
 impl Row {
@@ -592,6 +595,7 @@ impl Row {
             equal: false,
             record: None,
             clash: None,
+            open: None,
         }
     }
 
@@ -611,6 +615,9 @@ impl Row {
     fn id(&self) -> String {
         if let Some(cause) = &self.cause {
             return cause.id(self);
+        }
+        if let Some(open) = &self.open {
+            return open.id(self);
         }
         let mut row = Encoder::new();
         row.str(self.class.name()).str(&self.kind).bool(self.at.is_some());
@@ -641,7 +648,9 @@ impl Row {
 impl Row {
     /// The item is of a unit that the tool cannot judge, whatever single entity stays.
     fn stuck(&self) -> bool {
-        self.kind == NO_VERDICT || self.cause.as_ref().is_some_and(|cause| cause.of_source)
+        self.kind == NO_VERDICT
+            || self.open.is_some()
+            || self.cause.as_ref().is_some_and(|cause| cause.of_source)
     }
 
     /// What of the tool has no answer, if nothing can be done about the item.
@@ -891,10 +900,13 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
     items
 }
 
-/// The roots first, and the most readers.
+/// The roots first, and the most readers. Open places come after each other root: what they
+/// wait for can be one of these.
 fn in_order(items: &mut [Item]) {
     items.sort_by(|a, b| {
-        let key = |i: &Item| (i.after.is_some(), Reverse(i.readers.len()), i.row.class);
+        let key = |i: &Item| {
+            (i.after.is_some(), Reverse(i.readers.len()), i.row.open.is_some(), i.row.class)
+        };
         let place = |i: &Item| (i.row.at.clone(), i.id.clone());
         key(a).cmp(&key(b)).then_with(|| place(a).cmp(&place(b)))
     });
@@ -1904,28 +1916,12 @@ impl Judged<'_> {
     /// accepts it.
     fn others(&self, items: &[&Item], unparsed: bool, accepted: bool) -> Vec<Row> {
         let mut out = self.reasons(items, unparsed, accepted);
-        if accepted || !items.is_empty() || !out.is_empty() {
+        if accepted {
             return out;
         }
-        // What waits for a reader without a verdict is that reader's item (WP-1072).
-        let open = self.p.checked_slots.iter().filter(|(at, answer)| {
-            **answer != SiteAnswer::Confirmed && !self.m.unheard.contains(at)
-        });
-        for (site, answer) in open {
-            let (path, lo, ..) = coordinates(site);
-            let mut row = Row::new(None, Class::Proof, "slot");
-            row.message = format!("{answer:?}");
-            row.at = Some(self.at(path, lo));
-            row.subjects = self
-                .p
-                .ladders
-                .sites
-                .get(site)
-                .map_or_else(BTreeSet::new, |l| (*l.subjects).clone());
-            out.push(row);
-        }
+        out.extend(self.open_places(items, unparsed));
         // A reader without a survey refuses each image, and its item says so.
-        if out.is_empty() && self.basis.refused_surveys.is_empty() {
+        if items.is_empty() && out.is_empty() && self.basis.refused_surveys.is_empty() {
             out.push(Row::new(None, Class::Unattributed, "not_publishable"));
         }
         out
@@ -2403,7 +2399,11 @@ impl Judged<'_> {
         let entities = entities.map(|(key, role)| self.entity(&key, role, told)).collect();
         let omitted = (item.enclosing.len() + item.near.len()).saturating_sub(AROUND);
         let evidence = item.evidence();
-        let (tried, untried) = (self.tried(item, texts), self.untried(item));
+        // No spelling of one place ends an item of many (WP-1133).
+        let (tried, untried) = match item.row.open {
+            Some(_) => (Vec::new(), Vec::new()),
+            None => (self.tried(item, texts), self.untried(item)),
+        };
         let held = self.held_by(item, texts);
         let class = item.row.class.name();
         let cause = Cause {
@@ -2434,12 +2434,16 @@ impl Judged<'_> {
         let tried = tried.into_iter().map(|(text, by)| by.json(text, name));
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
-            ("readers", json_obj(readers)),
+            (
+                "readers",
+                item.row.open.as_ref().map_or_else(|| json_obj(readers), |o| self.read_by(o)),
+            ),
         ]);
         let uncertified = item.witness.and_then(|id| left_out.rows.get(&id));
         fields.extend(uncertified.map(|n| ("equal_uncertified_rows", json_u64(*n))));
         fields.push(("place", at));
         fields.extend(self.file_readers(&item.row));
+        fields.extend(item.row.open.iter().flat_map(|open| slots::fields(open, texts)));
         fields.extend(declared.map(|at| ("declaration", at)));
         fields.extend(self.opened(item));
         fields.extend(self.texts_wanted(item, texts).into_iter().flatten());
@@ -2604,7 +2608,11 @@ impl Judged<'_> {
                     self.others(&seen, unparsed, accepted)
                 } else {
                     // What is left says why the image is refused.
-                    self.reasons(&seen, unparsed, accepted)
+                    let mut said = self.reasons(&seen, unparsed, accepted);
+                    if !accepted {
+                        said.extend(self.open_places(&seen, unparsed));
+                    }
+                    said
                 };
                 others.extend(self.openings());
                 locals(&mut others);
@@ -2932,6 +2940,11 @@ pub(super) fn count(list: &mut Value, items: &[Value]) {
             *old = value;
         }
     }
+    fields.retain(|(key, _)| key != slots::OPEN);
+    if let Some(open) = slots::count(items) {
+        let at = fields.iter().position(|(key, _)| key == ITEMS_UNTRIED).map_or(0, |at| at + 1);
+        fields.insert(at, (slots::OPEN.into(), open));
+    }
 }
 
 /// What the rows say of each entity. Where they differ, the less is said.
@@ -3025,6 +3038,7 @@ pub(super) fn write(dir: &Path, list: &Value, steps: &Steps, basis: &Basis<'_>) 
         (ITEMS_UNTRIED, list.get(ITEMS_UNTRIED).cloned().unwrap_or(Value::Null)),
     ];
     fields.extend(list.get(UNDER_EQUAL).cloned().map(|under| (UNDER_EQUAL, under)));
+    fields.extend(slots::summary(list).map(|open| (slots::OPEN, open)));
     Ok(json_obj(fields))
 }
 
@@ -3211,6 +3225,9 @@ fn report(
         let _ = write!(out, "\n{}", no_step(&item.row.kind));
         return out;
     }
+    if let Some(open) = &item.row.open {
+        return out + &slots::report(open);
+    }
     for (text, by) in tried {
         let kinds: Vec<_> = by.kinds.iter().map(String::as_str).collect();
         let _ = write!(out, "\ntried: `{text}`, refuted by {}", kinds.join(", "));
@@ -3287,6 +3304,9 @@ fn words(list: &Value) -> String {
     if list.get(OF_JUDGMENT).is_some() {
         let number = word(list, OF_JUDGMENT);
         let _ = writeln!(out, "the list of judgment {number}, after which the search went on");
+    }
+    if let Some(head) = slots::head(list) {
+        let _ = writeln!(out, "{head}");
     }
     let _ = writeln!(
         out,
@@ -3413,6 +3433,7 @@ fn words(list: &Value) -> String {
             let places = if count == 1 { "place" } else { "places" };
             lines.push(format!("used at {count} {places}: {}", first.join(", ")));
         }
+        lines.extend(slots::lines(item));
         if item.get("causes").is_some() {
             lines.push(format!("causes {}", word(item, "causes")));
             let named = readers.get("named").and_then(Value::as_array).unwrap_or_default();
@@ -3433,6 +3454,8 @@ fn words(list: &Value) -> String {
         // The steps come before what is only near, and leave two lines at least.
         let steps = if word(item, "class") == PLAN || word(item, "kind") == NO_VERDICT {
             vec![no_step(&word(item, "kind")).to_owned()]
+        } else if item.get("helps").is_some() {
+            vec![word(item, "helps")]
         } else {
             steps(item, room.saturating_sub(2))
         };

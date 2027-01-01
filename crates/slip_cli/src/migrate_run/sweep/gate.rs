@@ -9,6 +9,7 @@ use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_verify::run::Report;
 use slip_verify::run::migration::{CandidateReaders, CandidateSite};
+use std::sync::Arc;
 
 pub(super) struct Compared<'a> {
     pub round: u64,
@@ -19,6 +20,39 @@ pub(super) struct Compared<'a> {
     /// The physical site of each candidate, in the same order.
     pub slots: &'a [Site],
     pub sites: &'a [CandidateSite],
+}
+
+/// The readers of a site that is not confirmed.
+#[derive(Clone, Debug)]
+pub(super) struct Open {
+    /// Those that were asked what the name finds.
+    pub asked: Arc<[Digest]>,
+    /// Those that read the name and that nothing was asked.
+    pub others: Vec<Digest>,
+    /// One of these parses: the site is open also if each reader that was asked confirms it.
+    pub parsed: bool,
+}
+
+/// `open`, with the readers that were not asked.
+fn with_others(mut open: BTreeMap<Site, Open>, image: &Compared<'_>) -> BTreeMap<Site, Open> {
+    let places = image.slots.iter().zip(image.sites);
+    let places = places.filter(|(at, _)| open.contains_key(at));
+    let places: BTreeMap<_, _> = places.map(|(at, site)| (&site.location, at)).collect();
+    if places.is_empty() {
+        return open;
+    }
+    for reader in &image.checked.observers {
+        let parsed = image.checked.parsed_readers.contains(&reader.observer);
+        for place in &reader.sites {
+            let site = places.get(&**place).and_then(|at| open.get_mut(at));
+            let Some(site) = site else { continue };
+            if site.asked.binary_search(&reader.observer).is_err() {
+                site.others.push(reader.observer);
+                site.parsed |= parsed;
+            }
+        }
+    }
+    open
 }
 
 #[derive(Default)]
@@ -32,6 +66,8 @@ pub(super) struct Judged {
     /// The sites that every reader with a verdict confirms, or that only readers without
     /// one were asked for: nothing refutes them, and nothing confirms them (WP-1072).
     pub unheard: BTreeSet<Site>,
+    /// What is known of each other site that is not confirmed (WP-1133).
+    pub open: BTreeMap<Site, Open>,
     /// Directive pairs that a rejected reader reads.
     pub undo: BTreeSet<Site>,
     /// The comparison was not complete enough to attribute anything.
@@ -94,6 +130,7 @@ impl Projection {
         blame.no_verdict.clone_from(&verdict.missing);
         let lost = report.migration_unheard();
         let mut unheard = BTreeSet::new();
+        let mut open = BTreeMap::new();
         let base_readers = report.migration_base_readers();
         if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
             let stop = Some("pass_abandoned");
@@ -113,6 +150,11 @@ impl Projection {
             if unconfirmed(candidate, answer, &lost, basis.tracks) {
                 unheard.insert(at.clone());
                 answer = SiteAnswer::Unobserved;
+            } else if let Some(asked) =
+                candidate.readers.as_ref().filter(|_| answer != SiteAnswer::Confirmed)
+            {
+                let asked = asked.shared();
+                open.insert(at.clone(), Open { asked, others: Vec::new(), parsed: false });
             }
             self.checked_slots.insert(at.clone(), answer);
             if let Some(readers) = checked.base_readers.get(&candidate.location) {
@@ -160,8 +202,8 @@ impl Projection {
         // evidence even when every candidate reader agrees. An unfit
         // C-linkage keep still does not identify a broken choice.
         let observers = basis.plan.observers.len();
-        let open = |n: usize| slots.get(n).is_some_and(directive);
-        let whole = whole(checked, &verdict, slots.len(), observers, open);
+        let directives = |n: usize| slots.get(n).is_some_and(directive);
+        let whole = whole(checked, &verdict, slots.len(), observers, directives);
         let clean = blame.can_accept() && verdict.accepts() && whole;
         let but_for = blame.only_readers().filter(|_| whole).map(|mut readers| {
             readers.extend(verdict.rejected.keys().chain(&verdict.unaccepted));
@@ -175,6 +217,7 @@ impl Projection {
             base_readers,
             bindings,
             unheard,
+            open: with_others(open, image),
             undo,
             stop: None,
             clean,

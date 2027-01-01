@@ -519,6 +519,93 @@ fn wp1083_a_place_that_waits_for_a_lost_reader_is_no_item() {
     assert_eq!(kinds(&lost), ["not_publishable"]);
 }
 
+/// `spec/landed/migrate/WP-1133.md` §1, §2, by the answer: which places are rows, and how
+/// many places each row has, whatever else is listed.
+#[test]
+fn wp1133_open_places_are_a_row_for_each_file_and_answer() {
+    use SiteAnswer::{Blinded, Confirmed, Refuted, Unobserved};
+    let place = |path: &str, lo: u64| site(path.as_bytes(), lo, lo + 4);
+    let mut p = Projection::default();
+    p.checked_slots.extend([
+        (place("/a.h", 1), Unobserved),
+        (place("/a.h", 10), Unobserved),
+        (place("/a.h", 20), Refuted),
+        (place("/a.h", 30), Confirmed),
+        (place("/a.h", 40), Blinded),
+        (place("/b.h", 1), Unobserved),
+        (place("/b.h", 10), Unobserved),
+        (place("/c.h", 1), Unobserved),
+        (place("/c.h", 10), Blinded),
+    ]);
+    // A reader without a verdict is asked for the first, and the second is the name of a
+    // directive.
+    let mut m = Measured { unheard: [place("/b.h", 1)].into(), ..measured(&p, &[], &[]) };
+    for (at, parsed) in [(place("/a.h", 40), false), (place("/c.h", 10), true)] {
+        m.open
+            .insert(at, gate::Open { asked: [reader(1)].into(), others: vec![reader(2)], parsed });
+    }
+    let mut table = Physical::default();
+    let target = BTreeSet::from([(10, 14, MOVER, false)]);
+    table.directives.insert(b"/b.h".to_vec(), BTreeMap::from([((8, 15), target)]));
+    let listed = |items: &[&Item], unparsed| {
+        with(&m, &table, &p, |judged| {
+            let rows = judged.others(items, unparsed, false);
+            let of = |row: &Row| {
+                let Some(At::Offset(path, lo)) = &row.at else { panic!("{row:?}") };
+                let open = row.open.as_ref().unwrap();
+                let (answer, places) = open.told();
+                (format!("{}:{lo} {answer}", String::from_utf8_lossy(path)), places)
+            };
+            rows.iter().map(of).collect::<Vec<_>>()
+        })
+    };
+    let says = |rows: &[(&str, usize)]| {
+        rows.iter().map(|(at, n)| ((*at).to_owned(), *n)).collect::<Vec<_>>()
+    };
+    let (two, one) = (("/a.h:1 Unobserved", 2), ("/c.h:1 Unobserved", 1));
+    let (blinded, refuted) = (("/a.h:40 Blinded", 1), ("/a.h:20 Refuted", 1));
+    let partly = ("/c.h:10 Blinded", 1);
+    assert_eq!(listed(&[], false), says(&[blinded, refuted, two, partly, one]));
+    // The error of a reader that does not parse is its item. A place that another one reads
+    // too is open all the same.
+    assert_eq!(listed(&[], true), says(&[refuted, two, partly, one]));
+    // So is what a reader says against a place, and what the name finds there.
+    let mut said = Row::new(Some(reader(1)), Class::Binding, DENOTES_OTHER);
+    said.at = Some(At::Offset(b"/a.h".to_vec(), 20));
+    let mut other = said.clone();
+    other.at = Some(At::Offset(b"/a.h".to_vec(), 1));
+    let items = group(vec![said, other], &name);
+    let items: Vec<_> = items.iter().collect();
+    assert_eq!(listed(&items, false), says(&[blinded, ("/a.h:10 Unobserved", 1), partly, one]));
+    // A row of a record says nothing of a place that nobody answers for.
+    let mut changed = Row::new(Some(reader(1)), Class::Declaration, "Changed");
+    changed.at = Some(At::Offset(b"/a.h".to_vec(), 1));
+    let items = group(vec![changed], &name);
+    let items: Vec<_> = items.iter().collect();
+    assert_eq!(listed(&items, false), says(&[blinded, refuted, two, partly, one]));
+}
+
+/// `spec/landed/migrate/WP-1133.md` §2: the id is of the file and the answer, the evidence of
+/// the places, and the item comes after the other roots.
+#[test]
+fn wp1133_an_item_of_open_places_is_the_last_root_and_keeps_its_id() {
+    let of = |places: &[u64]| {
+        let mut p = Projection::default();
+        p.checked_slots.extend(places.iter().map(|lo| (at(*lo), SiteAnswer::Unobserved)));
+        let mut rows =
+            with(&nothing(), &Physical::default(), &p, |judged| judged.others(&[], false, false));
+        rows.push(Row::new(None, Class::Unattributed, "ownership"));
+        let items = group(rows, &name);
+        let [first, item] = &items[..] else { panic!("two items") };
+        assert_eq!((&*first.row.kind, &*item.row.kind), ("ownership", slots::SLOT));
+        (item.id.clone(), item.evidence())
+    };
+    let [one, again, two] = [&[10][..], &[10], &[30, 50]].map(of);
+    assert_eq!(one, again);
+    assert_eq!(one.0, two.0);
+    assert_ne!(one.1, two.1);
+}
+
 /// An item of no reader has no step only if every reader of its place is without a
 /// verdict, for either reason. What a reader says itself keeps its steps
 /// (`spec/landed/migrate/WP-1083.md` §1).

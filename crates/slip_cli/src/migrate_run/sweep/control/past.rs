@@ -33,6 +33,8 @@ pub(in super::super::super) struct LookPast {
 /// What drags others stays first, as the list has it (WP-1068).
 fn order(item: &Value) -> (bool, u64, Reverse<u64>) {
     let count = item.get("readers").and_then(|r| r.get("count")).and_then(Value::as_u64);
+    // The readers of an open place are not refused for it (WP-1133).
+    let count = count.filter(|_| word(item, "kind") != conflicts::slots::SLOT);
     let order = item.get("order").and_then(Value::as_u64).unwrap_or_default();
     let other = word(item, "kind") != conflicts::SPREADS;
     (other, order, Reverse(count.unwrap_or_default()))

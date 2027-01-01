@@ -24,6 +24,8 @@ pub(super) struct Measured {
     pub misnamed: BTreeSet<Site>,
     /// Those that only a reader without a verdict leaves open ([`gate::Judged::unheard`]).
     pub unheard: BTreeSet<Site>,
+    /// What is known of each other site that is not confirmed ([`gate::Judged::open`]).
+    pub open: BTreeMap<Site, gate::Open>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
@@ -240,6 +242,10 @@ const WITHOUT: &str = "readers_without_a_verdict";
 const LATE_IS_OVER: &str = "the half of the judgments of `--judge-rounds` in which the search \
                             tries other spellings of kept names is used up; with more it goes on";
 
+/// WP-1133. What is said where no reader is refused, and the head of a list with open places.
+pub(super) const AS_A_WHOLE: &str =
+    "each reader accepts what it reads, and the image as a whole is refused";
+
 /// The end of a search that published nothing, for a person.
 fn why_stopped(stop: protocol::Stop, forward: &str) -> &'static str {
     use protocol::Stop;
@@ -260,9 +266,7 @@ fn why_stopped(stop: protocol::Stop, forward: &str) -> &'static str {
             "a reader rejects what it accepted before, although nothing that it reads has changed"
         }
         (Stop::ReaderRetryDisagreed, _) => "a reader that was judged twice gave two answers",
-        (Stop::GateRejected, _) => {
-            "each reader accepts what it reads, and the image as a whole is refused"
-        }
+        (Stop::GateRejected, _) => AS_A_WHOLE,
         (Stop::BudgetExhausted, _) => {
             "the judgments that `--judge-rounds` allows are used up; with more the search goes on"
         }
@@ -288,6 +292,7 @@ impl Measured {
             failures: BTreeSet::new(),
             misnamed: BTreeSet::new(),
             unheard: BTreeSet::new(),
+            open: BTreeMap::new(),
             units: BTreeMap::new(),
             around: BTreeMap::new(),
             errors: BTreeMap::new(),
@@ -556,6 +561,7 @@ impl Engine<'_, '_> {
             failures: judged.blame.failures.into_keys().collect(),
             misnamed,
             unheard: judged.unheard,
+            open: judged.open,
             units: judged.blame.units,
             around: judged.blame.around,
             errors: judged.blame.errors,

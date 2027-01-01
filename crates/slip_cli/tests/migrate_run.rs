@@ -3095,6 +3095,8 @@ mod made_guide_unit;
 mod name_gaps;
 #[path = "migrate_run/namespace_collision.rs"]
 mod namespace_collision;
+#[path = "migrate_run/open_places.rs"]
+mod open_places;
 #[path = "migrate_run/openings_not_written.rs"]
 mod openings_not_written;
 #[path = "migrate_run/plan_gaps.rs"]
