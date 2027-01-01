@@ -19,10 +19,24 @@ const BLOCK: &str = "  using namespace legacy;
   return K::grade() - 4;
 ";
 
+/// [`published_within`] the limit of three judgments.
+#[track_caller]
+fn published(
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    ends: (u64, usize),
+    new: &[&str],
+) -> Run {
+    published_within("3", tag, main, files, policy, ends, new)
+}
+
 /// Published after so many judgments, with so many stayers. The program returns 0 from the
 /// sources and from the image, and these are all the new lines of the files but `kit.h`.
 #[track_caller]
-fn published(
+fn published_within(
+    limit: &str,
     tag: &str,
     main: &str,
     files: &[(&str, &str)],
@@ -32,7 +46,7 @@ fn published(
 ) -> Run {
     let tag = format!("wp1076-{tag}");
     let files = [&[("kit.h", KIT)], files].concat();
-    let run = migrate_limited("3", &["-std=c++23"], &tag, main, &files, policy, &OPTIONS);
+    let run = migrate_limited(limit, &["-std=c++23"], &tag, main, &files, policy, &OPTIONS);
     assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
     assert_eq!(run.side("stayers").len(), stayers, "{tag}: {:?}", run.summary);
     let control = report(&run.summary).get("judged_control").unwrap();
@@ -44,16 +58,28 @@ fn published(
     run
 }
 
+/// [`refused_within`] the limit of three judgments.
+#[track_caller]
+fn refused(tag: &str, main: &str, files: &[(&str, &str)], ends: [u64; 2]) -> Value {
+    refused_within("3", tag, main, files, ends)
+}
+
 /// Nothing is published. The list, after so many judgments. In the last image so many readers that
 /// parse have another outcome digest.
 #[track_caller]
-fn refused(tag: &str, main: &str, files: &[(&str, &str)], ends: [u64; 2]) -> Value {
+fn refused_within(
+    limit: &str,
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    ends: [u64; 2],
+) -> Value {
     let root = test_root(&format!("wp1076-{tag}"));
     let rounds = root.join("rounds");
     let options = [&OPTIONS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
     let files = [&[("kit.h", KIT)], files].concat();
     let (code, said, summary) =
-        run_to_end(&root, "3", main, "", &files, (&options, "c++23"), |_| ());
+        run_to_end(&root, limit, main, "", &files, (&options, "c++23"), |_| ());
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
     assert!(!root.join("final.patch").exists(), "{tag}: {said}");
     same_value("c++23", &root, &summary, 0);
@@ -201,8 +227,8 @@ fn found(list: &Value) -> Vec<Found<'_>> {
 const NO_NAMESPACE: [&str; 2] = ["spelling", "parse_expected_namespace_name"];
 
 /// Through the new name the call finds `acme::pick(int)`, a better match than `pick(long)`, so the
-/// program would return another value. The image is refused, by the records and by the digest. The
-/// items are the function, at the place where its body first differs, and the call.
+/// program would return another value. The digest refuses the image. Its item is at the function,
+/// and has what the records find: the body that differs, and the call.
 #[test]
 fn wp1076_a_new_name_through_which_a_call_finds_another_function_is_refused() {
     let there = "#pragma once\nnamespace acme { inline int pick(int) { return 9; } }\n";
@@ -210,14 +236,8 @@ fn wp1076_a_new_name_through_which_a_call_finds_another_function_is_refused() {
                 inline int pick(long) { return 1; }\nint main() {\n  using namespace legacy;\n  \
                 namespace K = tools::kit;\n  return K::grade() - 5 + pick(1);\n}\n";
     let list = refused("other", main, &[("dep/there.h", there)], [2, 1]);
-    let expected = [
-        (["proof", "Changed"], ("m.cpp", 5, 3), vec![]),
-        (
-            ["proof", "denotes_other"],
-            ("m.cpp", 7, 27),
-            vec![("pick", vec!["binding", "denotes_other"], 1)],
-        ),
-    ];
+    let tried = vec![("pick", vec!["binding", "denotes_other"], 1)];
+    let expected = [(["proof", "digest_different"], ("m.cpp", 4, 5), tried)];
     assert_eq!(found(&list), expected, "{list:?}");
 }
 
@@ -292,4 +312,97 @@ fn wp1076_a_block_directive_whose_readers_need_two_texts_is_an_item_with_its_for
         ("::acme", vec!["Changed"], 1),
     ];
     assert_eq!(found(&list), [(NO_NAMESPACE, ("use.h", 6, 19), tried)], "{list:?}");
+}
+
+/// The destination has a class template `Box` too, in a file that no run edits.
+const THERE: (&str, &str) = (
+    "dep/there.h",
+    "#pragma once\nnamespace acme { template<class T> struct Box { static constexpr int v = 9; }; }\n",
+);
+/// The mover is declared directly in `legacy`, so the plan writes the directive.
+const FLAT: (&str, &str) =
+    ("kit.h", "#pragma once\nnamespace legacy { inline int grade() { return 4; } }\n");
+const TAKES_A_TEMPLATE: &str =
+    "template<template<class> class C> struct Use { static constexpr int v = C<int>::v; };\n";
+
+/// A program with a class template `Box` of its own in the global namespace, and then `rest`.
+fn with_a_box(rest: &str) -> String {
+    format!(
+        "#include \"kit.h\"\n#include \"dep/there.h\"\n\
+         template<class T> struct Box {{ static constexpr int v = 1; }};\n{rest}"
+    )
+}
+
+/// `main` with the directive and the alias of [`BLOCK`], and these lines after them.
+fn block_with(lines: &str) -> String {
+    format!("int main() {{\n  using namespace legacy;\n  namespace K = tools::kit;\n{lines}}}\n")
+}
+
+/// The judge writes the new name in the directive of the block. Then the unqualified `Box` at
+/// `place` is an error in the image, and nothing is published. The step to `::Box` comes only in
+/// the first half of the judgments, which the directive has used up at a limit of 3 or 4. With
+/// more of them the line is `line` and the image is right. With the global template named `Crate`
+/// the program is published as it was.
+#[track_caller]
+fn ambiguous_in_a_block(tag: &str, rest: &str, place: (&str, u64, u64), line: &str) {
+    let main = with_a_box(rest);
+    for limit in ["3", "4"] {
+        let list = refused_within(limit, &format!("{tag}-{limit}"), &main, &[THERE], [2, 0]);
+        let ambiguous = "sema_ambiguous_reference";
+        let tried = vec![("Box", vec![ambiguous], 1)];
+        assert_eq!(found(&list), [(["spelling", ambiguous], place, tried)], "{tag}: {list:?}");
+    }
+    let new = [NEW[0], NEW[1], line];
+    published_within("5", &format!("{tag}-5"), &main, &[THERE], "", (3, 0), &new);
+    let crate_ = main.replace("Box", "Crate");
+    published(&format!("{tag}-crate"), &crate_, &[THERE], "", (2, 0), &NEW);
+}
+
+/// The image `struct D : Box<int>` beside `using namespace ::acme;` is built by no compiler.
+#[test]
+fn wp1076_a_template_name_the_new_namespace_also_has_in_a_base_clause() {
+    let rest = block_with("  struct D : Box<int> {};\n  return K::grade() + D::v - 5;\n");
+    ambiguous_in_a_block("base", &rest, ("m.cpp", 7, 14), "  struct D : ::Box<int> {};");
+}
+
+#[test]
+fn wp1076_a_template_name_the_new_namespace_also_has_as_a_template_argument() {
+    let rest = block_with("  return K::grade() + Use<Box>::v - 5;\n");
+    let rest = format!("{TAKES_A_TEMPLATE}{rest}");
+    let line = "  return K::grade() + Use<::Box>::v - 5;";
+    ambiguous_in_a_block("argument", &rest, ("m.cpp", 8, 27), line);
+}
+
+/// In an expression the name is written in full by the same step.
+#[test]
+fn wp1076_a_template_name_the_new_namespace_also_has_in_an_expression() {
+    let rest = block_with("  return K::grade() + Box<int>::v - 5;\n");
+    let line = "  return K::grade() + ::Box<int>::v - 5;";
+    ambiguous_in_a_block("expression", &rest, ("m.cpp", 7, 23), line);
+}
+
+/// The plan itself writes the directive, so the first image has the error and there is a judgment
+/// left for `::Box`: published, and right. With `Crate` the first image is.
+#[track_caller]
+fn ambiguous_beside_the_plan(tag: &str, rest: &str, new: [&str; 2]) {
+    let main = with_a_box(rest);
+    published(tag, &main, &[FLAT, THERE], "", (2, 0), &new);
+    let crate_ = main.replace("Box", "Crate");
+    published(&format!("{tag}-crate"), &crate_, &[FLAT, THERE], "", (1, 0), &new[..1]);
+}
+
+#[test]
+fn wp1076_a_template_name_in_a_base_clause_at_file_scope_is_qualified() {
+    let rest = "using namespace legacy;\nstruct D : Box<int> {};\n\
+                int main() { return D::v + grade() - 5; }\n";
+    let new = ["using namespace acme;", "struct D : ::Box<int> {};"];
+    ambiguous_beside_the_plan("file-base", rest, new);
+}
+
+#[test]
+fn wp1076_a_template_name_beside_a_block_directive_of_the_plan_is_qualified() {
+    let rest = "int main() {\n  using namespace legacy;\n  struct D : Box<int> {};\n  \
+                return D::v + grade() - 5;\n}\n";
+    let new = ["  using namespace acme;", "  struct D : ::Box<int> {};"];
+    ambiguous_beside_the_plan("flat-base", rest, new);
 }
