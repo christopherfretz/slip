@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """What the brief of the fourth pass asks for and the older scripts do not print.
 
-    fourth.py OUT ROOT [LIST.json]
+    fourth.py OUT ROOT SLIP [LIST.json]
+
+An error's place is an offset in the IMAGE. Its line there is read from the image's text
+in the store, its line in the source through the edits of the overlay (`slip dump`).
 
 LIST is OUT/rounds/conflicts.json, or the list of a judgment when the run was
 stopped. Needs no list for parts 1 and 2 of the judgment file.
@@ -22,12 +25,13 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 
 out, root = os.path.realpath(sys.argv[1]), os.path.realpath(sys.argv[2])
 final = out + '/rounds/conflicts.json'
 first_list = out + '/rounds/conflicts.judgment-1.json'
-path = sys.argv[3] if len(sys.argv) > 3 else final if os.path.exists(final) else first_list
+path = sys.argv[4] if len(sys.argv) > 4 else final if os.path.exists(final) else first_list
 c = json.load(open(path)) if os.path.exists(path) else {}
 items = c.get('items') or []
 TEN = ('StringLiteral', 'Type', 'ArrayType', 'FunctionType', 'PointerType', 'VectorType', 'BinaryOperator', 'UnaryOperator', 'ConstantExpr', 'Value')
@@ -47,8 +51,60 @@ def body(p):
     return text[q]
 
 
+def overlay():
+    """path -> (content id of the image's text, its spans), from the start of the overlay's dump."""
+    got = sorted(glob.glob(out + '/store/overlays/*.ovly'), key=os.path.getmtime)
+    if not got:
+        return {}
+    p = subprocess.Popen([sys.argv[3], 'dump', got[0]], stdout=subprocess.PIPE, env=dict(os.environ, SLIP_HARNESS='1'))
+    buf, end = [], b''
+    while b'"spellings"' not in end:
+        x = p.stdout.read(1 << 20)
+        if not x:
+            break
+        buf.append(x)
+        end = (end[-20:] + x)
+    p.kill()
+    p.wait()
+    t = b''.join(buf)
+    k = t.index(b'[', t.index(b'"files"'))
+    files = json.JSONDecoder().raw_decode(t[k:].decode())[0]
+    return {f['path']: (f['post']['content'], f['spans']) for f in files if f.get('post')}
+
+
+image = overlay()
+post = {}
+
+
+def both(p, lo):
+    """(line in the source, line in the image, text of the image's line) of an offset in the image."""
+    if p not in image:
+        n = body(p).count(b'\n', 0, lo) + 1
+        return n, n, row(p, n)
+    if p not in post:
+        post[p] = open('%s/store/blobs/%s' % (out, image[p][0]), 'rb').read()
+    b, shift = post[p], 0
+    pre = None
+    for s in image[p][1]:
+        if s['post_lo'] > lo:
+            break
+        if lo < s['post_hi']:
+            pre = s['pre_lo']
+            break
+        shift = s['pre_hi'] - s['post_hi']
+    pre = lo + shift if pre is None else pre
+    a, z = b.rfind(b'\n', 0, lo) + 1, b.find(b'\n', lo)
+    return body(p).count(b'\n', 0, pre) + 1, b.count(b'\n', 0, lo) + 1, b[a:z if z >= 0 else len(b)].decode(errors='replace').strip()[:200]
+
+
+seen_line = {}
+
+
 def at(p, lo):
-    return body(p).count(b'\n', 0, lo) + 1
+    """The line in the source; the image's line is kept in seen_line."""
+    n, m, t = both(p, lo)
+    seen_line.setdefault((p, n), (m, t))
+    return n
 
 
 def row(p, n):
@@ -101,7 +157,10 @@ def family(title, test):
     for (m, p), n in at_.most_common(3):
         print('- %d images, `%s`: %s' % (n, '%s:%d' % (short(p[0]), p[1]) if p else '-', cell(m)[:200]))
         if p:
-            print('  - source there (before the edits): `%s`' % cell(row(*p)))
+            print('  - the source: `%s`' % cell(row(*p)))
+            if p in seen_line:
+                print('  - the image, line %d: `%s`' % (seen_line[p][0], cell(seen_line[p][1])))
+            print('  - one reader: `%s`' % min(who(r) for r, x, q in hit if (x, q) == (m, p)))
 
 
 print('\n## 1. W1: a qualified name in a macro argument\n')
@@ -175,7 +234,11 @@ for group, names_ in (('ten', TEN), ('eight of the first report', EIGHT)):
         if group == 'ten':
             for i in sorted({i['id']: i for i in conf or msg[:1]}.values(), key=lambda i: -count(i))[:3]:
                 print('\n' + full(i) + '\n')
-print('\nsteps.proposed of the list: %s' % short(json.dumps((c.get('steps') or {}).get('proposed')))[:3000])
+for f in ('steps.proposed', 'steps.next'):
+    p = out + '/rounds/' + f
+    k = open(p).read().split('\n') if os.path.exists(p) else []
+    hit = [x for x in k if any(re.search(r'::%s(?:_clang)?(?!\w)' % n, x) for n in TEN + EIGHT)]
+    print('\n`%s`: %s lines by first word %s; lines with a renamed name %d: %s' % (f, len([x for x in k if x.strip()]), dict(collections.Counter(x.split()[0] for x in k if x.strip())), len(hit), '; '.join('`%s`' % x for x in hit[:20])))
 
 print('\n## 6. The 25 roots that block most readers\n')
 roots = sorted((i for i in items if i.get('order') == 1), key=lambda i: (-count(i), str(i.get('message'))))
@@ -192,11 +255,11 @@ print('\n## 7. The 15 most frequent first errors\n')
 form = collections.defaultdict(list)
 for r, m, p in errors:
     form[m].append((r, p))
-print('different texts %d\n\n| Images | First error | Its most frequent place | Images there | The line before the edits | One reader |\n|---|---|---|---|---|---|' % len(form))
+print('different texts %d\n\n| Images | First error | Its most frequent place | Images there | The line in the source | The line in the image | One reader |\n|---|---|---|---|---|---|---|' % len(form))
 for m, v in sorted(form.items(), key=lambda x: -len(x[1]))[:15]:
     p, n = collections.Counter(x[1] for x in v).most_common(1)[0]
-    print('| %d | %s | %s | %d | %s | `%s` |' % (len(v), cell(m)[:260], '`%s:%d`' % (short(p[0]), p[1]) if p else '-', n,
-          '`%s`' % cell(row(*p))[:140] if p and row(*p) else '-', min(who(r) for r, q in v if q == p)))
+    print('| %d | %s | %s | %d | %s | %s | `%s` |' % (len(v), cell(m)[:260], '`%s:%d`' % (short(p[0]), p[1]) if p else '-', n,
+          '`%s`' % cell(row(*p))[:140] if p and row(*p) else '-', '`%s`' % cell(seen_line[p][1])[:160] if p in seen_line else '-', min(who(r) for r, q in v if q == p)))
 print('\nfirst errors by file of their place: ' + ', '.join('`%s` %d' % (short(f), n) for f, n in collections.Counter(p[0] if p else '-' for _, _, p in errors).most_common(12)))
 
 print('\n## 8. `clang::subsumes`, SemaConcept.h:277\n')
