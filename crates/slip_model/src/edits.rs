@@ -26,6 +26,10 @@ pub const OFFERED_NOTE: &[u8] = b"offered: lookup_unanswered";
 /// closed world, of a place every reader's preprocessor dropped.
 pub const UNJUDGED_NOTE: &[u8] = b"unjudged: compiled in no build";
 
+/// The note of an edit of a macro argument that a macro also pastes
+/// (`spec/edits.md` §2.2, WP-1102).
+pub const PASTED_NOTE: &[u8] = b"pasted: a macro makes another token of it";
+
 /// A range of one of the section's `files` (§4): `file` is an index into
 /// them; `lo <= hi <=` the file's size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

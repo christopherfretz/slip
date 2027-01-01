@@ -59,6 +59,29 @@ fn whole_and_part_and_a_rejected_member() {
     assert_eq!((counter(&set, "reduce.groups"), counter(&set, "reduce.groups.rejected")), (2, 1));
 }
 
+/// §5.5 and §5.3 (WP-1101): an edit that one observer writes as a literal and
+/// another as a spelled piece is one edit, so the groups that hold it are one.
+#[test]
+fn wp1101_two_groups_that_hold_one_edit_in_two_forms() {
+    let shared = |p: P| replace(A, 10, 11, vec![p]).subjects(&[d(1)]);
+    let shards = |stop: bool| {
+        let mut v = vec![
+            ShardB::new(0).seed(d(1)).claim(x(0)).claim(shared(lit("U"))).group(&[0, 1]),
+            ShardB::new(1).seed(d(1)).claim(shared(spelled(d(1), "U"))).claim(x(20)).group(&[0, 1]),
+        ];
+        if stop {
+            v.push(ShardB::new(2).claim(keep(A, 20, 21)));
+        }
+        v
+    };
+    let set = ok(&script(), shards(false), "two-forms");
+    assert_eq!(set.groups, vec![vec![0, 1, 2]]);
+    assert_eq!(counter(&set, "reduce.groups"), 1);
+    let set = ok(&script(), shards(true), "two-forms-rejected");
+    assert_eq!(set.state, SetState::Refused, "the first group goes with the second");
+    assert_eq!((counter(&set, "reduce.groups"), counter(&set, "reduce.groups.rejected")), (1, 1));
+}
+
 /// §5.5: two groups joined by a third observer's group are one.
 #[test]
 fn two_groups_joined_by_a_third() {

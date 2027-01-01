@@ -86,6 +86,12 @@ impl Edit {
     pub fn is_unjudged(&self) -> bool {
         self.notes.iter().any(|n| n == crate::edits::UNJUDGED_NOTE)
     }
+
+    /// A macro also pastes the argument it edits:
+    /// [`crate::edits::PASTED_NOTE`] is among its notes.
+    pub fn is_pasted(&self) -> bool {
+        self.notes.iter().any(|n| n == crate::edits::PASTED_NOTE)
+    }
 }
 
 /// A joined `changed` entry (§4.5, §6.2).
