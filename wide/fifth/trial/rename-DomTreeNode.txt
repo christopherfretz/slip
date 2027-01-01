@@ -1,0 +1,35 @@
+transform 85845f3a0526d193353c25997efb86c43277612fa874e7dc56f6f5a7ccc1bdf0
+round 1
+map: selected 1242, ok 1242, not ok 0, failed runs 0
+edits 69c37c4385ee05c57ef7741bb1fb6b18ff36eadcbb062640e0c2a2b6b6354400
+state refused
+edit 0 in 0 file(s); shared 0; most observers 0; nested 0
+kept 0; unresolved 0
+reports: note 11, review 0, error 0
+refused subject_unsupported 1
+refused site_refused 11
+result f47e8e53f7b37713fe5c2772cf4c00399e6af0683d7a1a5a5ba6badf17e112ef
+state refused
+refusal subject_unsupported: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:66:3: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:74:5: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:75:5: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:104:7: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:280:39: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:281:28: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:282:38: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:289:51: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:291:46: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:295:44: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+refusal site_refused unsupported_role: src/clang/include/clang/Analysis/Analyses/Dominators.h:301:33: clang::DomTreeNode (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:66:3: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:74:5: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:75:5: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:104:7: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:280:39: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:281:28: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:282:38: written reference role `nns` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:289:51: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:291:46: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:295:44: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)
+report note: src/clang/include/clang/Analysis/Analyses/Dominators.h:301:33: written reference role `type` is not served by rename (4 observer(s), first src/clang/lib/StaticAnalyzer/Core/BugReporterVisitors.cpp)

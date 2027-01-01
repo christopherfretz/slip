@@ -50,3 +50,25 @@ other `SourceMgr` is a variable or the class of `llvm`. It is renamed and not de
   done. It wrote nothing.
 - Missing ability: none for the edit. What is missing is time: the judgment of one edit in one header asks all 1,242
   readers, and the map counted at most 4 observers of the edit.
+
+## 6. `clang/lib/Frontend/CompilerInvocation.cpp`: the two modes are named through their enumerations
+
+`hand/0006`, four macros: `case AnalysisPurgeMode::NAME:`, `.Case(CMDFLAG, AnalysisPurgeMode::NAME)` and the same two
+for `AnalysisInliningMode`. Made after the trial.
+
+- Why: one list, `StaticAnalyzer/Core/Analyses.def`, gives the same argument to a macro that declares an enumerator
+  (`AnalyzerOptions.h:52` and `:59`) and to these macros, which name it. The tool puts the qualifier these need into the
+  list (`::llvm::PurgeStmt`), and the declaration is then no longer one. In the trial 5 of 34 images had such an error
+  at `Analyses.def:70` to `:87`, behind their first error. With the enumeration in the macro's own body the argument
+  can stay a plain name.
+- Missing ability: to see the declaration as a second reading of the place, and then to put the qualifier into the
+  body of the macro that names it.
+
+## 7. `clang/lib/StaticAnalyzer/Frontend/AnalysisConsumer.cpp`: the consumers are called as `ento::CREATEFN`
+
+`hand/0007`, one macro. Made after the trial.
+
+- Why: as 6, for the functions that `PathDiagnosticConsumers.h:35` declares from the same list (`Analyses.def:29`, 3
+  images by first error and 167 readers of the root in the fourth pass). The trial did not fail at this line, but it
+  did not clear it either: its images stop earlier, and its text of line 29 was not edited.
+- Missing ability: as 6.

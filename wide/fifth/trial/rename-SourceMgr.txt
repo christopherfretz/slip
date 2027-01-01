@@ -1,0 +1,11 @@
+transform c1bdb5d154ee5a963219c27e8d9cd09d47d49279d125d8de162893af82e13660
+round 2
+map: selected 1242, ok 1242, not ok 0, failed runs 0
+edits 2c8816dd586ba004bac0131590f724baa7ec475e6ae001c462709fefbf4878aa
+state accepted
+edit 1 in 1 file(s); shared 1; most observers 4; nested 0
+kept 1154; unresolved 0
+declared 09d84d22e235631e030ae13a42b5843c1ac25638a2cad32a4669d821691030f3: rules 1, exempt 0
+overlay 940bbb0fd9039779bf54510be45e81f4d303b0e03a684c9878183cdcdcf33948: files 1, spellings 0
+result d36fa19f8d0738e0518bd9f843b30a50b676ee0f25137683002b33035ab6bec6
+state incomplete

@@ -1,0 +1,4 @@
+joined: 1243 units, 189 owned paths
+start 07:55:17 UTC, 1798790117
+exit 1; end 08:02:15 UTC, 1798790535
+OUT: 2226 MiB
