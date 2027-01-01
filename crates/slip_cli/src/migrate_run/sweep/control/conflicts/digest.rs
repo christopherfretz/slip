@@ -8,6 +8,8 @@ use super::*;
 const FIRST: usize = 3;
 /// How many findings an item of the list has with their places.
 const LISTED: usize = 20;
+/// How many of the entities that differ beside the first an item names.
+const ALSO: usize = 10;
 
 /// A finding of verify's records in words.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -32,12 +34,43 @@ impl Finding {
     }
 }
 
+/// An entity that differs in a reader (WP-1092).
+#[derive(Clone, Debug)]
+pub(super) struct Differs {
+    kind: &'static str,
+    name: String,
+    /// [`Judged::keys_of`].
+    keys: BTreeSet<Digest>,
+    at: Option<At>,
+    /// What of the plan moves at its place.
+    movers: BTreeSet<Digest>,
+}
+
+impl Differs {
+    /// What tells it from another one.
+    fn is(&self) -> (&str, &str, &BTreeSet<Digest>) {
+        (self.kind, &self.name, &self.keys)
+    }
+
+    fn json(&self, root: &Root, texts: &mut Texts<'_>) -> Value {
+        json_obj(vec![
+            ("kind", Value::Str(self.kind.into())),
+            ("entity", Value::Str(self.name.clone())),
+            ("place", place(self.at.as_ref(), None, root, texts)),
+        ])
+    }
+}
+
 /// The cause for which the digest refuses a reader, with what the reader says beside it.
 #[derive(Clone, Debug)]
 pub(super) struct OfDigest {
     /// The reason that is not known, or the first row that differs, without a place and a
     /// count.
     cause: String,
+    /// The keys of the entity of that row.
+    entity: BTreeSet<Digest>,
+    /// The entities that differ in the reader, if the item is of a difference.
+    differs: Vec<Differs>,
     pub refused_move: bool,
     /// The digest does not know something of the source as it is. A `stay` ends that only if
     /// nothing that the reader reads moves any more.
@@ -50,7 +83,7 @@ pub(super) struct OfDigest {
 
 impl OfDigest {
     /// Nothing that varies by reader is in it. A refused move is of the declarations that it
-    /// names, and two files can have one of the same name.
+    /// names, and a difference of its entity: two files can have one of the same name.
     pub fn id(&self, row: &Row) -> String {
         let mut of = Encoder::new();
         of.str("digest").str(row.class.name()).str(&row.kind).str(&self.cause);
@@ -60,7 +93,15 @@ impl OfDigest {
                 of.digest(key);
             }
         }
+        for key in &self.entity {
+            of.digest(key);
+        }
         id_of(&of)
+    }
+
+    /// What moves of the entities that differ in the reader.
+    pub fn movers(&self) -> impl Iterator<Item = Digest> + '_ {
+        self.differs.iter().flat_map(|of| &of.movers).copied()
     }
 }
 
@@ -72,6 +113,9 @@ pub(super) struct Evidence {
     /// The fewest and the most live rows of a reader that are not equal.
     unequal: [u64; 2],
     also: BTreeSet<String>,
+    /// The entities that differ in a reader, without that of the cause. Those of the witness
+    /// first.
+    differs: Vec<Differs>,
     /// Those of the witness first.
     first: Vec<Finding>,
     records: usize,
@@ -86,10 +130,15 @@ impl Evidence {
         let others = all.iter().filter(|of| !cause.records.contains(of)).copied();
         let first = cause.records.iter().chain(others).take(LISTED).cloned().collect();
         let unequal = || causes().map(|of| of.unequal);
+        // The readers of an item have their first one in common.
+        let mut seen: BTreeSet<_> = cause.differs.first().map(Differs::is).into_iter().collect();
+        let differs = causes().flat_map(|of| &of.differs).filter(|of| seen.insert(of.is()));
+        let differs = differs.cloned().collect();
         Some(Self {
             unknown: (rows[0].kind == DigestKind::Unknown.name()).then(|| cause.cause.clone()),
             unequal: [unequal().min(), unequal().max()].map(Option::unwrap_or_default),
             also: causes().flat_map(|of| &of.also).cloned().collect(),
+            differs,
             first,
             records: all.len(),
         })
@@ -101,6 +150,12 @@ impl Evidence {
         let [least, most] = self.unequal.map(json_u64);
         if self.unequal[1] > 0 {
             out.push(("live_rows_not_equal", json_obj(vec![("least", least), ("most", most)])));
+        }
+        if !self.differs.is_empty() {
+            let first = self.differs.iter().take(ALSO).map(|of| of.json(root, texts)).collect();
+            let count = json_u64(self.differs.len() as u64);
+            let all = json_obj(vec![("count", count), ("first", Value::Array(first))]);
+            out.push(("also_differs", all));
         }
         if !self.also.is_empty() {
             let also = self.also.iter().cloned().map(Value::Str).collect();
@@ -137,6 +192,11 @@ pub(super) fn lines(item: &Value) -> Vec<String> {
         let to = if least == most { least } else { format!("{least} to {most}") };
         out.push(format!("live rows not equal in a reader: {to}"));
     }
+    if let Some(differs) = item.get("also_differs") {
+        let one = |of: &Value| format!("also differs: {} {}", word(of, "kind"), word(of, "entity"));
+        out.extend(array(differs.get("first")).iter().map(one));
+        out.push(format!("also differs: {} in all", word(differs, "count")));
+    }
     let also = array(item.get("digest_reasons_beside"));
     if !also.is_empty() {
         let more = if also.len() > FIRST { ", ..." } else { "" };
@@ -169,6 +229,49 @@ impl Judged<'_> {
     fn compete(&self, row: &Row) -> bool {
         let moves = || row.subjects.iter().filter(|unit| self.image.1.contains(unit)).count();
         row.class == Class::Binding || row.kind == DENOTES_OTHER && moves() == 1
+    }
+
+    /// The keys by which an item tells the entity of `row` from another one of its name, none
+    /// with the directory of the tree in it: those of what the plan owns at its place, whether
+    /// it moves or not, else that of its name. `row` is one of [`Self::in_real_files`].
+    fn keys_of(&self, row: &OutcomeRow) -> BTreeSet<Digest> {
+        let at = self.before(row);
+        let owned = at.map(|(path, lo)| self.p.survey.enclosing(&path, lo, self.owned));
+        let mut keys = owned.unwrap_or_default();
+        if keys.is_empty() {
+            let known = self.table.named(&row.name, &row.file);
+            keys.insert(known.unwrap_or_else(|| self.keyless(row)));
+        }
+        keys.iter().map(|key| self.without_root(key)).collect()
+    }
+
+    /// `said` with the real path of each file, for units can reach one header by different
+    /// spellings, and a command can name a directory from its own.
+    fn in_real_files(&self, reader: &Digest, said: &Digested) -> Digested {
+        let mut said = said.clone();
+        let Some(directory) = self.directory(reader) else { return said };
+        for row in &mut said.rows {
+            if let Some(path) = real_file(directory, &row.file) {
+                row.file = path;
+            }
+        }
+        said
+    }
+
+    /// The entities that differ in the reader of `said`, as far as its first rows name them.
+    fn differing(&self, said: &Digested) -> Vec<Differs> {
+        let one = |(kind, row): (&'static str, &OutcomeRow)| {
+            let at = self.before(row);
+            let movers = at.as_ref().map(|(path, lo)| self.enclosing(path, *lo));
+            Differs {
+                kind,
+                name: row.name.clone(),
+                keys: self.keys_of(row),
+                at: at.map(|(path, lo)| self.at(&path, lo)),
+                movers: movers.unwrap_or_default(),
+            }
+        };
+        said.differing().map(one).collect()
     }
 
     /// Gives each reader that the digest refuses its rows of the digest in place of those of
@@ -218,24 +321,31 @@ impl Judged<'_> {
             }
             !digest
         });
+        // The other entity is what differs, and the reader has the item of the two.
+        let in_other: BTreeSet<_> = judged
+            .iter()
+            .filter(|(reader, said)| {
+                let differs = said.kind == Some(DigestKind::Different);
+                differs && bound.contains(*reader) && !findings.contains_key(*reader)
+            })
+            .map(|(reader, _)| *reader)
+            .collect();
         let causes = causes(&judged);
         for (reader, said) in &judged {
+            let files = self.in_real_files(reader, said);
             let records = findings.remove(reader).unwrap_or_default();
             let differs = said.kind == Some(DigestKind::Different);
-            if differs && records.is_empty() && bound.contains(reader) {
-                // The other entity is what differs.
-                continue;
-            }
             let made = |said: &Digested| {
                 let mut row = Row::new(Some(*reader), Class::Proof, "");
                 row.message = said.words();
                 self.by_digest(&mut row, said);
+                self.name_locals(&mut row);
                 row
             };
             let all = said.causes();
             let listed: Vec<_> = all.iter().filter(|why| causes.contains(*why)).collect();
             let mut out = Vec::new();
-            if differs {
+            if differs && !in_other.contains(reader) {
                 let row = own.remove(reader).unwrap_or_else(|| made(said));
                 out.push((row, self.root.without(&said.difference())));
             }
@@ -248,9 +358,8 @@ impl Judged<'_> {
                 out.push((row, self.root.without(why)));
             }
             rows.extend(out.into_iter().map(|(mut row, cause)| {
-                let is_of = |why: &&String| {
-                    **why != cause || differs && row.kind == DigestKind::Different.name()
-                };
+                let of_difference = differs && row.kind == DigestKind::Different.name();
+                let is_of = |why: &&String| **why != cause || of_difference;
                 let also = all.iter().map(|why| self.root.without(why));
                 let also: Vec<_> = also.collect();
                 let also: Vec<_> = also.iter().filter(is_of).cloned().collect();
@@ -261,8 +370,20 @@ impl Judged<'_> {
                     && all.iter().any(|why| why.starts_with("source: "));
                 let records = records.clone();
                 let unequal = said.unequal;
-                let of = OfDigest { cause, refused_move, of_source, also, unequal, records };
-                row.cause = Some(of);
+                let first = files.rows.first().filter(|_| of_difference);
+                let differs = if of_difference { self.differing(&files) } else { Vec::new() };
+                // What moves in a file that the reader spells in a way of its own is of it too.
+                row.subjects.extend(differs.iter().flat_map(|of| &of.movers));
+                row.cause = Some(OfDigest {
+                    cause,
+                    entity: first.map(|row| self.keys_of(row)).unwrap_or_default(),
+                    differs,
+                    refused_move,
+                    of_source,
+                    also,
+                    unequal,
+                    records,
+                });
                 row
             }));
         }

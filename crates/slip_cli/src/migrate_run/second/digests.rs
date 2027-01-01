@@ -248,6 +248,12 @@ impl Digested {
         first.unwrap_or_else(|| self.reason.clone())
     }
 
+    /// The rows that are known to differ, each with the word of its kind.
+    pub fn differing(&self) -> impl Iterator<Item = (&'static str, &OutcomeRow)> {
+        let known = self.rows.iter().filter(|row| row.verdict != RowVerdict::Unknown);
+        known.map(|row| (kind_name(row.kind), row))
+    }
+
     /// The verdict in words, with the first row or the reason.
     pub fn words(&self) -> String {
         let mut out = format!("the outcome digest is {}", self.unit.name().replace('_', " "));
