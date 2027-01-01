@@ -383,26 +383,29 @@ fn wp944_what_is_no_name_of_the_class_stays() {
     assert_eq!(out.stdout.matches("residue mention: ").count(), 3, "{out:?}");
 }
 
+/// A reference in a macro's body is edited there (WP-1103), of a class and of
+/// a function.
+#[test]
+fn wp944_a_reference_in_a_macro_body() {
+    renamed(
+        "n::T",
+        &[(
+            "macro-body",
+            "namespace n { struct @ { int v = 0; }; }\n#define MK n::@ a\n\
+             int main() { MK; return a.v; }\n",
+        )],
+    );
+    let text = "namespace n { int @() { return 0; } }\n#define MK n::@()\n\
+                int main() { return MK; }\n";
+    let more = ["--kind", "function"];
+    renamed_files("macro-body-function", "n::T", &more, &[("src/a.cpp", text)]);
+}
+
 #[test]
 fn wp944_refused_before_the_verification() {
     const R: &str = "state refused";
     let refused = |name, more, text, lines: &[&str]| not_written(name, "n::T", more, text, lines);
     // As for a function: the words are the function rename's.
-    refused(
-        "macro-body",
-        CLASS,
-        "namespace n { struct @ { int v = 0; }; }\n#define MK n::@ a\n\
-         int main() { MK; return a.v; }\n",
-        &[R, "refusal site_refused macro_body: "],
-    );
-    let function = not_written(
-        "macro-body-function",
-        "n::T",
-        &["--kind", "function"],
-        "namespace n { int @() { return 0; } }\n#define MK n::@()\nint main() { return MK; }\n",
-        &[R, "refusal site_refused macro_body: "],
-    );
-    assert!(function.stdout.contains(" in macro MK "), "{function:?}");
     refused(
         "macro-body-constructor",
         CLASS,

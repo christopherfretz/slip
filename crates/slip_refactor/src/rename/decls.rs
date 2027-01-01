@@ -119,7 +119,7 @@ pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>) {
             }
             _ => {}
         }
-        ctx.claims.replace(&ctx.sites, d.name, &[id], Written::Literal);
+        ctx.claims.replace_declared(&ctx.sites, d.name, &[id], Written::Literal);
     }
     ctx.named.old = names;
 }

@@ -204,7 +204,7 @@ pub(crate) fn claim_all(ctx: &mut Ctx<'_, '_, '_>) {
         let at = ctx.unit.ast().written_refs.tilde(name.entry).unwrap_or(name.name.lo);
         if let Some(&member) = befriended.get(&at.to_raw()) {
             match super::subject_named(ctx, member) {
-                Some((id, w)) => ctx.claims.replace(&ctx.sites, name.name, &[id], w),
+                Some((id, w)) => ctx.claims.replace_declared(&ctx.sites, name.name, &[id], w),
                 None => ctx.claims.keep(&ctx.sites, name.name),
             }
             continue;

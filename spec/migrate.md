@@ -813,15 +813,17 @@ the per-use fallback.
 
 **What is in the destination already (WP-1088).** A resident can be found through a
 directive that names the destination. Where the destination holds an entity, a judged run,
-which is every `slip migrate run`, retargets a directive by the rules above, but a directive
-beside a resident is retargeted only where no reader of it shows a stayer to the plan, before
-the directive or after it. A read-only header that only holds, in the old root, a
-using-declaration, a namespace alias, a using-directive, a `static_assert` or nothing does
-not keep a directive through which nothing of it is found. The image is then parsed again,
-and the digest of each reader judges what a resident changes. Every other directive is kept
-as written there, where an empty destination would get a pair or a
-refusal. A fold that nothing judges keeps every directive as soon as the destination holds
-an entity. The rule is in `spec/landed/migrate/WP-1088.md`.
+which is every `slip migrate run`, does not read the rules above. It keeps a directive as
+written where one of the directive's own readers shows the plan a part that stays: found
+through it, or declared in its namespace or below it, before the directive or after it, with
+a key or without one. Every other directive is retargeted (WP-1107): a stayer that only
+another file declares keeps nothing, and neither does one that a cut sample leaves out. A
+read-only header that only holds, in the old root, a using-declaration, a namespace alias, a
+using-directive, a `static_assert` or nothing does not keep a directive through which nothing
+of it is found. The image is then parsed again, and the digest of each reader judges what a
+resident changes. A fold that nothing judges keeps every directive as soon as the destination
+holds an entity. The rule is in `spec/landed/migrate/WP-1088.md` and
+`spec/landed/migrate/WP-1107.md`.
 
 **Where the readers of a directive disagree (WP-1045).** One header can be read
 by a unit that has a part of the nominee which stays and by one that has not, or
@@ -4086,7 +4088,7 @@ work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
 | O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
 | A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` whose `how == Adl` | `how`, found set flags, specialisation rows |
 | T declaring tags | role `elaborated` that is not a friend declarator (`struct S;` naming an existing `S`, an opaque enumeration redeclaration). Kiln's `ElaboratedOutcome` (`Found(E)` where every declaration of `E` is a moved elaborated use) is not readable yet: such a row is role `type` and is classed N (WP-248 handback) | `RefRole`, `enclosing` |
-| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (a declarator-id, qualified or not), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
+| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (a declarator-id, qualified or not), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration. A `base` names a class and declares nothing: in a macro body the judged search proposes it like class N ([WP-1105](landed/migrate/WP-1105.md)) | `RefRole`, `enclosing` |
 | N named references | roles `expr`, `member`, `type`, `template`, `nns`, `mem-init`, `concept` | `RefRole` |
 
 A `designator` or `label` row that is not class L fits no class.
@@ -4662,7 +4664,9 @@ unchanged. With `--judged-control`,
 [WP-603](landed/migrate/WP-603.md) gives some sites that have no answer here a
 spelling, and a directive its original text, and
 [WP-885](landed/migrate/WP-885.md) gives one to an argument that is no string and to the
-qualifier of a dependent name. Both modes also offer a spelling for some
+qualifier of a dependent name.
+[WP-1105](landed/migrate/WP-1105.md) gives the rooted one to a dependent call and to a
+base class in a macro body. Both modes also offer a spelling for some
 `refuse(route_unseen)` rows: a qualifier after `.` or `->` that an instantiation can
 look up again, by what the template's definition finds
 ([WP-567](landed/migrate/WP-567.md#the-proposal-from-the-definition-wp-630)).
@@ -4869,6 +4873,10 @@ route). Unchanged: a using-declaration of one class, variable or enumerator
 is its class qualifier, not the `UsingDecl` row; an operator
 using-declarator (its piece is keyed, below); and an anchor in a macro body
 (tier 2), whose landings combine by key into one edit of the body.
+
+**A dependent call in a macro body** (WP-1105) has no entity to key. In the judged
+search its anchor is an `Identifier` with no key, copied from the body, and the
+qualifier before it is the written one with the root renamed, led by `::`.
 
 Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
 read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
