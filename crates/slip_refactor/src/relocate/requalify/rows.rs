@@ -3656,7 +3656,7 @@ fn is_adl(
 /// True if `d` is bound in a local scope (§11.3 L): a template or function
 /// parameter or a label, or a declaration whose semantic context, past linkage and `export` blocks and
 /// unscoped enumerations, is neither a namespace nor the translation unit.
-fn is_local(ast: &Ast, d: DeclId) -> bool {
+pub(super) fn is_local(ast: &Ast, d: DeclId) -> bool {
     match ast.decls.get(d).kind() {
         DeclKind::TemplateTypeParm
         | DeclKind::NonTypeTemplateParm
