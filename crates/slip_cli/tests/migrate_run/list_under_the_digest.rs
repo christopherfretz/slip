@@ -195,3 +195,153 @@ fn wp1084_an_item_without_a_step_says_so_and_is_counted() {
     let of_run = get_field(control, "conflicts").unwrap();
     assert_eq!(counts(of_run, "items"), [Some(2), Some(3)], "{:?}", ran.summary);
 }
+
+const MAIN: (&str, &str) = ("m.cpp", "int main() {}\n");
+
+/// The items of one kind.
+fn of_kind<'a>(list: &'a Value, kind: &str) -> Vec<&'a Value> {
+    items(list).iter().filter(|item| what(item)[1] == kind).collect()
+}
+
+/// The `stay` lines that an item proposes.
+fn stays(item: &Value) -> Vec<&str> {
+    let steps = rows(item, "resolutions").iter();
+    steps
+        .filter(|s| get_str(s, "step") == Some("stay"))
+        .filter_map(|s| get_str(s, "line"))
+        .collect()
+}
+
+/// WP-1092 §1. A call finds another function in the image, and nothing else explains that the
+/// reader differs. So it has the item of the two functions and none of its difference. The
+/// digest does not know something of it too, and it is a reader of the item of each such
+/// reason, also where no other reader has it.
+#[test]
+fn wp1092_a_reader_with_a_conflict_of_its_own_is_in_the_items_of_its_reasons() {
+    let bound = "namespace acme { inline int pick(int) { return 2; } }\n\
+                 namespace legacy { inline int pick(long) { return 1; }\n\
+                 int use_a() { return pick(0); } }\n";
+    let (w, a) = (weak("w", 1), weak("a", 1) + bound);
+    let both = unnamed("a") + &a;
+    for (name, files, reasons) in [
+        ("beside", &[("w.cpp", &*w), ("a.cpp", &*a)][..], &[(WEAK, 2)][..]),
+        ("alone", &[("a.cpp", &*a)], &[(WEAK, 1)]),
+        ("each", &[("w.cpp", &*w), ("a.cpp", &*both)], &[(WEAK, 2), (UNNAMED, 1)]),
+    ] {
+        let files = [&[MAIN], files].concat();
+        let (ran, list, text) = listed(&format!("own-{name}"), "c++17", &files);
+        let found = of_items(&list);
+        // One more reason comes of the conflict: no one calls the function that moved.
+        assert_eq!(found, of_summary(&ran), "{name}: {text}");
+        for (reason, readers) in reasons {
+            assert_eq!(found.get(reason), Some(readers), "{name}: {text}");
+        }
+        assert_eq!(of_kind(&list, "denotes_other").len(), 1, "{name}: {text}");
+        assert!(of_kind(&list, "digest_different").is_empty(), "{name}: {text}");
+        let without = format!("items without a step: {} of {}", found.len(), found.len() + 1);
+        assert!(text.lines().any(|line| line == without), "{name}: {text}");
+    }
+}
+
+/// A function of one file whose value has the length of its own name.
+fn measures(name: &str, more: u32) -> String {
+    format!("int {name}() {{ return {more} + (int)sizeof(__PRETTY_FUNCTION__); }}\n")
+}
+
+/// WP-1092 §2. Two functions of one name, each local to its file, are two causes, whether the
+/// plan moves them or has no unit for them. The identity of each is the same in another tree.
+#[test]
+fn wp1092_two_entities_of_one_name_are_two_items() {
+    let moving = |caller: &str, more| {
+        let twin = measures("twin", more);
+        format!("namespace legacy {{ static {twin}int {caller}() {{ return twin(); }} }}\n")
+    };
+    let apart = |caller: &str, more| {
+        format!(
+            "namespace legacy {{ struct T_{caller} {{}}; }}\n\
+             template<class T> static int len() {{ return (int)sizeof(__PRETTY_FUNCTION__); }}\n\
+             static int twin() {{ return {more} + len<legacy::T_{caller}>(); }}\n\
+             int {caller}() {{ return twin(); }}\n"
+        )
+    };
+    for (name, a, b, entity) in [
+        ("moving", moving("a", 0), moving("b", 7), "function `legacy::twin()`"),
+        ("apart", apart("a", 0), apart("b", 7), "function `len"),
+    ] {
+        let files = [MAIN, ("a.cpp", &a), ("b.cpp", &b)];
+        let ids = ["", "-again"].map(|tree| {
+            let (_, list, text) = listed(&format!("twins-{name}{tree}"), "c++17", &files);
+            let found = of_kind(&list, "digest_different");
+            assert_eq!((found.len(), items(&list).len()), (2, 2), "{name}: {text}");
+            for item in &found {
+                assert_eq!(get_u64(readers(item), "count"), Some(1), "{name}: {text}");
+                let said = get_str(item, "message").unwrap();
+                assert!(said.contains(&format!("first {entity}")), "{name}: {text}");
+            }
+            found.iter().map(|item| id(item).to_owned()).collect::<BTreeSet<_>>()
+        });
+        assert_eq!(ids[0].len(), 2, "{name}");
+        assert_eq!(ids[0], ids[1], "{name}");
+    }
+}
+
+/// WP-1092 §2. A function of one header is one entity in each unit that includes it, also if
+/// it is `static`.
+#[test]
+fn wp1092_one_entity_of_a_header_is_one_item() {
+    for (name, of) in [("inline", "inline"), ("static", "static")] {
+        let header = format!("namespace legacy {{ {of} {} }}\n", measures("shared_len", 0));
+        let [a, b] = ["a", "b"].map(|unit| {
+            format!("#include \"h.h\"\nint {unit}() {{ return legacy::shared_len(); }}\n")
+        });
+        let files = [MAIN, ("h.h", &header), ("a.cpp", &a), ("b.cpp", &b)];
+        let (_, list, text) = listed(&format!("header-{name}"), "c++17", &files);
+        let [item] = items(&list) else { panic!("{text}") };
+        assert_eq!(what(item)[1], "digest_different", "{text}");
+        assert_eq!(get_u64(readers(item), "count"), Some(2), "{text}");
+        assert!(get_field(item, "also_differs").is_none(), "{text}");
+    }
+}
+
+/// WP-1092 §3. Another reader of the item has a second function that differs, which the
+/// witness does not read.
+#[test]
+fn wp1092_an_item_names_what_differs_in_each_of_its_readers() {
+    let header = format!("namespace legacy {{ inline {} }}\n", measures("shared_len", 0));
+    let a = "#include \"h.h\"\nint a() { return legacy::shared_len(); }\n";
+    let b = format!(
+        "#include \"h.h\"\nnamespace legacy {{ {} }}\nint b() {{ return legacy::shared_len(); }}\n",
+        measures("other_b", 0)
+    );
+    let files = [MAIN, ("h.h", &header), ("a.cpp", a), ("b.cpp", &b)];
+    let (_, list, text) = listed("also", "c++17", &files);
+    let [item] = items(&list) else { panic!("{text}") };
+    assert_eq!(what(item)[1], "digest_different", "{text}");
+    assert_eq!(get_u64(readers(item), "count"), Some(2), "{text}");
+    assert_eq!(stays(item), ["stay legacy::shared_len()", "stay legacy::other_b()"], "{text}");
+    let lines = lines(&text, item);
+    let also: Vec<_> = lines.iter().filter(|line| line.starts_with("also differs: ")).collect();
+    assert_eq!(also, [&"also differs: function legacy::other_b()", &"also differs: 1 in all"]);
+}
+
+/// WP-1092 §2, WP-1084 §2. Two files each have a function of one name that is local to them,
+/// and a declaration of it in the destination. The front end refuses the move of each.
+#[test]
+fn wp1092_a_refused_move_in_two_files_is_two_items() {
+    let [a, b] = [("a", 3), ("b", 5)].map(|(unit, n)| {
+        format!(
+            "namespace acme {{ static int held(); }}\n\
+             namespace legacy {{ static int held() {{ return {n}; }}\n\
+             int {unit}() {{ return held(); }} }}\n"
+        )
+    });
+    let files = [MAIN, ("a.cpp", &a), ("b.cpp", &b)];
+    let (_, list, text) = listed("refused", "c++17", &files);
+    let found = of_kind(&list, "digest_unknown");
+    assert_eq!(found.len(), 2, "{text}");
+    let said = "DestinationCollision OneEntity(Function): `legacy::held()` and `acme::held()`";
+    for item in found {
+        assert!(get_str(item, "message").unwrap().contains(said), "{text}");
+        assert_eq!(get_u64(readers(item), "count"), Some(1), "{text}");
+    }
+}

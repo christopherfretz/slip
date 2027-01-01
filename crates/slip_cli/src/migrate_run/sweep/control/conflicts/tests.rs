@@ -223,6 +223,17 @@ fn with<R>(
     p: &Projection,
     test: impl FnOnce(&Judged<'_>) -> R,
 ) -> R {
+    with_judge(false, m, table, p, test)
+}
+
+/// [`with`], where the digest is the judge if `digest_judges`.
+fn with_judge<R>(
+    digest_judges: bool,
+    m: &Measured,
+    table: &Physical,
+    p: &Projection,
+    test: impl FnOnce(&Judged<'_>) -> R,
+) -> R {
     let (image, movers) = (no_edits(), BTreeSet::from([MOVER, OTHER]));
     with_basis("wp945-judged", |basis| {
         test(&Judged {
@@ -239,7 +250,7 @@ fn with<R>(
             root: Root::default(),
             accepted: false,
             for_texts: &[],
-            digest_judges: false,
+            digest_judges,
             spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
@@ -772,6 +783,49 @@ fn wp1057_a_refusal_that_names_nothing_leaves_no_place() {
     let (item, _) = of_symbols(symbols(1, true), Some(digest));
     assert_eq!((item.row.class.label(), &*item.row.kind), ("gap", "digest_unknown"));
     assert_eq!(item.row.at, None, "{item:?}");
+}
+
+/// `spec/landed/migrate/WP-1092.md` §3: an item names ten of the entities that differ in
+/// its readers beside the first, and counts all. An entity of two readers is one, two of one
+/// name in two files are two, and a row that is not known does not differ.
+#[test]
+fn wp1092_an_item_names_ten_of_what_also_differs() {
+    let row = |name: &str, file: &str, verdict| OutcomeRow {
+        file: file.into(),
+        verdict,
+        kind: RowKind::Function,
+        ..named(name, 7)
+    };
+    let differs = |name: &str, file: &str| row(name, file, RowVerdict::Different);
+    let mut m = nothing();
+    for n in 1..=4 {
+        let file = format!("/src/{n}.cpp");
+        let mut rows = vec![differs("old::shared", "/src/t.h"), differs("old::twin", &file)];
+        rows.extend((0..2).map(|i| differs(&format!("old::more_{n}{i}"), &file)));
+        rows.push(differs("old::beside", "/src/t.h"));
+        rows.push(row("old::open", &file, RowVerdict::Unknown));
+        let said =
+            OutcomeDigest { unit: UnitVerdict::Different, rows, ..OutcomeDigest::unknown("") };
+        let mut refusal = Refusal::default();
+        refusal.digest = Digested::of(&said, false).beside();
+        m.verdict.emitted.insert(reader(n), refusal);
+    }
+    let item = with_judge(true, &m, &Physical::default(), &Projection::default(), |judged| {
+        let mut rows = Vec::new();
+        judged.under_digest(&(1..=4).map(reader).collect(), &mut rows).unwrap();
+        fields(judged, rows)
+    });
+    let lines = digest::lines(&item);
+    let also: Vec<_> = lines.iter().filter_map(|l| l.strip_prefix("also differs: ")).collect();
+    // `beside`, and of each reader `twin` and two more.
+    let (Some(("13 in all", first)), 11) = (also.split_last().map(|(l, f)| (*l, f)), also.len())
+    else {
+        panic!("{lines:?}")
+    };
+    let witness = ["twin", "more_10", "more_11", "beside"];
+    assert_eq!(first[..4], witness.map(|name| format!("function old::{name}")), "{lines:?}");
+    assert_eq!(first.iter().filter(|of| **of == "function old::twin").count(), 3, "{lines:?}");
+    assert!(!lines.concat().contains("old::open"), "{lines:?}");
 }
 
 /// The symbols are in neither the id nor the evidence of an item.

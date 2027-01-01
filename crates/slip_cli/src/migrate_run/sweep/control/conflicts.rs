@@ -855,8 +855,11 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 id,
             };
             if item.digest.is_some() {
-                // One cause can have any number of entities. The item is of its witness's.
+                // One cause can have any number of entities. The item is of its witness's, and
+                // names what differs in the others (WP-1092).
                 item.rows = rows.iter().filter_map(|row| Some((row.reader?, 1))).collect();
+                let others = rows.iter().filter_map(|row| row.cause.as_ref());
+                item.subjects = others.flat_map(digest::OfDigest::movers).collect();
                 rows.truncate(1);
             }
             for row in rows {
@@ -1670,11 +1673,7 @@ impl Judged<'_> {
             }
             return;
         }
-        let place = |of: &OutcomeRow| {
-            let added = of.verdict == RowVerdict::Added;
-            let before = |lo| if added { blame::before(self.image.0, &of.file, lo) } else { lo };
-            (!of.file.is_empty()).then(|| (of.file.clone(), before(of.offset)))
-        };
+        let place = |of| self.before(of);
         for (path, lo) in said.rows.iter().filter_map(place) {
             row.subjects.extend(self.enclosing(&path, lo));
         }
@@ -1691,6 +1690,20 @@ impl Judged<'_> {
         if said.rows.is_empty() {
             row.no_digest = Some(self.root.without(&said.reason));
         }
+    }
+
+    /// The place of a row of the digest before the edits.
+    fn before(&self, of: &OutcomeRow) -> Option<(Vec<u8>, u64)> {
+        let added = of.verdict == RowVerdict::Added;
+        let before = |lo| if added { blame::before(self.image.0, &of.file, lo) } else { lo };
+        (!of.file.is_empty()).then(|| (of.file.clone(), before(of.offset)))
+    }
+
+    /// The key of an entity that no table has: of its name and its file.
+    fn keyless(&self, of: &OutcomeRow) -> Digest {
+        let mut row = Encoder::new();
+        row.str(&of.name).bytes(self.root.shown(&of.file));
+        tagged_digest("slip.control.keyless.v1", row.as_bytes())
     }
 
     /// The front end refuses the move of the source (WP-1047): the item is of the
@@ -1728,11 +1741,7 @@ impl Judged<'_> {
         let mut movers = self.enclosing(&of.file, of.offset);
         let mover = movers.pop_first().filter(|_| movers.is_empty());
         let known = mover.or_else(|| self.table.named(&of.name, &of.file));
-        let key = known.unwrap_or_else(|| {
-            let mut row = Encoder::new();
-            row.str(&of.name).bytes(self.root.shown(&of.file));
-            tagged_digest("slip.control.keyless.v1", row.as_bytes())
-        });
+        let key = known.unwrap_or_else(|| self.keyless(of));
         let told = Told {
             name: of.name.clone(),
             read_only: !self.basis.request.1.ownership.is_owned(&of.file),
@@ -2104,9 +2113,16 @@ impl Judged<'_> {
         let mut subjects: Vec<_> = item.subjects.iter().collect();
         if item.digest.is_some() {
             // The key of a file-local one depends on where the tree is.
-            subjects.sort_by_cached_key(|key| self.without_root(key));
+            subjects.sort_by_cached_key(|key| self.subject_order(item, key));
         }
         subjects.into_iter().chain(item.met.keys()).chain(around).map(side).collect()
+    }
+
+    /// In an item of the digest the subjects of the witness are first: the first step that is
+    /// proposed is of one.
+    fn subject_order(&self, item: &Item, key: &Digest) -> (bool, Digest) {
+        let of_other = item.digest.is_some() && !item.row.subjects.contains(key);
+        (of_other, self.without_root(key))
     }
 
     /// Whether an item of no reader is about a place that only readers without a verdict
@@ -2326,7 +2342,7 @@ impl Judged<'_> {
         }
         let in_order = |keys: &BTreeSet<Digest>, role: &'static str| {
             let mut keys: Vec<_> = keys.iter().copied().collect();
-            keys.sort_by_cached_key(|key| self.without_root(key));
+            keys.sort_by_cached_key(|key| self.subject_order(item, key));
             keys.into_iter().map(move |key| (key, (role, None)))
         };
         let around = in_order(&item.enclosing, "enclosing").chain(in_order(&item.near, "near"));
