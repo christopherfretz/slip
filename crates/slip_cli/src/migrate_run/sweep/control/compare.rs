@@ -104,6 +104,22 @@ impl Rows {
         self.all.insert((id.0, row.0), (reason, detail));
     }
 
+    /// Name the units that the rows are put on, with the readers of each. WP-1126: the unit
+    /// that only the notes of an error at a kept name lead to is one of them from here on.
+    fn name(&mut self, blame: &mut blame::Round) {
+        for key in blame.units.keys() {
+            let signals = blame.declarations.get(key);
+            let readers = signals.into_iter().flat_map(|signals| &signals.readers);
+            self.named.entry(*key).or_default().extend(readers);
+        }
+        for (&(reader, _), notes) in &blame.notes {
+            if let Some(key) = notes.unit {
+                blame.units.entry(key).or_insert("diagnostic");
+                self.named.entry(key).or_default().insert(reader);
+            }
+        }
+    }
+
     /// Say where this row is.
     pub fn place(&mut self, row: Digest, id: RowId) {
         self.ids.insert((id.reader.0, row.0), id);
@@ -519,17 +535,7 @@ impl Engine<'_, '_> {
         rows.near = std::mem::take(&mut judged.blame.near);
         let by_rows = report.migration_refused_by_rows();
         self.overrule_directives(round, &judged.verdict, &by_rows, &mut readers, &rows)?;
-        for key in judged.blame.units.keys() {
-            let signals = judged.blame.declarations.get(key);
-            let readers = signals.into_iter().flat_map(|signals| &signals.readers);
-            rows.named.entry(*key).or_default().extend(readers);
-        }
-        for (&(reader, _), notes) in &judged.blame.notes {
-            if let Some(key) = notes.unit {
-                judged.blame.units.entry(key).or_insert("diagnostic");
-                rows.named.entry(key).or_default().insert(reader);
-            }
-        }
+        rows.name(&mut judged.blame);
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
