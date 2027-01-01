@@ -303,12 +303,19 @@ That is as designed ([04](../docs/design/04-macros-and-configurations.md)
 "Stringised arguments"; "Open questions" below, "A stringised
 argument"): the string is a value of the program and is in its unit by
 value, so verification reports the unit that holds it as changed
-(`mismatch changed`, `pitfalls.md` rows N17 and R15), and a pasted name
-is a removed or an added entity. Slip cannot tell at this pin which uses
-of an argument feed `#` or `##` (Kiln's expansion entries record only
-the substituted ones; a question for Kiln,
-[KF3](../docs/requests/KF3-location-utilities.md) §3), so it neither
-refuses nor reports such an edit itself.
+(`mismatch changed`, `pitfalls.md` rows N17 and R15). A pasted name may be
+a removed or an added entity, or a name that the image no longer finds;
+it may as well be a local variable, a parameter or a label, and then the
+image is verified. So the paste is no ground to refuse the edit: the image
+is judged.
+
+What the preprocessor made of each copy of an argument is in Kiln's record
+(`PpRecord::fates`), so the rename says which edited argument is also
+pasted (WP-1102): a `note` report at the argument with the macro and the
+made token before and after the edit, and one at the definition of that
+macro with the operands. The same pair of notes, without an "after", tells
+of a name that is refused because `##` made it (tier 3). The rules and the
+lines are in `spec/landed/edits/WP-1102.md`.
 
 Tier 0 and tier 1 are properties of an observer, not of the bytes: the
 same bytes are an argument in an observer where the name before `(` is a
@@ -3635,8 +3642,8 @@ replacement is:
 | The same name in a friend declaration, `friend T::T();`, `friend T::~T();`, which declares nothing and whose entry has no referent | Kiln's written form of the friend (`kiln/spec/ast.md` §23) | literal, with the class as its subject |
 | A constructor or a destructor named by a typedef or an alias of the class: `using Alias::Alias;`, `p->~Alias()` | the using-declaration's qualifier; the entry of role `type` at the token | none: the alias keeps its name (`keep` when it is spelled like the old one) |
 | A dependent name in a template pattern | §9.4 | literal |
-| A name in a macro argument (tier 1). Each substitution votes | as its row | as its row |
-| A name in a macro body, pasted, or crossing (tiers 2, 3, X) | `slip_kiln::sites` | none: `refuse` |
+| A name in a macro argument (tier 1). Each substitution votes; when a copy is also pasted, `note` reports (§2.2) | as its row | as its row |
+| A name in a macro body, pasted, or crossing (tiers 2, 3, X) | `slip_kiln::sites` | none: `refuse`; of a pasted one `note` reports (§2.2) |
 | A name of a subject in a role not served for its target kind (below) | the written-reference table, every remaining role | none: `refuse(unsupported_role)` + `note` report naming the role |
 
 | An enumeration (WP-1065), wherever it is named: a type specifier, a cast, a template argument, `sizeof`, a qualifier (`E::A`), an elaborated type (`enum E x;`), `using enum E;`; its declarations, opaque ones too, are literal as in the first row | roles `type`, `nns`, `elaborated`, `redecl`, `using-decl` | spelled |
@@ -3733,7 +3740,9 @@ them. The operand of `#` is no reference either, but when it is an
 argument the parser also sees by substitution, it is edited with that
 argument (§2.2, "An argument also stringised or pasted"): after the edit
 the old name is gone from the file, so §8.4 does not list it, and
-verification reports the unit that holds the string as changed.
+verification reports the unit that holds the string as changed. An operand
+of `##` that is such an argument is edited in the same way, and a note says
+what becomes of the made token.
 
 A reference the language makes without a token (the `begin` of a
 range-based `for`, a coroutine's `await_ready`, `get` for a structured
@@ -4312,6 +4321,7 @@ refusal <cause>[ <reason>][ (the front end records no declaration holding the na
 refusal <cause>: <display of the subject> (<n> observer(s), first <main file>)
 report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <main file>)
 failed run <kind>: <message> (<n> observer(s), first <main file>)
+pasted arguments: <n> edited argument(s) are also pasted by a macro; the `report note` at each names the macro and the made token    when n > 0 and the state is `not_verified` or `incomplete` (§2.2, WP-1102)
 finding <kind> <name>: <n> observer(s), first <main file>[: <path>:<line>:<column>]
 ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; under a namespace rule only, and each makes the result not verified
 limit open_configuration at <path>:<line>:<column> in <main file>: <causes> (a group this build skips holds an inclusion; a configuration no compile command enters may read the changed entities, and this run does not check it)    verify.md §9.3, §9.4 (WP-290): section 44 without a namespace rule; changes no state, and is stored in the result (§8.5)
@@ -4379,7 +4389,8 @@ present, else the subject's `display` in `EditSet.subjects`, else the
 Of each other kind at most 200 lines are printed; a list that is cut is
 followed by `<kind>: <n> more (slip dump <file of the record>)`. The
 records hold every entry. Lines and columns are computed by the command,
-from the pre-image file, and for a `spelling` line from the post-image
+from the pre-image file (kept over the write for the files that a report
+or an instance has a place in), and for a `spelling` line from the post-image
 blob; they are not in the records. A place a report was only attached to
 (§4.5) is followed by ` (nearest place)`. A report's message and a
 declaration's reason are bytes (§4.5): they are printed with every
