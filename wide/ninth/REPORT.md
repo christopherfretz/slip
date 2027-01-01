@@ -12,3 +12,5 @@ Before the run: the cure of the front end reads `small-array-type` the same in b
 | image 1 | 30 (6,036 edits) | 30 (6,036 edits) |
 
 Minute 70 of the run: 576 of 1,242 readers judged.
+
+Minute 90 of the run: 1191 of 1,242 readers judged.
