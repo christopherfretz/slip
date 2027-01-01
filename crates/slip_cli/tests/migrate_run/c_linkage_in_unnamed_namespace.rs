@@ -12,7 +12,7 @@
 //! Every run of this module goes through [`run_with`], which has the property of the
 //! package: a program that the build before it published is published ([`BEFORE`]).
 use super::conflict_list::{items, what};
-use super::one_pass::{ONE_PASS, by_compiler};
+use super::one_pass::ONE_PASS;
 use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
@@ -549,10 +549,7 @@ fn uses_in_a_header_that_can_get_no_path_need_no_step() {
             let function = "stay legacy::proj::(anonymous namespace)::ext_count_(int)";
             let both = format!("{policy}{stay}\n{function}\n");
             let step = format!("{name}-step");
-            // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
-            let judge = by_compiler();
             let ran = run_header(&step, standard, &both, &files, DEFINITION, &[]);
-            drop(judge);
             assert_eq!(get_str(&ran.summary, "plan_state"), Some("declared_partial"), "{at}");
             ran.is_published(&at, UNITS, standard, 6);
             if name == "macro-body" {

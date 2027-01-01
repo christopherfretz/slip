@@ -2553,6 +2553,8 @@ mod block_scope_names;
 mod found_through_a_class;
 #[path = "migrate_run/judged_runs.rs"]
 mod judged_runs;
+#[path = "migrate_run/one_reader_rows.rs"]
+mod one_reader_rows;
 #[path = "migrate_run/reader_threads.rs"]
 mod reader_threads;
 #[path = "migrate_run/refused_opening_reports.rs"]
@@ -3149,3 +3151,6 @@ mod wp1077_braces_in_a_fragment;
 
 #[path = "migrate_run/wp1089_argument_held_across_readers.rs"]
 mod wp1089_argument_held_across_readers;
+
+#[path = "migrate_run/wp1091_a_list_per_judgment.rs"]
+mod wp1091_a_list_per_judgment;

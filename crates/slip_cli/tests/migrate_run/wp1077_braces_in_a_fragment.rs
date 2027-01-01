@@ -135,8 +135,8 @@ fn wp1077_calls_in_the_includer_itself_have_the_patch_they_had() {
 }
 
 /// The braces are the text of the list. No refusal fired here, and the second rule alone
-/// held the two entries: the front end was told that they stay, and it refuses a stay in
-/// an unnamed namespace (`digest_unknown`, `StayInUnnamedNamespace`).
+/// held the two entries: the front end was told that they stay, and it refused a stay in
+/// an unnamed namespace then (`digest_unknown`, `StayInUnnamedNamespace`).
 #[test]
 fn wp1077_plain_braces_in_the_list_move_with_the_includer() {
     let list = "namespace { int tea_price = prices::post(1); }\n\
@@ -288,7 +288,8 @@ fn wp1077_a_list_that_two_sources_read_differently_is_refused() {
 }
 
 /// Control. One source includes the list inside the root, and in the other its macro
-/// writes a root of its own. The list has an opening to write there, and it is refused.
+/// writes a root of its own. The list has an opening to write there, and it is refused. What stays
+/// for that is in an unnamed namespace, and the digest takes it (WP-1080).
 #[test]
 fn wp1077_a_list_that_opens_the_root_for_one_source_is_refused() {
     let b = "#include \"prices.h\"
@@ -300,11 +301,6 @@ namespace legacy { namespace shop { int of_b() { return tea_own + salt_own; } } 
     let files = [("prices.h", PRICES_H), LIST, ("b.cpp", b)];
     let found = conflicts("both", &first_of_two(3), &files, "");
     let found: Vec<_> = found.into_iter().map(|(item, _)| item).collect();
-    let unknown = format!(
-        "the outcome digest is unknown: source: the front end refuses the move of the plan: \
-         StayInUnnamedNamespace: `{TEA}`"
-    );
-    let refused = ["proof", "digest_unknown", "gap", "refused"];
     let line = |n| item(NOT_WRITTEN, ("prices.inc", n, 1), "include_split");
-    assert_eq!(found, [item(refused, ("prices.inc", 1, 1), &unknown), line(1), line(2)]);
+    assert_eq!(found, [line(1), line(2)]);
 }

@@ -7,7 +7,7 @@ use super::wp982::{Run, published, refused_beside};
 use super::*;
 
 /// Clang at C++17 and each GCC that is there at gnu++23.
-fn compilers(test: &str) -> Vec<(Compiler, &'static str)> {
+pub(super) fn compilers(test: &str) -> Vec<(Compiler, &'static str)> {
     let gccs = gccs(test).into_iter().map(|gcc| (gcc, "gnu++23"));
     std::iter::once((clang(), "c++17")).chain(gccs).collect()
 }

@@ -27,6 +27,8 @@ use super::{
     seal,
 };
 
+pub(super) mod one_reader;
+
 /// The section id (§7.1).
 const OVERLAY: u64 = 1;
 /// The head obligations (WP-385): critical, written only when not empty.
@@ -176,38 +178,53 @@ fn violation(x: &Overlay, version: u32) -> Option<(Loc, &'static str)> {
 }
 
 fn role_violation(x: &Overlay) -> Option<(Loc, &'static str)> {
-    for (i, role) in x.spelling_roles.iter().enumerate() {
+    let mut rows = RoleRows::default();
+    x.spelling_roles
+        .iter()
+        .enumerate()
+        .find_map(|(i, role)| rows.violation(x, role).map(|what| (Loc::SpellingRole(i), what)))
+}
+
+/// The rules of the rows of `spelling_roles`, row by row in their order. Of the rows before
+/// it holds the last one only, so a row need not be kept to be checked.
+#[derive(Default)]
+struct RoleRows {
+    last: Option<SpellingRole>,
+}
+
+impl RoleRows {
+    fn violation(&mut self, x: &Overlay, role: &SpellingRole) -> Option<&'static str> {
+        let last = self.last.replace(*role);
         let Some(spelling) = x.spellings.get(role.spelling as usize) else {
-            return Some((Loc::SpellingRole(i), "a role names no ordinary spelling"));
+            return Some("a role names no ordinary spelling");
         };
         if role.role == SpellingRole::DEFINITION_CANDIDATES && !role.candidate_only {
-            return Some((Loc::SpellingRole(i), "a definition set is a candidate-only obligation"));
+            return Some("a definition set is a candidate-only obligation");
         }
-        let file = &x.files[spelling.file as usize];
-        if role.pre_lo >= role.pre_hi || role.pre_hi > file.pre.size {
-            return Some((Loc::SpellingRole(i), "a role has no pre-image range"));
-        }
-        let range = (spelling.lo, spelling.hi);
-        let at = file.spans.partition_point(|s| s.pre_hi <= role.pre_lo);
-        let replaced = file.spans.get(at).is_some_and(|s| {
-            (s.pre_lo, s.pre_hi) == (role.pre_lo, role.pre_hi) && (s.post_lo, s.post_hi) == range
-        });
-        let kept = (!file.spans.is_empty() || file.pre == file.post)
-            && file.kept_post_range(role.pre_lo, role.pre_hi) == Some(range);
-        if !replaced && !kept {
-            return Some((Loc::SpellingRole(i), "a role's range does not land at its spelling"));
-        }
-        if i > 0 {
-            let prev = &x.spelling_roles[i - 1];
-            if (prev.spelling, prev.observer) >= (role.spelling, role.observer) {
-                return Some((
-                    Loc::SpellingRole(i),
-                    "roles are not strictly ascending by spelling and observer",
-                ));
+        // The readers of one place follow each other: its range is looked up once.
+        let place = |r: &SpellingRole| (r.spelling, r.pre_lo, r.pre_hi);
+        if last.as_ref().map(place) != Some(place(role)) {
+            let file = &x.files[spelling.file as usize];
+            if role.pre_lo >= role.pre_hi || role.pre_hi > file.pre.size {
+                return Some("a role has no pre-image range");
+            }
+            let range = (spelling.lo, spelling.hi);
+            let at = file.spans.partition_point(|s| s.pre_hi <= role.pre_lo);
+            let replaced = file.spans.get(at).is_some_and(|s| {
+                (s.pre_lo, s.pre_hi) == (role.pre_lo, role.pre_hi)
+                    && (s.post_lo, s.post_hi) == range
+            });
+            let kept = (!file.spans.is_empty() || file.pre == file.post)
+                && file.kept_post_range(role.pre_lo, role.pre_hi) == Some(range);
+            if !replaced && !kept {
+                return Some("a role's range does not land at its spelling");
             }
         }
+        if last.is_some_and(|l| (l.spelling, l.observer) >= (role.spelling, role.observer)) {
+            return Some("roles are not strictly ascending by spelling and observer");
+        }
+        None
     }
-    None
 }
 
 pub(super) fn check(x: &Overlay) -> std::result::Result<(), (String, &'static str)> {
@@ -279,18 +296,46 @@ fn dec_content(d: &mut Decoder<'_>) -> Result<Content> {
     Ok(Content { size: d.uv()?, content: d.digest()? })
 }
 
-/// The overlay, its unknown ignorable sections, its content id, and its container version.
-pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest, u32)> {
-    let opened =
-        open(bytes, Overlay::KIND, Overlay::VERSION, [OVERLAY, HEADS, RESIDUE, SPELLING_ROLES])?;
-    let version = opened.version;
-    let [section, heads_section, residue_section, roles_section] = opened.sections;
-    let mut d = super::required(section, opened.end, "overlay has no overlay section")?;
+/// Where each part of a file is, for the errors.
+#[derive(Default)]
+struct Offsets {
+    files_at: usize,
+    files: Vec<usize>,
+    spans: Vec<Vec<usize>>,
+    spellings: Vec<usize>,
+    heads_at: usize,
+    heads: Vec<usize>,
+    members: Vec<Vec<usize>>,
+    residue: Vec<usize>,
+    roles: Vec<usize>,
+}
+
+impl Offsets {
+    fn of(&self, at: Loc) -> usize {
+        match at {
+            Loc::Files => self.files_at,
+            Loc::File(i) => self.files[i],
+            Loc::Span(i, j) => self.spans[i][j],
+            Loc::Spelling(i) => self.spellings[i],
+            Loc::Head(i) => self.heads.get(i).copied().unwrap_or(self.heads_at),
+            Loc::Member(i, j) => self.members[i][j],
+            Loc::Residue(i) => self.residue[i],
+            Loc::SpellingRole(i) => self.roles[i],
+        }
+    }
+}
+
+/// Everything but the roles, from the sections `OVERLAY`, `HEADS` and `RESIDUE`. The rules
+/// of [`violation`] are not checked yet.
+fn decode_parts(
+    version: u32,
+    end: usize,
+    [section, heads_section, residue_section]: [Option<Decoder<'_>>; 3],
+) -> Result<(Overlay, Offsets)> {
+    let mut d = super::required(section, end, "overlay has no overlay section")?;
     let edits = d.digest()?;
-    let files_at = d.offset();
-    let mut file_offsets = Vec::new();
-    let mut span_offsets: Vec<Vec<usize>> = Vec::new();
-    let files = dec_list(&mut d, Some(&mut file_offsets), |d| {
+    let mut at = Offsets { files_at: d.offset(), heads_at: end, ..Offsets::default() };
+    let files = dec_list(&mut d, Some(&mut at.files), |d| {
         let path = d.bytes()?.to_vec();
         let pre = dec_content(d)?;
         let post = dec_content(d)?;
@@ -307,73 +352,67 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>,
         } else {
             Vec::new()
         };
-        span_offsets.push(s_offs);
+        at.spans.push(s_offs);
         Ok(OverlayFile { path, pre, post, spans })
     })?;
-    let mut spelling_offsets = Vec::new();
-    let spellings = dec_list(&mut d, Some(&mut spelling_offsets), |d| {
+    let spellings = dec_list(&mut d, Some(&mut at.spellings), |d| {
         Ok(Obligation { file: d.uv()?, lo: d.uv()?, hi: d.uv()?, key: d.digest()? })
     })?;
     d.finish()?;
-    let mut head_offsets = Vec::new();
-    let mut member_offsets: Vec<Vec<usize>> = Vec::new();
-    let mut heads_at = opened.end;
     let heads = match heads_section {
         None => Vec::new(),
         Some(mut d) => {
-            heads_at = d.offset();
-            let heads = dec_list(&mut d, Some(&mut head_offsets), |d| {
+            at.heads_at = d.offset();
+            let heads = dec_list(&mut d, Some(&mut at.heads), |d| {
                 let (file, hi) = (d.uv()?, d.uv()?);
                 let mut m_offs = Vec::new();
                 let members = dec_list(d, Some(&mut m_offs), |d| {
                     Ok(HeadMember { ident: d.bytes()?.to_vec(), key: d.digest()? })
                 })?;
-                member_offsets.push(m_offs);
+                at.members.push(m_offs);
                 Ok(HeadObligation { file, hi, members })
             })?;
             d.finish()?;
             if heads.is_empty() {
-                return Err(malformed(heads_at, "a heads section has no head obligation"));
+                return Err(malformed(at.heads_at, "a heads section has no head obligation"));
             }
             heads
         }
     };
-    let mut residue_offsets = Vec::new();
-    let residue = residue::decode(residue_section, &mut residue_offsets)?;
-    let mut role_offsets = Vec::new();
-    let spelling_roles = if let Some(mut d) = roles_section {
+    let residue = residue::decode(residue_section, &mut at.residue)?;
+    Ok((Overlay { edits, files, spellings, heads, spelling_roles: Vec::new(), residue }, at))
+}
+
+fn dec_role(d: &mut Decoder<'_>) -> Result<SpellingRole> {
+    Ok(SpellingRole {
+        spelling: d.uv()?,
+        observer: d.digest()?,
+        role: d.u8()?,
+        pre_lo: d.uv()?,
+        pre_hi: d.uv()?,
+        candidate_only: d.bool()?,
+    })
+}
+
+const NO_ROLE: &str = "a spelling_roles section has no role";
+
+/// The overlay, its unknown ignorable sections, its content id, and its container version.
+pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest, u32)> {
+    let opened =
+        open(bytes, Overlay::KIND, Overlay::VERSION, [OVERLAY, HEADS, RESIDUE, SPELLING_ROLES])?;
+    let version = opened.version;
+    let [section, heads, residue, roles] = opened.sections;
+    let (mut x, mut at) = decode_parts(version, opened.end, [section, heads, residue])?;
+    if let Some(mut d) = roles {
         let start = d.offset();
-        let roles = dec_list(&mut d, Some(&mut role_offsets), |d| {
-            Ok(SpellingRole {
-                spelling: d.uv()?,
-                observer: d.digest()?,
-                role: d.u8()?,
-                pre_lo: d.uv()?,
-                pre_hi: d.uv()?,
-                candidate_only: d.bool()?,
-            })
-        })?;
+        x.spelling_roles = dec_list(&mut d, Some(&mut at.roles), dec_role)?;
         d.finish()?;
-        if roles.is_empty() {
-            return Err(malformed(start, "a spelling_roles section has no role"));
+        if x.spelling_roles.is_empty() {
+            return Err(malformed(start, NO_ROLE));
         }
-        roles
-    } else {
-        Vec::new()
-    };
-    let x = Overlay { edits, files, spellings, heads, spelling_roles, residue };
+    }
     if let Some((l, what)) = violation(&x, version) {
-        let at = match l {
-            Loc::Files => files_at,
-            Loc::File(i) => file_offsets[i],
-            Loc::Span(i, j) => span_offsets[i][j],
-            Loc::Spelling(i) => spelling_offsets[i],
-            Loc::Head(i) => head_offsets.get(i).copied().unwrap_or(heads_at),
-            Loc::Member(i, j) => member_offsets[i][j],
-            Loc::Residue(i) => residue_offsets[i],
-            Loc::SpellingRole(i) => role_offsets[i],
-        };
-        return Err(malformed(at, what));
+        return Err(malformed(at.of(l), what));
     }
     Ok((x, opened.extras, opened.content_id, version))
 }

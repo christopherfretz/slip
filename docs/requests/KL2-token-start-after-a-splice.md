@@ -2,6 +2,8 @@
 
 - Filed by: WP-1073
 - Read at Kiln `546ef857edc1` (Slip's pin)
+- **Answered** by Kiln WP-6991, in the second of the two ways below; in Slip's pin since WP-1078. The text below is as
+  it was filed.
 - Kiln locations: `kiln_pp/src/record/written.rs`, `PpRecord::written_range` (`written_body`,
   `written_file`); the token's start comes from `kiln_lex/src/token.rs`, `Token::span`
 

@@ -2919,3 +2919,32 @@ fn wp373_splice_keeps_tokens_is_the_lexers() {
         assert!(tokens.splice_keeps_tokens(file, lo, hi, b"1"));
     });
 }
+
+/// `spec/landed/migrate/WP-1073.md` §1 (WP-1078): a written range starts at the first byte of a
+/// name that follows a line splice, and the splice, which is in the token's span, stays in the
+/// file. The token before the name is still its neighbour: a rooted name joins a `:` before the
+/// splice.
+#[test]
+fn wp1078_splice_keeps_tokens_from_the_first_byte_after_line_splices() {
+    let src = "namespace n { int f(); }\n\
+               int g(bool c) { return \\\nn::f() + (c?0:\\\n\\\nn::f()) + (c? n::f()\\\n:0); }\n";
+    unit(src, &[], |u| {
+        let tokens = u.p.unit().tokens();
+        let at = |text: &str, n: usize| {
+            let ranges = u.toks.iter().filter_map(|t| file_range_or_why_in(&tokens, t.span).ok());
+            let mut of_text =
+                ranges.filter(|r| &u.sm().text(r.file)[r.lo as usize..r.hi as usize] == text);
+            of_text.nth(n).map(|r| (r.file, r.lo, r.hi)).unwrap()
+        };
+        let (file, lo, hi) = at("n", 1);
+        assert!(tokens.splice_keeps_tokens(file, lo, hi, b"::acme"), "after `return`");
+        assert!(tokens.splice_keeps_tokens(file, lo, hi, b"acme"));
+        let (file, lo, hi) = at("n", 2);
+        assert!(!tokens.splice_keeps_tokens(file, lo, hi, b"::acme"), "`:`, splices, `::acme`");
+        assert!(tokens.splice_keeps_tokens(file, lo, hi, b"acme"));
+        // The other end: the splice after the text is before the next token.
+        let (file, lo, hi) = at(")", 5);
+        assert!(tokens.splice_keeps_tokens(file, lo, hi, b")"));
+        assert!(!tokens.splice_keeps_tokens(file, lo, hi, b"):"), "`:`, a splice, `:`");
+    });
+}

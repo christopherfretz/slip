@@ -4,7 +4,7 @@
 use super::*;
 
 /// The one pass whose images the compiler of each command judges, not the outcome
-/// digest: the digest decides nothing while a unit stays in an unnamed namespace.
+/// digest: the digest does not cover a changed order of declarations.
 const COMPILED: [&str; 1] = ["--judged-control"];
 
 /// The options `pass` with `policy`, written in `root`.
