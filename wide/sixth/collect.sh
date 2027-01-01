@@ -3,7 +3,7 @@
 #
 # Every table of the report from a finished or stopped run, into DIR. Reads only OUT. The parts are independent,
 # so they run side by side; each may fail (a stopped run has no list) and then says so in its own `.err` file.
-# DIRECTIVES: the built reader of the directive records (wide/fifth/reach/directives.rs).
+# DIRECTIVES: the built reader of the directive records (reach/directives.rs).
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 w="$here/.."
@@ -23,7 +23,7 @@ part behind.md python3 -I "$w/fifth/behind.py" "$OUT" "$ROOT" "$S" &
 part sixth.md python3 -I "$here/sixth.py" "$OUT" "$ROOT" "$S" &
 if [ -n "$R" ]; then
   find "$OUT/store/blobs" -type f | "$R" > "$OUT/directive-records.tsv"
-  part directives.md python3 -I "$w/fifth/reach/reach.py" "$OUT" "$ROOT" "$S" "$OUT/directive-records.tsv" &
+  part directives.md python3 -I "$here/reach/reach.py" "$OUT" "$ROOT" "$S" "$OUT/directive-records.tsv" &
 fi
 wait
 cp "$OUT/counts.txt" "$OUT/result.txt" "$D/" 2>/dev/null
