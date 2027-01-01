@@ -397,6 +397,9 @@ int main() { return old::f() - 2; }
             rows(item, "tried").iter().map(|t| get_str(t, "spelling").unwrap()).collect();
         assert_eq!(tried, ["pick", "::pick"], "{item:?}");
         ran.has_none_left(&list);
+        // No spelling is left, so the list does not ask for more judgments.
+        let why = get_str(&list, "why_stopped").unwrap();
+        assert!(why.starts_with("each spelling that the search has"), "{rounds}: {why}");
     }
 }
 
