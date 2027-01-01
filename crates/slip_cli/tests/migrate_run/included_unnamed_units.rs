@@ -291,3 +291,21 @@ fn program_with_no_included_unnamed_unit_keeps_its_patch() {
         }
     }
 }
+
+/// Two macros write the braces of a namespace that moves whole, inside an opening of the
+/// file (`spec/migrate.md` §4.3). Only the opening around it has the old name, so the
+/// macros keep their text and hold nothing (`macro_body`).
+#[test]
+fn braces_that_macros_write_inside_an_opening_hold_nothing() {
+    let main = "#define OPEN namespace a {\n#define CLOSE }\nnamespace legacy {\nOPEN\n\
+                int one() { return 1; }\nCLOSE\n}\n\
+                int main() { return legacy::a::one() - 1; }\n";
+    let root = test_root("included-unnamed-macro-braces");
+    let options = (&["--judged-control", "--outcome-digest", "only"][..], "c++23");
+    let (code, said, summary) = run_to_end(&root, "3", main, "", &[], options, |_| ());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let ran = Ran { root, code, said, summary, patch };
+    assert_eq!(ran.kept(), [], "{}", ran.said);
+    assert_eq!(ran.patch, moved_whole(main));
+    ran.is_published("macro braces", &["m.cpp"], "c++23");
+}
