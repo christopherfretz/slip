@@ -22,9 +22,11 @@ for r, m, p in errors:
 rows = sorted(by.items(), key=lambda x: (-len(x[1]), str(x[0])))
 print('images that do not parse: %d, with a first error %d; different (text, place): %d, shown %d\n' % (
     len(bad), len({r for r, _, _ in errors}), len(rows), min(most, len(rows))))
-print('| Images | First error | Source line | Image line | The source says | The image says | Some of the images |\n|---|---|---|---|---|---|---|')
+print('| Images | First error | Source line | Image line | The source says | The image says | Some of the images | Class |\n|---|---|---|---|---|---|---|---|')
+# (a) a name clash of the move; (b) the tool kept or wrote a wrong text; `?`: read it by hand (so are trial/first-errors.md's)
+sort = lambda m: '(b)' if 'expected namespace name' in m or "'clang'" in m else '(a)' if 'is ambiguous' in m else '?'  # noqa: E731
 for (m, p), v in rows[:most]:
     k = seen_line.get(p) if p else None
-    print('| %d | %s | %s | %s | %s | %s | %s |' % (
+    print('| %d | %s | %s | %s | %s | %s | %s | %s |' % (
         len(v), cell(m)[:300], '`%s:%d`' % (short(p[0]), p[1]) if p else '-', k[0] if k else '-',
-        '`%s`' % cell(row(*p)) if p else '-', '`%s`' % cell(k[1]) if k else '-', ', '.join('`%s`' % x for x in sorted(v)[:3])))
+        '`%s`' % cell(row(*p)) if p else '-', '`%s`' % cell(k[1]) if k else '-', ', '.join('`%s`' % x for x in sorted(v)[:3]), sort(m)))

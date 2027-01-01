@@ -56,7 +56,7 @@ for o in (x.strip() for x in open(out + '/owned.txt') if x.strip()):
     else:
         owned.add(o)
 owned = sorted(owned)
-tally, kept = collections.Counter(), []
+tally, kept, fresh = collections.Counter(), [], []
 for o in owned:
     f = o if o.startswith('/') else root + '/' + o
     a = [(m.start(), bool(m[1])) for m in rx.finditer(body(f))]
@@ -68,13 +68,16 @@ for o in owned:
         b = [deep for _, deep in a]
     for deep in (False, True):
         n, k = sum(d == deep for _, d in a), sum(d == deep for d in b)
-        tally[deep, 'kept'] += k
-        tally[deep, 'retargeted'] += n - k
+        tally[deep, 'kept'] += min(n, k)
+        tally[deep, 'retargeted'] += n - min(n, k)
+        if k > n:  # `using namespace inner;` of the source, written from the root in the image
+            fresh.append(short(f))
         if k and not deep:
             kept.append((short(f), k, f in image))
 print('owned files %d, files in the image\'s overlay %d\n\n| The directive names | Retargeted | Kept |\n|---|---|---|' % (len(owned), len(image)))
 for deep, t in ((False, '`clang` itself'), (True, 'a namespace in `clang`')):
     print('| %s | %d | %d |' % (t, tally[deep, 'retargeted'], tally[deep, 'kept']))
+print('\nfiles where the image writes one that the source has not: %s' % (', '.join('`%s`' % x for x in fresh) or 'none'))
 print('\nfiles that keep `using namespace clang;`: %d, of them with no edit at all %d' % (len(kept), sum(not e for _, _, e in kept)))
 for f, k, e in kept[:60]:
     print('- `%s`: %d%s' % (f, k, '' if e else ' (the file has no edit)'))

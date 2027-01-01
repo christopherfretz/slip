@@ -17,7 +17,9 @@ owned files 2407, files in the image's overlay 2207
 | The directive names | Retargeted | Kept |
 |---|---|---|
 | `clang` itself | 268 | 663 |
-| a namespace in `clang` | 333 | 8 |
+| a namespace in `clang` | 335 | 6 |
+
+files where the image writes one that the source has not: `src/clang/lib/StaticAnalyzer/Checkers/RetainCountChecker/RetainCountChecker.cpp`, `src/clang/lib/StaticAnalyzer/Checkers/RetainCountChecker/RetainCountDiagnostics.cpp`
 
 files that keep `using namespace clang;`: 663, of them with no edit at all 3
 - `build/tools/clang/lib/Sema/OpenCLBuiltins.inc`: 1
