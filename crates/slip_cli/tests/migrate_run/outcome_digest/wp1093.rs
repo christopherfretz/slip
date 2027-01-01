@@ -17,8 +17,8 @@ fn equal(tag: &str, main: &str, image: &str, test: &str) {
         assert_eq!(ended.table("accepted", "equal"), 1, "{at}");
         assert_eq!(ended.count("decided_by_digest"), Some(1), "{at}");
         assert!(ended.reasons().is_empty(), "{at}");
-        let text = fs::read_to_string(ended.ran.root.join("image/m.cpp")).unwrap();
-        assert_eq!(text, image, "{at}");
+        let written = fs::read_to_string(ended.ran.root.join("image/m.cpp")).unwrap();
+        assert_eq!(written, image, "{at}");
     }
 }
 
