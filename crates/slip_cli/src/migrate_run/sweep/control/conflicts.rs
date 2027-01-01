@@ -2355,6 +2355,33 @@ impl Judged<'_> {
         vec![("holders", json_u64(holders.len() as u64)), ("held_by", Value::Array(first))]
     }
 
+    /// The readers of an item, with what each says where the item is of many errors.
+    fn readers_of(&self, item: &Item, name: &dyn Fn(&Digest) -> String) -> Value {
+        if let Some(open) = &item.row.open {
+            return self.read_by(open);
+        }
+        let mut named: Vec<_> = item.readers.iter().map(|id| (name(id), *id)).collect();
+        named.sort();
+        named.truncate(NAMED);
+        let witness = item.witness.as_ref().map(name);
+        let first = named.iter().map(|(main, _)| Value::Str(main.clone())).collect();
+        let mut readers = vec![
+            ("count", json_u64(item.readers.len() as u64)),
+            ("first", Value::Array(first)),
+            ("witness", or_null(witness.as_deref())),
+        ];
+        if !item.said.is_empty() {
+            let more = item.witness.filter(|id| named.iter().all(|(_, other)| other != id));
+            named.extend(more.map(|id| (name(&id), id)));
+            let said = named.into_iter().map(|(main, id)| {
+                let line = item.said.get(&id).map(String::as_str);
+                json_obj(vec![("reader", Value::Str(main)), ("first_error", or_null(line))])
+            });
+            readers.push(("named", Value::Array(said.collect())));
+        }
+        json_obj(readers)
+    }
+
     /// The item, and what can be done about it.
     fn item(
         &self,
@@ -2367,26 +2394,7 @@ impl Judged<'_> {
         let at = place(item.row.at.as_ref(), item.row.image.as_ref(), &self.root, texts);
         let declared = item.row.declared.as_ref();
         let declared = declared.map(|at| place(Some(at), None, &self.root, texts));
-        let mut named: Vec<_> = item.readers.iter().map(|id| (name(id), *id)).collect();
-        named.sort();
-        named.truncate(NAMED);
         let witness = item.witness.as_ref().map(name);
-        let first = named.iter().map(|(main, _)| Value::Str(main.clone())).collect();
-        let mut readers = vec![
-            ("count", json_u64(item.readers.len() as u64)),
-            ("first", Value::Array(first)),
-            ("witness", or_null(witness.as_deref())),
-        ];
-        let bucket = !item.said.is_empty();
-        if bucket {
-            let more = item.witness.filter(|id| named.iter().all(|(_, other)| other != id));
-            named.extend(more.map(|id| (name(&id), id)));
-            let said = named.into_iter().map(|(main, id)| {
-                let line = item.said.get(&id).map(String::as_str);
-                json_obj(vec![("reader", Value::Str(main)), ("first_error", or_null(line))])
-            });
-            readers.push(("named", Value::Array(said.collect())));
-        }
         let in_order = |keys: &BTreeSet<Digest>, role: &'static str| {
             let mut keys: Vec<_> = keys.iter().copied().collect();
             keys.sort_by_cached_key(|key| self.subject_order(item, key));
@@ -2434,10 +2442,7 @@ impl Judged<'_> {
         let tried = tried.into_iter().map(|(text, by)| by.json(text, name));
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
-            (
-                "readers",
-                item.row.open.as_ref().map_or_else(|| json_obj(readers), |o| self.read_by(o)),
-            ),
+            ("readers", self.readers_of(item, name)),
         ]);
         let uncertified = item.witness.and_then(|id| left_out.rows.get(&id));
         fields.extend(uncertified.map(|n| ("equal_uncertified_rows", json_u64(*n))));
@@ -2450,10 +2455,10 @@ impl Judged<'_> {
         fields.extend(self.uses(item, texts));
         fields.extend(held);
         fields.extend(item.row.symbol_fields());
-        fields.push(if bucket {
-            ("causes", Value::Str(NOT_APART.into()))
-        } else {
+        fields.push(if item.said.is_empty() {
             ("message", Value::Str(item.row.message.clone()))
+        } else {
+            ("causes", Value::Str(NOT_APART.into()))
         });
         fields.extend(item.digest.iter().flat_map(|of| of.fields(&self.root, texts)));
         fields.extend(item.unchecked(unchecked));

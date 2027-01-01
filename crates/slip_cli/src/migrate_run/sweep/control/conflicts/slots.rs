@@ -87,7 +87,8 @@ impl Judged<'_> {
                 of.entry(key).or_insert_with(|| (*answer, Vec::new())).1.push(site.clone());
             }
         }
-        let row = |((path, word), (answer, at)): ((&[u8], &str), (SiteAnswer, Vec<Site>))| {
+        let mut rows = Vec::new();
+        for ((path, word), (answer, at)) in of {
             let mut row = Row::new(None, Class::Proof, SLOT);
             row.at = at.first().map(|site| self.at(path, coordinates(site).1));
             row.message = says(answer).into();
@@ -99,9 +100,9 @@ impl Judged<'_> {
             }
             row.evidence = evidence.into_bytes();
             row.open = Some(Places { file: self.root.shown(path).to_vec(), answer, at });
-            row
-        };
-        of.into_iter().map(row).collect()
+            rows.push(row);
+        }
+        rows
     }
 
     /// The readers of the places, in place of the readers that an item refuses.

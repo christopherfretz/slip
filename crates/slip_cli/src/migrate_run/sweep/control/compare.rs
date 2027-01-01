@@ -517,8 +517,7 @@ impl Engine<'_, '_> {
         };
         let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared, verdict);
         let (mut requests, mut rows) = (Requests::new(), Rows::default());
-        let held_back_by = &judged.verdict.held_back_by;
-        self.driver.record(overlay_id, judged.publishes(), held_back_by);
+        self.driver.record(overlay_id, judged.publishes(), &judged.verdict.held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
         let (refused, unverifiable) =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
