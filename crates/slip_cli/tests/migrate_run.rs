@@ -98,6 +98,7 @@ fn run_slip_once(
     }
     // So is the cross-check of WP-1004.
     cmd.env_remove("SLIP_S2_LINKAGE_CHECK");
+    without_a_verdict::given(&mut cmd);
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
     }
@@ -596,6 +597,7 @@ fn migrate_run_with_two_rejected_units_of_six_publishes_nothing() {
         causes,
         [
             "Changed verify_rejected_tu.cpp:2",
+            "digest_different verify_rejected_tu.cpp:2",
             "parse_expected_semi_toplevel dep/clang-rejected-impl.h:1"
         ]
     );
@@ -2037,7 +2039,9 @@ fn wp343_refused(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> Vec<String>
 
 /// The run with `--rounds-dir <root>/rounds` ended with `conflicts` and wrote no
 /// image. Each cause of its list as `kind file:line`, sorted
-/// (`spec/landed/migrate/WP-942.md` §2, `spec/landed/migrate/WP-945.md` §3).
+/// (`spec/landed/migrate/WP-942.md` §2, `spec/landed/migrate/WP-945.md` §3). What the
+/// records find in a reader of an item of the digest is in that item, and is here after it
+/// (`spec/landed/migrate/WP-1084.md` §1).
 fn causes_of(root: &Path, (code, said): &(i32, String)) -> Vec<String> {
     let read = |path: &str| json::parse(&fs::read(root.join(path)).expect(said)).unwrap();
     let summary = read("summary.json");
@@ -2050,7 +2054,9 @@ fn causes_of(root: &Path, (code, said): &(i32, String)) -> Vec<String> {
     let list = read("rounds/conflicts.json");
     let items = get_field(&list, "items").and_then(Value::as_array).unwrap().iter();
     let mut causes: Vec<_> = items
+        .flat_map(|item| [std::slice::from_ref(item), records_in(item)].concat())
         .map(|item| {
+            let item = &item;
             let kind = get_str(item, "kind").unwrap();
             let place = get_field(item, "place").unwrap();
             let Some(file) = get_str(place, "file") else { return kind.to_owned() };
@@ -2062,6 +2068,14 @@ fn causes_of(root: &Path, (code, said): &(i32, String)) -> Vec<String> {
     causes.sort_unstable();
     assert!(!causes.is_empty(), "{list:?}");
     causes
+}
+
+/// What an item of the digest has of verify's records: all of it, with kinds and places.
+fn records_in(item: &Value) -> &[Value] {
+    let Some(records) = get_field(item, "records") else { return &[] };
+    let first = get_field(records, "first").and_then(Value::as_array).unwrap();
+    assert_eq!(get_u64(records, "count"), Some(first.len() as u64), "{item:?}");
+    first
 }
 
 /// [`wp343_run_in`] at the C++ standard `standard`.
@@ -2539,6 +2553,8 @@ mod block_scope_names;
 mod found_through_a_class;
 #[path = "migrate_run/judged_runs.rs"]
 mod judged_runs;
+#[path = "migrate_run/one_reader_rows.rs"]
+mod one_reader_rows;
 #[path = "migrate_run/reader_threads.rs"]
 mod reader_threads;
 #[path = "migrate_run/refused_opening_reports.rs"]
@@ -3058,6 +3074,8 @@ mod included_unnamed_units;
 mod item_symbols;
 #[path = "migrate_run/list_equal_rows.rs"]
 mod list_equal_rows;
+#[path = "migrate_run/list_under_the_digest.rs"]
+mod list_under_the_digest;
 #[path = "migrate_run/long_note_name.rs"]
 mod long_note_name;
 #[path = "migrate_run/look_past.rs"]
@@ -3094,6 +3112,8 @@ mod static_init_5584;
 mod static_texts_5584;
 #[path = "migrate_run/stay_list_questions.rs"]
 mod stay_list_questions;
+#[path = "migrate_run/stay_spreads.rs"]
+mod stay_spreads;
 #[path = "migrate_run/steps_file.rs"]
 mod steps_file;
 #[path = "migrate_run/tried_candidates.rs"]
@@ -3107,6 +3127,8 @@ mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
 
+#[path = "migrate_run/without_a_verdict.rs"]
+mod without_a_verdict;
 #[path = "migrate_run/wp989_literal_then_macro.rs"]
 mod wp989_literal_then_macro;
 #[path = "migrate_run/written_stays.rs"]
@@ -3117,5 +3139,24 @@ mod wp1054_opening_with_a_list;
 
 #[path = "migrate_run/wp1073_name_after_a_line_splice.rs"]
 mod wp1073_name_after_a_line_splice;
+
+#[path = "migrate_run/wp1074_directive_not_pinned.rs"]
+mod wp1074_directive_not_pinned;
+
+#[path = "migrate_run/wp1075_two_stay_seeds.rs"]
+mod wp1075_two_stay_seeds;
+
 #[path = "migrate_run/wp1076_block_directive.rs"]
 mod wp1076_block_directive;
+
+#[path = "migrate_run/wp1077_braces_in_a_fragment.rs"]
+mod wp1077_braces_in_a_fragment;
+
+#[path = "migrate_run/wp1088_directive_under_the_judge.rs"]
+mod wp1088_directive_under_the_judge;
+
+#[path = "migrate_run/wp1089_argument_held_across_readers.rs"]
+mod wp1089_argument_held_across_readers;
+
+#[path = "migrate_run/wp1091_a_list_per_judgment.rs"]
+mod wp1091_a_list_per_judgment;

@@ -425,18 +425,13 @@ fn wp571_no_image_splits_an_entity() {
     });
 }
 
-/// The opening around the definition cannot be written, for a directive or
-/// a macro body beside it. With ladders its refusal pins nothing and the
+/// The opening around the definition cannot be written, for a macro body beside
+/// it. With ladders its refusal pins nothing and the
 /// site has no candidate, but the declaration's opening is still written.
 #[test]
 fn wp571_a_refused_opening_keeps_the_declaration() {
     refused_openings_of_a_definition(|name, main, extra, policy| {
-        let stayed = match name {
-            "between" => 3,
-            "not-called" => 1,
-            _ => 2,
-        };
-        let end = (&[][..], [0, stayed], 0);
+        let end = (&[][..], [0, 2], 0);
         with_one_pass(
             &format!("wp571-refused-{name}"),
             main,
@@ -458,51 +453,60 @@ fn wp571_a_refused_opening_keeps_the_declaration_with_two_passes() {
 }
 
 fn refused_openings_of_a_definition(check: impl Fn(&str, &str, &[(&str, &str)], &str)) {
+    let body = "#define TWO int st() { return 0; } int user() { return 1; }\n\
+                namespace legacy { TWO }\n";
+    let declare = "namespace legacy { int user(); }\n";
+    let programs = [
+        ("body", format!("{declare}int main() {{ return legacy::user() - 1; }}\n")),
+        // The split image links, so nothing but the namespaces shows it.
+        ("not-called", format!("{declare}int main() {{ return 0; }}\n")),
+    ];
+    for (name, main) in programs {
+        check(name, &main, &[("b.cpp", body)], "stay legacy::st\n");
+    }
+}
+
+/// A directive beside the definition refuses no opening (WP-1074): the definition
+/// moves with its declaration, and the call finds `ext::k` as before.
+#[test]
+fn wp571_a_directive_beside_a_definition_moves_with_it() {
     let ext = "namespace ext { inline int k(long) { return 1; } }";
     let around = format!("{ext} inline int k(...) {{ return 2; }}\n");
     let include = "#include \"h1.h\"\n";
     let declare = "namespace legacy { int user(); }\n";
-    let call = "int main() { return legacy::user() - 1; }\n";
-    let with_f =
-        format!("{include}namespace legacy {{ int f() {{ return 0; }} }}\n{declare}{call}");
-    let called = format!("{declare}{call}");
+    let with_f = format!(
+        "{include}namespace legacy {{ int f() {{ return 0; }} }}\n{declare}\
+         int main() {{ return legacy::user() - 1; }}\n"
+    );
     let define = "using namespace ext; int user() { return k(0); }";
     let header = Some(("h1.h", around.as_str()));
     let programs = [
-        (
-            "between",
-            with_f.clone(),
-            format!("{include}namespace legacy {{ int g() {{ return 0; }} {define} }}\n"),
-            header,
-            "stay legacy::f\n",
-        ),
-        (
-            "first",
-            with_f,
-            format!("{include}namespace legacy {{ {define} }}\n"),
-            header,
-            "stay legacy::f\n",
-        ),
-        // The split image links, so nothing but the namespaces shows it.
-        (
-            "not-called",
-            format!("{declare}int main() {{ return 0; }}\n"),
-            format!("{ext}\nnamespace legacy {{ {define} }}\n"),
-            None,
-            "",
-        ),
-        (
-            "body",
-            called,
-            "#define TWO int st() { return 0; } int user() { return 1; }\nnamespace legacy { TWO }\n"
-                .to_owned(),
-            None,
-            "stay legacy::st\n",
-        ),
+        ("between", with_f.clone(), include, "int g() { return 0; } ", header, "stay legacy::f\n"),
+        ("first", with_f, include, "", header, "stay legacy::f\n"),
+        ("not-called", format!("{declare}int main() {{ return 0; }}\n"), "", "", None, ""),
     ];
-    for (name, main, other, header, policy) in programs {
+    for (name, main, include, before, header, policy) in programs {
+        let top = if header.is_some() { include.to_owned() } else { format!("{ext}\n") };
+        let other = format!("{top}namespace legacy {{ {before}{define} }}\n");
         let extra: Vec<_> = [("b.cpp", other.as_str())].into_iter().chain(header).collect();
-        check(name, &main, &extra, policy);
+        for (mode, options) in
+            [("judged", &["--judged-control"][..]), ("ladders", LADDERS), ("two-passes", REPAIR)]
+        {
+            for standard in ["c++17", "c++20", "c++23"] {
+                let tag = format!("wp571-directive-{name}-{mode}-{standard}");
+                let run = migrate_at(standard, &tag, &main, &extra, policy, options, None);
+                assert_eq!((run.stop(), run.code), ("refusal_free", 0), "{tag}: {:?}", run.summary);
+                for line in [
+                    "+namespace acme { int user(); }\n".to_owned(),
+                    format!("+namespace acme {{ {before}{define} }}\n"),
+                ] {
+                    assert!(run.patch.contains(&line), "{tag}: {line}{}", run.patch);
+                }
+                assert!(rows(&run.summary, "refutations").is_empty(), "{tag}: {:?}", run.summary);
+                let stayers = usize::from(!policy.is_empty());
+                assert_eq!(run.side("stayers").len(), stayers, "{tag}: {:?}", run.summary);
+            }
+        }
     }
 }
 

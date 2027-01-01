@@ -42,6 +42,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::linkage::LanguageLinkage;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink,
     QualStep, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole,
@@ -1213,6 +1214,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             })
             .map_err(fail)?
         };
+        let outcome = self.kept_where_it_declares(outcome, terminal, cx);
         // WP-343: a kept directive's target that lost its nominee respells.
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = outcome.proposal;
@@ -1259,6 +1261,38 @@ impl<'u, 'c> Classifier<'u, 'c> {
             template_id,
             name_first: first == Some(FirstForm::Name),
         })
+    }
+
+    /// `outcome`, or the name as it is written if it would get the path of an entity that
+    /// moves and only declares where it stands ([`Self::declares_outside`]).
+    fn kept_where_it_declares(
+        &self,
+        outcome: Outcome,
+        terminal: WrittenRefId,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Outcome {
+        let to_moved = matches!(outcome.proposal, Proposal::Spell { side: Side::M, .. });
+        if to_moved && self.declares_outside(terminal, cx) {
+            return Outcome::of(Proposal::Keep);
+        }
+        outcome
+    }
+
+    /// The name of a declaration that stands outside `--from` (WP-1075). Without a qualifier
+    /// it looks nothing up: it declares in the namespace where it is written. With one it
+    /// finds the declaration of the namespace that it names, which does not move, so it gets
+    /// no path anyway (WP-1085). Its entity can have a declaration under `--from` too if it
+    /// has C language linkage ([dcl.link]/7), and that one moves without this text. If that
+    /// one stays, the name goes on to the front end's certificate and its obligation in the
+    /// overlay (WP-329).
+    fn declares_outside(&self, terminal: WrittenRefId, cx: &mut WalkCx<'_, '_, '_, '_>) -> bool {
+        let wr = &self.ast.written_refs;
+        let r = wr.get(terminal);
+        r.role == RefRole::Redecl
+            && wr.declared(terminal).is_some_and(|d| {
+                self.ast.language_linkage(d) == LanguageLinkage::C
+                    && !cx.ns_cache.under_from(self.ast, d)
+            })
     }
 
     /// The form that is judged first for the dependent callee `terminal`: the path for
@@ -3623,7 +3657,7 @@ fn is_adl(
 /// True if `d` is bound in a local scope (§11.3 L): a template or function
 /// parameter or a label, or a declaration whose semantic context, past linkage and `export` blocks and
 /// unscoped enumerations, is neither a namespace nor the translation unit.
-fn is_local(ast: &Ast, d: DeclId) -> bool {
+pub(super) fn is_local(ast: &Ast, d: DeclId) -> bool {
     match ast.decls.get(d).kind() {
         DeclKind::TemplateTypeParm
         | DeclKind::NonTypeTemplateParm

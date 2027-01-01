@@ -1383,6 +1383,36 @@ fn wp794_undecided_rows_are_equal_only_as_a_whole() {
     assert_eq!(c.equal_undecided(&[pair.clone(), pair]), None, "one pair listed twice");
 }
 
+/// A cleared alias is one finding, not two (WP-1081).
+#[test]
+fn wp1081_a_cleared_alias_stands_beside_the_undecided_rows() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    let nomination = |removed, added| ClearedNomination {
+        removed: d(removed),
+        added: d(added),
+        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 1, column: 1 }],
+    };
+    let (alias, directive) = (nomination(7, 7), nomination(8, 9));
+    let one = std::slice::from_ref(&alias);
+    let mut c = Case::good();
+    c.pre = vec![facts(1, &[UNACC], "vector"), facts(2, &[DIVERGED], "map")];
+    c.post = c.pre.clone();
+    assert_eq!(c.equal_undecided(one), None, "an alias without its row");
+    c.findings.push(finding(FindingKind::Changed, 7));
+    assert_eq!(c.equal_undecided(one), Some(2));
+    assert_eq!(c.equal_undecided(&[]), None, "an alias that is not cleared");
+    assert_eq!(c.equal_undecided(&[nomination(6, 6)]), None, "another alias is cleared");
+    assert_eq!(c.equal_undecided(&[alias.clone(), alias.clone()]), None, "one listed twice");
+    let both = [alias, directive];
+    assert_eq!(c.equal_undecided(&both), None, "a directive without its rows");
+    c.findings.push(finding(FindingKind::Removed, 8));
+    assert_eq!(c.equal_undecided(&both), None, "one side of the directive");
+    c.findings.push(finding(FindingKind::Added, 9));
+    assert_eq!(c.equal_undecided(&both), Some(2));
+    c.findings.push(finding(FindingKind::Changed, 7));
+    assert_eq!(c.equal_undecided(&both), None, "the row of the alias twice");
+}
+
 /// Makes the first row one of an own declaration. Its units are (key,
 /// digest); those with a digest from 50 on are closed.
 fn own(c: &mut Case, pre: &[(u8, u8)], post: &[(u8, u8)]) {

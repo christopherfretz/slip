@@ -339,7 +339,9 @@ fn wp963_a_call_of_another_function_is_refused() {
         program.files.push(("dep/x.h", dep.to_owned()));
         let items = program.refused("");
         assert_eq!(program.refused(LINE), items);
-        let kinds: Vec<_> = items.iter().map(|item| text(item, "kind")).collect();
+        let mut kinds: Vec<_> = items.iter().map(|item| text(item, "kind")).collect();
+        assert_eq!(kinds == ["digest_different"], digest == ONLY, "{kinds:?}");
+        kinds.extend(items.iter().flat_map(record_kinds));
         assert!(kinds.contains(&"DerivedChanged"), "{kinds:?}");
         assert!(items.iter().all(|item| what(item) != CLASS), "{items:?}");
     }

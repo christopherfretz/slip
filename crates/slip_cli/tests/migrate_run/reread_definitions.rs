@@ -18,12 +18,12 @@ const UNITS: [&str; 8] = ["a.cpp", "b.cpp", "c.cpp", "d.cpp", "e.cpp", "f.cpp", 
 /// A use of `Common` that moves. Without one, the call in `use` has no answer in the
 /// image and the run ends with a list.
 const VALUE: &str = "namespace legacy { inline int value(const Common &c) { return c.v; } }\n";
-const STAY: &str = "stay legacy::Common\n";
+pub(super) const STAY: &str = "stay legacy::Common\n";
 /// What a run says of the step.
 const STEP: &str = "slip: definition sets: re-read ";
 
-struct Ended {
-    code: Option<i32>,
+pub(super) struct Ended {
+    pub code: Option<i32>,
     /// The patch, the image, the list and the output, if there is one, and the
     /// summary without what is [`measured`].
     files: [Option<String>; 5],
@@ -62,7 +62,7 @@ fn run(root: &Path, more: &str, steps: &str, jobs: usize) -> Ended {
 }
 
 /// Runs the program in `root`, where nothing is left of the run before.
-fn run_files(
+pub(super) fn run_files(
     root: &Path,
     files: &[(String, String)],
     steps: &str,
@@ -190,7 +190,7 @@ fn wp1008_nothing_stays_and_no_reader_is_read_again() {
 /// in which `acme::` is ambiguous: `::acme::k<n>()` is a repair of its file alone. The
 /// file `u.h` needs the same repair for `a.cpp`, but after the class that `c.cpp` writes
 /// before it, `::` is of the class. So that one unit of the batch makes `c.cpp` wrong.
-fn repairs(good: usize) -> Vec<(String, String)> {
+pub(super) fn repairs(good: usize) -> Vec<(String, String)> {
     let ambiguous = "#include \"common.h\"\nnamespace other { namespace acme { int q(); } }\n\
                      using namespace other;\n";
     let reader = |name: &str, before: &str, ty: &str| {

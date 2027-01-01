@@ -273,6 +273,7 @@ fn wp569_holders_verify_does_not_account_for_are_refused() {
             "DerivedIndeterminate a.cpp:11",
             "DerivedIndeterminate a.cpp:5",
             "DerivedIndeterminate a.cpp:8",
+            "digest_unknown",
         ]
     );
 }
@@ -544,7 +545,7 @@ fn wp569_a_closure_that_brings_a_candidate_is_refused() {
         int main() { return g(); }";
     assert_eq!(
         refused("bringers", body, &[], 2, ""),
-        ["Added a.cpp:10", "Changed a.cpp:12", "Removed a.cpp:10"]
+        ["Added a.cpp:10", "Changed a.cpp:12", "Removed a.cpp:10", "digest_different a.cpp:12"]
     );
 }
 
@@ -662,7 +663,13 @@ fn wp569_a_friend_kept_from_the_lambda_that_befriends_it_is_refused() {
            legacy::closure_kept() + legacy::C().v + legacy::make().v + legacy::Kept().v; }";
     let policy = "stay legacy::h1\nstay legacy::holder_kept\nstay legacy::closure_kept\n\
                   stay legacy::Kept\n";
-    assert_eq!(refused("friends-stay", &body, &[], 4 * 7, policy), ["digest_unknown a.cpp:5"]);
+    // Each name of the policy keeps the other end of its tie, which follows it (WP-1068).
+    let causes = refused("friends-stay", &body, &[], 4 * 7, policy);
+    let (stays, others): (Vec<_>, Vec<_>) =
+        causes.iter().map(String::as_str).partition(|cause| cause.starts_with("stay_spreads "));
+    assert_eq!(others, ["digest_unknown a.cpp:5"]);
+    let lines = ["10", "19", "5", "9"].map(|line| format!("stay_spreads a.cpp:{line}"));
+    assert_eq!(stays, lines);
 }
 
 /// A refused name in the lambda keeps its variable, and the tie keeps the
@@ -776,18 +783,24 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_in_a_lambda_is_refu
     let variable = format!("inline auto make = {ENUMERATOR}; using FE = decltype(make());");
     let alias = format!("using FE = decltype({ENUMERATOR}());");
     let macro_name = "PASTE(inl, ine) int k() { return PASTE(DE, PK)(); }";
-    let kept = "opening_not_written a.cpp:7";
-    for (tag, source, more, policy, cause) in [
-        ("using-refused", &variable, macro_name, "", NAME),
-        ("using-kept", &variable, "", "stay legacy::a\n", kept),
-        ("using-of-alias", &alias, macro_name, "", NAME),
-    ] {
-        assert_eq!(refused(tag, &macro_using(source, more), &[], 4, policy), [cause], "{tag}");
-    }
+    // The policy keeps `a`, and what it is tied to follows it (WP-1068).
+    let kept = &["opening_not_written a.cpp:7", "stay_spreads a.cpp:7"][..];
     // The qualifying type is then the enumeration itself, not an alias of it.
-    let body = macro_using(&format!("inline auto make = {ENUMERATOR};"), "")
+    let decltype = macro_using(&format!("inline auto make = {ENUMERATOR};"), "")
         .replace("using FE::x", "using decltype(make())::x");
-    assert_eq!(refused("using-decltype", &body, &[], 4, "stay legacy::a\n"), [kept]);
+    let rows = [
+        ("using-refused", macro_using(&variable, macro_name), "", &[NAME][..]),
+        ("using-kept", macro_using(&variable, ""), "stay legacy::a\n", kept),
+        ("using-of-alias", macro_using(&alias, macro_name), "", &[NAME]),
+        ("using-decltype", decltype, "stay legacy::a\n", kept),
+    ];
+    // Every row runs, also after one that is not as it should be.
+    let found =
+        rows.each_ref().map(|(tag, body, policy, _)| (*tag, refused(tag, body, &[], 4, policy)));
+    let want = rows.each_ref().map(|(tag, _, _, causes)| {
+        (*tag, causes.iter().map(|&cause| cause.to_owned()).collect::<Vec<_>>())
+    });
+    assert_eq!(found, want);
 }
 
 /// The runs, under the site ladders, of `body` with the text in the lambda `make`
@@ -939,7 +952,7 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds_is_re
     );
     assert_eq!(
         refused("using-no-unit", &macro_using(&source, ""), &[], 4, ""),
-        ["SideEffectUnplaced a.cpp:4", "opening_not_written a.cpp:7"]
+        ["SideEffectUnplaced a.cpp:4", "digest_unknown", "opening_not_written a.cpp:7"]
     );
 }
 
@@ -1003,7 +1016,11 @@ fn wp569_a_using_declaration_tied_to_a_closure_no_unit_holds_is_refused() {
             "{body}// apart\n// apart\nnamespace legacy {{ UE }}\n{}",
             user.replace("USE", written)
         );
-        assert_eq!(refused(&format!("only-tie-{tag}"), &body, &[], 4, ""), [cause], "{tag}");
+        // The digest judges where the image parses.
+        let parsed = cause.starts_with("SideEffectUnplaced");
+        let causes: Vec<_> =
+            [cause].into_iter().chain(parsed.then_some("digest_unknown")).collect();
+        assert_eq!(refused(&format!("only-tie-{tag}"), &body, &[], 4, ""), causes, "{tag}");
     }
 }
 

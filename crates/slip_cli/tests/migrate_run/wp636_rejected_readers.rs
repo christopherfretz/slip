@@ -1,6 +1,7 @@
 //! WP-636. What a rejected reader costs when no unit of its own can cure it,
 //! and what the run costs when a reader has many errors.
 use super::built::{gcc, with_linker};
+use super::one_pass::by_digest;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_limited};
 use super::wp584_operators::write_image;
@@ -113,6 +114,7 @@ int main() {{ return CALL() + legacy::mine() + n(); }}\n"
 /// and nothing stays in them now.
 #[test]
 fn wp636_a_reader_with_an_alias_of_the_moving_namespace_is_not_rejected() {
+    let _judge = by_digest();
     let use_ = "#include \"h.h\"\nnamespace L = legacy;\n";
     let alone = format!("{use_}int main() {{ return L::h(); }}\n");
     let beside = format!("{use_}int n();\nint main() {{ return L::h() + n(); }}\n");

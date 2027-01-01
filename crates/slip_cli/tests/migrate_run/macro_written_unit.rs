@@ -2,7 +2,7 @@
 //! (`spec/landed/migrate/WP-996.md`). The parameters of the template have the namespace
 //! as their parent, and the text of the macro spells their names. They were told to the
 //! front end as entities that stay, and one in an unnamed namespace left the reader
-//! without an outcome digest (`StayInUnnamedNamespace`).
+//! without an outcome digest at the front end's pins before WP-1080.
 use super::unplanned_reader::{apply, value_of};
 use super::wp463_ladders::rows;
 use super::*;
@@ -242,19 +242,17 @@ int main() { return legacy::run() - 3; }\n";
     }
 }
 
-/// The text of the macro has the name of the unit itself. That is an entity of the header
-/// (`spec/verify.md` §2.1), and it stays: a template as a function.
+/// The text of the macro has the name of the unit itself, a function or a template. Only
+/// this translation unit knows it, so it moves with the opening that is written in the
+/// source (WP-1075). Before, it stayed and the image did not parse.
 #[test]
-fn a_macro_that_spells_the_name_of_the_unit_writes_one_that_stays() {
+fn a_macro_that_spells_the_name_of_the_unit_writes_one_that_moves() {
     for (name, head) in [
         ("spells-function", "int identity(int x)"),
         ("spells-template", "template <class T> int identity(T x)"),
     ] {
         let header = format!("#define DEFINE() {head} {{ return x; }}\n");
-        let ran = run_one(name, &header, &program("DEFINE()", "identity(3)"));
-        let expected =
-            ["spelling", "sema_undeclared_var_use", "use of undeclared identifier 'identity'"];
-        assert_eq!(words(&ran.item()), expected, "{name}");
+        published(name, &header, "DEFINE()", "identity(3)");
     }
 }
 
@@ -290,33 +288,32 @@ fn the_templates_of_a_matcher_macro_move() {
     published("matcher", header, body, "IsNear(3).match(3) ? 3 : 4");
 }
 
-/// V10. A stay that is declared is one still, and the front end has no movement for one
-/// in an unnamed namespace, as in `wp956_a_stay_in_an_unnamed_namespace_is_unknown`.
+/// V10. A stay that is declared is one still. It is in an unnamed namespace, as in
+/// `wp956_a_stay_in_an_unnamed_namespace_is_a_stay_of_the_digest`, and the template is once
+/// in the image.
 #[test]
-fn a_declared_stay_of_a_template_that_a_macro_writes_is_unknown() {
+fn a_declared_stay_of_a_template_that_a_macro_writes_is_published() {
     let main = "#include \"dep/m.h\"
 namespace legacy {
 namespace { DEFINE(identity) }
 inline int g() { return 4; }
 }
 int main() { return legacy::identity(3) + legacy::g() - 7; }\n";
+    let image = "#include \"dep/m.h\"
+namespace acme {
+} namespace legacy { namespace { DEFINE(identity) } } namespace acme {
+inline int g() { return 4; }
+}
+int main() { return legacy::identity(3) + acme::g() - 7; }\n";
     let policy = "stay legacy::(anonymous namespace)::identity\n";
-    let why = "source: the front end refuses the move of the plan: StayInUnnamedNamespace: \
-               `legacy::(anonymous namespace)::identity`, at ";
     let files = [("dep/m.h", TEMPLATE), ("src/a.cpp", main)];
-    let only = run("stay", "only", policy, &files);
-    let item = only.item();
-    let message = format!("the outcome digest is unknown: {why}a.cpp:3");
-    assert_eq!(words(&item), ["proof", "digest_unknown", &message]);
-    // The compiler has the last word.
-    let first = run("stay", "first", policy, &files);
-    let why = format!("{why}{}:3", first.root.join("src/a.cpp").display());
-    assert_eq!((first.code, first.unknown()), (0, vec![&*why]), "{}", first.said);
-    assert_eq!(get_u64(&first.summary, "decided_by_digest"), Some(0));
-    assert!(first.patch.contains("+int main() { return legacy::identity(3) + acme::g()"));
-    assert_eq!(first.value(), 0);
-    apply(&first.root);
-    assert_eq!(first.value(), 0, "{}", first.patch);
+    for digest in ["only", "first"] {
+        let ran = run("stay", digest, policy, &files);
+        assert!(ran.unknown().is_empty(), "{digest}: {}", ran.said);
+        ran.is_published();
+        let tree = fs::read_to_string(ran.root.join("src/a.cpp")).unwrap();
+        assert_eq!(tree, image, "{digest}");
+    }
 }
 
 /// V11.

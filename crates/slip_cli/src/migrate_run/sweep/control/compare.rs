@@ -22,6 +22,8 @@ pub(super) struct Measured {
     /// confirmed to bind what it bound. At any other a row only points to the name,
     /// as when its argument changed (WP-896).
     pub misnamed: BTreeSet<Site>,
+    /// Those that only a reader without a verdict leaves open ([`gate::Judged::unheard`]).
+    pub unheard: BTreeSet<Site>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
@@ -230,6 +232,46 @@ impl Basis<'_> {
     }
 }
 
+/// The number of the readers without a verdict: of the list, of the control's report and of
+/// the summary.
+const WITHOUT: &str = "readers_without_a_verdict";
+
+/// The end of a search that published nothing, for a person.
+fn why_stopped(stop: protocol::Stop, forward: &str) -> &'static str {
+    use protocol::Stop;
+    match (stop, forward) {
+        (_, "judgments_disagreed") => "two judgments of the same files disagree",
+        (Stop::Published, _) => {
+            "every reader accepts the image, and what the plan or the steps file leaves open \
+             holds it back"
+        }
+        (Stop::Rejected, "rounds_without_judgment") => {
+            "the search came back to images that it knows, and readers still reject the last one"
+        }
+        (Stop::Rejected, _) => {
+            "each spelling that the search has for what is rejected was tried, and readers still \
+             reject the image"
+        }
+        (Stop::RegressionWithoutDifference, _) => {
+            "a reader rejects what it accepted before, although nothing that it reads has changed"
+        }
+        (Stop::ReaderRetryDisagreed, _) => "a reader that was judged twice gave two answers",
+        (Stop::GateRejected, _) => {
+            "each reader accepts what it reads, and the image as a whole is refused"
+        }
+        (Stop::BudgetExhausted, _) => {
+            "the judgments that `--judge-rounds` allows are used up; with more the search goes on"
+        }
+    }
+}
+
+/// What the report of the control in `ladders` says of why the search stopped.
+pub(in super::super::super) fn stopped(ladders: Option<&Value>) -> Vec<(String, Value)> {
+    let control = ladders.and_then(|l| l.get("judged_control"));
+    let field = |key: &str| Some((key.to_owned(), control?.get(key)?.clone()));
+    [conflicts::WHY, WITHOUT].into_iter().filter_map(field).collect()
+}
+
 impl Measured {
     /// What is known if there is no image to judge.
     pub fn nothing(frame: Frame) -> Self {
@@ -237,6 +279,7 @@ impl Measured {
             frame,
             failures: BTreeSet::new(),
             misnamed: BTreeSet::new(),
+            unheard: BTreeSet::new(),
             units: BTreeMap::new(),
             around: BTreeMap::new(),
             errors: BTreeMap::new(),
@@ -296,6 +339,41 @@ impl Measured {
         });
         let unverified = Value::Array(rows.collect());
         [("unverified".into(), unverified), ("stopped_by_verify_alone".into(), stopped)]
+    }
+
+    /// The readers that verify compared nothing for (WP-1072).
+    fn without_a_verdict(&self) -> BTreeSet<Digest> {
+        let said = self.rows.kinds().filter(|(_, reason)| *reason == "no_verdict");
+        let lost = self.verdict.missing.iter().chain(&self.verdict.no_pre_image);
+        lost.copied().chain(said.map(|(id, _)| Digest(id))).collect()
+    }
+
+    /// Why nothing is published, in words, with the number of the readers without a
+    /// verdict if there is one: whatever else ended the search, the image waits for them.
+    pub(super) fn why_stopped(
+        &self,
+        (stop, forward): (protocol::Stop, &str),
+        rejected: &BTreeSet<protocol::Digest>,
+    ) -> Vec<(String, Value)> {
+        let without = self.without_a_verdict();
+        let lost = without.len();
+        let others = rejected.iter().any(|id| !without.contains(&Digest(*id)));
+        let mut why = match stop {
+            protocol::Stop::Rejected if lost > 0 && !others => "no other reader rejects the image",
+            _ => why_stopped(stop, forward),
+        }
+        .to_owned();
+        if lost > 0 {
+            why = format!(
+                "readers without a verdict: {lost}, and nothing is published while there is one \
+                 (each has an item); {why}"
+            );
+        }
+        let mut out = vec![(conflicts::WHY.into(), Value::Str(why))];
+        if lost > 0 {
+            out.push((WITHOUT.into(), json_u64(lost as u64)));
+        }
+        out
     }
 
     /// How many readers are `unchanged`, and the rows of those that verify
@@ -360,6 +438,22 @@ impl Measured {
             ("slots", Value::Array(slots.map(|(at, _)| blame::location(at)).collect())),
         ])
     }
+}
+
+/// The readers without a key at a place that nothing decided. What only a reader without a
+/// verdict leaves open refuses no other reader (WP-1072).
+fn unread(
+    unkeyed: &judge_sites::Unkeyed,
+    choices: &[judge_sites::Site],
+    (slots, answers): (&[Site], &[SiteAnswer]),
+    unheard: &BTreeSet<Site>,
+) -> BTreeMap<Digest, RecheckFailure> {
+    let of = |(at, answer): (&Site, &SiteAnswer)| match answer {
+        SiteAnswer::Unobserved if unheard.contains(at) => SiteAnswer::Confirmed,
+        answer => *answer,
+    };
+    let open: Vec<_> = slots.iter().zip(answers).map(of).collect();
+    judge_sites::unread(unkeyed, choices, &open)
 }
 
 impl Engine<'_, '_> {
@@ -436,7 +530,9 @@ impl Engine<'_, '_> {
         }
         let publishes = only.is_none() && judged.publishes();
         let front_end = self.said(&basis, round, &image.overlay)?;
-        let misnamed = self.misnamed(&judged.blame.failures, &requests, &rows);
+        let misnamed = self.misnamed(&judged.blame.failures, &judged.unheard, &requests, &rows);
+        let answers = (&slots[..], &checked.sites[..]);
+        let unread = unread(&image.unkeyed, &image.choices, answers, &judged.unheard);
         let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
         let unaccepted = &judged.verdict.unaccepted;
         let unverified = unverified
@@ -449,12 +545,13 @@ impl Engine<'_, '_> {
             frame: Frame::like(self.p, &image.frame),
             failures: judged.blame.failures.into_keys().collect(),
             misnamed,
+            unheard: judged.unheard,
             units: judged.blame.units,
             around: judged.blame.around,
             errors: judged.blame.errors,
             unverifiable,
             refused,
-            unread: judge_sites::unread(&image.unkeyed, &image.choices, &checked.sites),
+            unread,
             requests,
             rows,
             refutations: judged.blame.refutations,
@@ -476,6 +573,7 @@ impl Engine<'_, '_> {
     fn unanswered(&mut self, selected: impl Iterator<Item = Digest>, readers: &mut Answers) {
         for id in selected {
             readers.entry(id.0).or_insert_with(|| protocol::Reader {
+                lost: true,
                 inputs: self.reads(id, None),
                 ..Default::default()
             });
@@ -492,12 +590,14 @@ impl Engine<'_, '_> {
     fn misnamed(
         &self,
         failures: &BTreeMap<Site, &'static str>,
+        unheard: &BTreeSet<Site>,
         requests: &Requests,
         rows: &Rows,
     ) -> BTreeSet<Site> {
-        let itself = |at: &Site, why: &str| {
-            why != "finding" || self.p.checked_slots.get(at) != Some(&SiteAnswer::Confirmed)
+        let confirmed = |at: &Site| {
+            self.p.checked_slots.get(at) == Some(&SiteAnswer::Confirmed) || unheard.contains(at)
         };
+        let itself = |at: &Site, why: &str| why != "finding" || !confirmed(at);
         let mut out = BTreeSet::new();
         for (at, why) in failures {
             if itself(at, why) {
@@ -574,6 +674,8 @@ impl Engine<'_, '_> {
             // other readers go on, but no image can satisfy this one.
             let track = self.basis.tracks.iter().find(|t| t.observer == id);
             let unplanned = track.and_then(UnitTrack::final_map_failure);
+            // Nothing that is said of it by the way is a finding of its own (WP-1072).
+            let lost = verdict.missing.contains(&id) || verdict.no_pre_image.contains(&id);
             // Three conditions are a second line: `missing`, `no_verdict` and
             // the parse of a changed reader. The gate asks each of them, and
             // verify accepts no such reader, which `reject_unaccepted` says.
@@ -581,12 +683,12 @@ impl Engine<'_, '_> {
                 accepted: opened.is_some()
                     && unplanned.is_none()
                     && !verdict.rejected.contains_key(&id)
-                    && !verdict.missing.contains(&id)
-                    && !verdict.no_pre_image.contains(&id)
+                    && !lost
                     && !blame.no_verdict.contains(&id)
                     && !refused.contains_key(&id)
                     && !splits.contains_key(&id)
                     && (o.tier == MigrationTier::Unchanged || checked.parsed_readers.contains(&id)),
+                lost,
                 inputs: self.reads(id, opened),
                 ..Default::default()
             };
@@ -644,13 +746,13 @@ impl Engine<'_, '_> {
                     add(rows::finding(f, overlay), is, blame::finding_detail(f), &mut { at });
                 }
             }
-            for &at in refused.get(&id).into_iter().flatten() {
+            for &at in refused.get(&id).into_iter().flatten().filter(|_| !lost) {
                 let ladders = &self.p.ladders;
                 let slot = proposals::site_id(ladders, at, ladders.sites[at].chosen());
                 let is = placed("binding", Place::of_site(at));
                 add(rows::named("binding", slot), (is, None), Value::Null, &mut [at].into_iter());
             }
-            for unit in splits.get(&id).into_iter().flatten() {
+            for unit in splits.get(&id).into_iter().flatten().filter(|_| !lost) {
                 let detail = Value::Str(unit.to_string());
                 let mut at = parts.get(unit).into_iter().flatten();
                 let is = placed(issues::SPLIT, Place::Key(*unit));
@@ -664,7 +766,9 @@ impl Engine<'_, '_> {
             if !reader.accepted && reader.rows.is_empty() {
                 let why = reasons(o);
                 let row = rows::named(&why, Digest([0; 32]));
-                let why = report.unverifiable_reason(&id).map_or(why, str::to_owned);
+                // Its first line is the sentence. What follows is for the record (WP-1072).
+                let said = report.unverifiable_reason(&id).and_then(|said| said.lines().next());
+                let why = said.map_or(why, str::to_owned);
                 rows.add(id, row, "no_verdict", Value::Str(why));
                 reader.rows.insert(row.0);
                 reader.untargeted.insert(row.0);

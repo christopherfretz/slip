@@ -1119,7 +1119,7 @@ impl Walk<'_> {
             return false;
         }
         for d in chain {
-            if self.declared_by_owned_opening(d) {
+            if self.declared_by_owned_opening(d) || self.local_in_owned_openings(d) {
                 continue;
             }
             let loc = self.ast.decls.get(d).loc();
@@ -1147,12 +1147,42 @@ impl Walk<'_> {
     /// by the expansion location alone, and so is a using-declaration at
     /// namespace scope, whoever spells its name. A declaration of a class that is
     /// no definition is decided by the braces around it
-    /// ([`Self::declared_by_owned_opening`]).
+    /// ([`Self::declared_by_owned_opening`]), and so is a declaration that only
+    /// this translation unit knows ([`Self::local_in_owned_openings`]).
     pub(crate) fn in_owned_file(&mut self, d: DeclId) -> bool {
         let [expansion, spelling] = self.ats_of(d);
         expansion == Some(At::Clear)
             && (spelling != Some(At::ReadOnly) || self.using_at_namespace_scope(d))
             || self.declared_by_owned_opening(d)
+            || self.local_in_owned_openings(d)
+    }
+
+    /// The body of a read-only macro spells the name of `d`, an owned file uses
+    /// the macro, and only this translation unit knows the namespace-scope unit
+    /// of `d` ([`crate::query::is_tu_local`]), so no binary has a symbol for it
+    /// (WP-1075, `spec/verify.md` §2.1). Every opening of a namespace around `d`
+    /// is in an owned file, and the name of one of them is spelled in one.
+    fn local_in_owned_openings(&mut self, d: DeclId) -> bool {
+        if self.ats_of(d) != [Some(At::Clear), Some(At::ReadOnly)] {
+            return false;
+        }
+        let ast = self.ast;
+        let unit = crate::query::namespace_scope_unit_by(ast, &|d| self.entity(d), d);
+        if !crate::query::is_tu_local(ast, unit) {
+            return false;
+        }
+        let mut named = false;
+        let mut at = ast.decls.lexical_ctx(d);
+        while let Some(c) = at {
+            if ast.decls.get(c).kind() == DeclKind::Namespace {
+                if !self.in_owned_file(c) {
+                    return false;
+                }
+                named |= self.ats_of(c) == [Some(At::Clear); 2];
+            }
+            at = ast.decls.lexical_ctx(c);
+        }
+        named
     }
 
     /// `d` only declares a class (`class X;`, no definition and no

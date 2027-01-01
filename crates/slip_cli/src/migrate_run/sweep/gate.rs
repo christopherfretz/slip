@@ -5,9 +5,10 @@ use super::{
     BTreeMap, BTreeSet, Basis, Context, Digest, MigrationReport, Overlay, Projection, Site,
     SiteAnswer, blame, publication, whole, withdraw,
 };
+use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_verify::run::Report;
-use slip_verify::run::migration::CandidateSite;
+use slip_verify::run::migration::{CandidateReaders, CandidateSite};
 
 pub(super) struct Compared<'a> {
     pub round: u64,
@@ -28,6 +29,9 @@ pub(super) struct Judged {
     pub base_readers: BTreeSet<Digest>,
     /// The readers which found another declaration at a refuted slot.
     pub bindings: BTreeMap<Site, BTreeSet<Digest>>,
+    /// The sites that every reader with a verdict confirms, or that only readers without
+    /// one were asked for: nothing refutes them, and nothing confirms them (WP-1072).
+    pub unheard: BTreeSet<Site>,
     /// Directive pairs that a rejected reader reads.
     pub undo: BTreeSet<Site>,
     /// The comparison was not complete enough to attribute anything.
@@ -71,22 +75,31 @@ impl Projection {
         let mut blame = blame::Round::default();
         self.checked_slots.clear();
         self.base_readers.clear();
-        if !verdict.missing.is_empty() {
+        let judged = basis.args.judged_control;
+        if !verdict.missing.is_empty()
+            && (!judged || verdict.missing.len() >= report.migration_selected())
+        {
             // A lost reader cannot refute an edit or confirm a retired
-            // reader's base image. Record this attempt without making
-            // any choice from the partial comparison.
+            // reader's base image. The ladder loop records this attempt
+            // without making any choice from the partial comparison. So
+            // does the judged control if no reader has a verdict.
             self.last_round = round;
             blame.no_verdict.clone_from(&verdict.missing);
             let stop = Some("incomplete_verification");
             return Judged { verdict, blame, stop, ..Judged::default() };
         }
+        // WP-1072: the judged control attributes what the other readers say. A lost reader
+        // refutes nothing. It confirms nothing either (`unheard`), and `verdict.missing`
+        // keeps the image from being clean.
+        blame.no_verdict.clone_from(&verdict.missing);
+        let lost = report.migration_unheard();
+        let mut unheard = BTreeSet::new();
         let base_readers = report.migration_base_readers();
         if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
             let stop = Some("pass_abandoned");
             return Judged { verdict, blame, stop, ..Judged::default() };
         }
         self.tag_diagnostics(context.table, &verdict, overlay, &evidence.diagnosed, &mut blame);
-        let judged = basis.args.judged_control;
         self.directive_diagnostics(context, &verdict, overlay, &evidence.diagnosed, judged);
         let mut refuted = withdraw::Refuted::default();
         let mut bindings = BTreeMap::new();
@@ -96,11 +109,16 @@ impl Projection {
         // only a part moves, or that is there already, is no answer to that (WP-1045).
         let directive = |at: &Site| judged && super::control::directive(context.table, at);
         for ((at, candidate), answer) in slots.iter().zip(sites).zip(&checked.sites) {
-            self.checked_slots.insert(at.clone(), *answer);
+            let mut answer = *answer;
+            if unconfirmed(candidate, answer, &lost, basis.tracks) {
+                unheard.insert(at.clone());
+                answer = SiteAnswer::Unobserved;
+            }
+            self.checked_slots.insert(at.clone(), answer);
             if let Some(readers) = checked.base_readers.get(&candidate.location) {
                 self.base_readers.insert(at.clone(), readers.clone());
             }
-            if *answer == SiteAnswer::Refuted && !directive(at) {
+            if answer == SiteAnswer::Refuted && !directive(at) {
                 blame.binding(at.clone(), self.ladders.sites[at].number() != 0);
                 let mut readers = BTreeSet::new();
                 refuted.observe(at, candidate, &found, &base_readers, &self.ladders, &mut readers);
@@ -150,6 +168,40 @@ impl Projection {
             readers
         });
         self.last_round = round;
-        Judged { verdict, blame, refuted, base_readers, bindings, undo, stop: None, clean, but_for }
+        Judged {
+            verdict,
+            blame,
+            refuted,
+            base_readers,
+            bindings,
+            unheard,
+            undo,
+            stop: None,
+            clean,
+            but_for,
+        }
     }
 }
+
+/// Whether `answer`, which is that of the readers with a verdict, leaves the site open only
+/// because a reader of `lost` is one of its readers or reads its file.
+fn unconfirmed(
+    site: &CandidateSite,
+    answer: SiteAnswer,
+    lost: &BTreeMap<Digest, Option<BTreeSet<Vec<u8>>>>,
+    tracks: &[UnitTrack],
+) -> bool {
+    let mut asked = site.readers.iter().flat_map(CandidateReaders::keys).peekable();
+    match answer {
+        _ if lost.is_empty() => false,
+        SiteAnswer::Confirmed => {
+            asked.any(|id| lost.contains_key(id))
+                || issues::unheard_reads(lost, tracks, &site.location.path)
+        }
+        SiteAnswer::Unobserved => asked.peek().is_some() && asked.all(|id| lost.contains_key(id)),
+        SiteAnswer::Refuted | SiteAnswer::Blinded => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;

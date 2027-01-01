@@ -11,8 +11,8 @@ use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::{NOT_WRITTEN, Share};
 use crate::migrate_run::readings::Wanted;
 use crate::migrate_run::second::{
-    Decided, Digested, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, TextClass, TextRows,
-    digest_row_json,
+    Decided, DigestKind, Digested, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, TextClass,
+    TextRows, digest_row_json,
 };
 use crate::migrate_run::waive;
 use crate::transform::lines::shown_path;
@@ -26,6 +26,7 @@ use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
 use slip_reduce::ladder::Piece;
 use slip_refactor::declared_twice::beside_namespace;
+use slip_refactor::relocate::blocks::Part;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
 use slip_verify::spelling::Outcome;
 use std::cell::OnceCell;
@@ -33,18 +34,25 @@ use std::cmp::Reverse;
 use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+mod digest;
 mod overrule;
 mod resolutions;
 mod spaces;
+mod stays;
 use resolutions::{Cause, Names, Resolution, Rules, Side};
 use spaces::Spaces;
+pub(super) use stays::SPREADS;
 
 /// The field of the control's report that names the list.
 pub(super) const FIELD: &str = "conflicts";
 const JSON: &str = "conflicts.json";
 const TEXT: &str = "conflicts.txt";
+/// How the name of the list of one judgment begins (WP-1091). Its number follows.
+const JUDGMENT: &str = "conflicts.judgment-";
+/// The field of such a list with that number.
+pub(super) const OF_JUDGMENT: &str = "of_judgment";
 /// How many readers of an item are named, and how many of the entities that are
 /// only around it.
 const NAMED: usize = 5;
@@ -54,6 +62,8 @@ const HOLDERS: usize = 8;
 const AROUND: usize = 12;
 /// The class of what the plan was made without (WP-992).
 const PLAN: &str = "plan";
+/// The class of a stay that others follow (WP-1068).
+const STAY: &str = "stay";
 /// What such an item says of the lines of the steps file that ask for what only its reader
 /// may declare.
 const UNCHECKED: &str = "the lines of the steps file could not be checked for this reader";
@@ -69,6 +79,13 @@ const NO_STEP_FOR_UNPARSED: &str = "no step lifts a plan gap: fix the source by 
                                     the unit out of the compilation database, then run again; \
                                     if the code's own compiler accepts the unit, report the \
                                     item's words";
+/// The same for a reader without a verdict (WP-1072).
+const NO_STEP_FOR_NO_VERDICT: &str = "no step gives a reader its verdict: the other readers are \
+                                      judged without it, and nothing is published until it \
+                                      has one; run again, and report the item's words if it \
+                                      stays";
+/// Verify compared nothing for the reader of such a row.
+const NO_VERDICT: &str = "no_verdict";
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
@@ -384,10 +401,12 @@ enum Class {
     Unattributed,
     /// WP-992: a unit that the plan was made without.
     Plan,
+    /// WP-1068: a stay that others follow.
+    Stay,
 }
 
-/// The classes that each list counts. One with an item of [`Class::NameText`] or of
-/// [`Class::Plan`] counts that too.
+/// The classes that each list counts. One with an item of [`Class::NameText`], of
+/// [`Class::Plan`] or of [`Class::Stay`] counts that too.
 const CLASSES: [Class; 5] =
     [Class::Spelling, Class::Declaration, Class::Binding, Class::Proof, Class::Unattributed];
 
@@ -401,6 +420,7 @@ impl Class {
             Self::NameText => NAME_TEXT,
             Self::Unattributed => "unattributed",
             Self::Plan => PLAN,
+            Self::Stay => STAY,
         }
     }
 
@@ -409,7 +429,7 @@ impl Class {
     fn label(self) -> &'static str {
         match self {
             Self::Declaration | Self::Binding | Self::NameText => "conflict",
-            Self::Spelling | Self::Proof | Self::Unattributed | Self::Plan => "gap",
+            Self::Spelling | Self::Proof | Self::Unattributed | Self::Plan | Self::Stay => "gap",
         }
     }
 }
@@ -530,6 +550,10 @@ struct Row {
     /// The place whose readings want different text. All else that its reader says
     /// comes after it.
     clash: Option<Site>,
+    /// The kind and the entity of a finding of verify's records.
+    finding: Option<digest::Finding>,
+    /// The cause of a reader that the digest refuses, where the digest judges (WP-1084).
+    cause: Option<digest::OfDigest>,
 }
 
 impl Row {
@@ -559,6 +583,8 @@ impl Row {
             no_digest: None,
             keys: None,
             symbols_differing: None,
+            finding: None,
+            cause: None,
             holders: None,
             equal: false,
             record: None,
@@ -578,8 +604,11 @@ impl Row {
 
     /// The same for each reader and in each plan, as long as the text before the
     /// place is. But two commands can have one main file, and each that the plan was
-    /// made without is a cause of its own (WP-992).
+    /// made without is a cause of its own (WP-992), as is each without a verdict (WP-1072).
     fn id(&self) -> String {
+        if let Some(cause) = &self.cause {
+            return cause.id(self);
+        }
         let mut row = Encoder::new();
         row.str(self.class.name()).str(&self.kind).bool(self.at.is_some());
         if let Some(at) = &self.at {
@@ -598,13 +627,37 @@ impl Row {
         if let Some(at) = self.declared.as_ref().filter(|_| self.class != Class::Declaration) {
             at.encode(&mut row);
         }
-        if let Some(reader) = self.reader.as_ref().filter(|_| self.class == Class::Plan) {
+        let own = self.class == Class::Plan || self.kind == NO_VERDICT;
+        if let Some(reader) = self.reader.as_ref().filter(|_| own) {
             row.digest(reader);
         }
-        let mut id = tagged_digest("slip.control.conflict.v1", row.as_bytes()).to_string();
-        id.truncate(16);
-        id
+        id_of(&row)
     }
+}
+
+impl Row {
+    /// The item is of a unit that the tool cannot judge, whatever single entity stays.
+    fn stuck(&self) -> bool {
+        self.kind == NO_VERDICT || self.cause.as_ref().is_some_and(|cause| cause.of_source)
+    }
+
+    /// What of the tool has no answer, if nothing can be done about the item.
+    fn gap(&self) -> &'static str {
+        match self.class {
+            _ if self.kind == NO_VERDICT => GAP_OF_NO_VERDICT,
+            _ if self.cause.as_ref().is_some_and(|cause| cause.refused_move) => "front end",
+            _ if DigestKind::is_name(&self.kind) => "digest",
+            Class::Plan => "front end",
+            Class::Spelling | Class::Stay => "spelling",
+            _ => "proof",
+        }
+    }
+}
+
+fn id_of(row: &Encoder) -> String {
+    let mut id = tagged_digest("slip.control.conflict.v1", row.as_bytes()).to_string();
+    id.truncate(16);
+    id
 }
 
 /// One cause, with what each of its readers says.
@@ -633,6 +686,8 @@ struct Item {
     /// How many rows each reader has in it.
     rows: BTreeMap<Digest, u64>,
     records: BTreeSet<Option<waive::Row>>,
+    /// What its readers say of a cause of the digest.
+    digest: Option<digest::Evidence>,
 }
 
 impl Item {
@@ -664,6 +719,7 @@ impl Item {
     fn never(&self) -> Option<&'static str> {
         match self.row.class {
             Class::Plan => Some("the plan was made without the unit"),
+            Class::Stay => Some("the item is of the plan, and no reader is refused for it"),
             _ if self.not_parsed => Some("a reader of the item does not parse"),
             _ if self.readers.is_empty() => Some("the item is of the image and of no reader"),
             Class::Spelling => Some("the image does not parse at the place"),
@@ -745,6 +801,19 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
             }
         }
     }
+    // Where a reader has an item of the digest too, a name that finds another entity is first.
+    let digest: BTreeSet<_> = rows
+        .iter()
+        .filter(|(_, row)| row.cause.is_some())
+        .filter_map(|(_, row)| row.reader)
+        .collect();
+    let mut bindings = BTreeSet::new();
+    for (id, row) in rows.iter().filter(|(_, row)| row.kind == DENOTES_OTHER) {
+        if let Some(reader) = row.reader.filter(|reader| digest.contains(reader)) {
+            bindings.insert(id.clone());
+            roots.entry(reader).or_insert_with(|| (None, id.clone()));
+        }
+    }
     let mut causes = BTreeMap::<String, Vec<Row>>::new();
     for (id, row) in rows {
         causes.entry(id).or_default().push(row);
@@ -759,8 +828,10 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
             };
             rows.sort_by_cached_key(of_reader);
             let root = |row: &Row| row.reader.and_then(|r| roots.get(&r)).map(|(_, id)| id);
-            let is_root =
-                |row: &Row| row.clash.is_some() || root(row).is_none_or(|root| *root == id);
+            let is_root = |row: &Row| {
+                let beside = |root: &String| bindings.contains(root) && bindings.contains(&id);
+                row.clash.is_some() || root(row).is_none_or(|root| *root == id || beside(root))
+            };
             let is_root = rows.iter().any(is_root);
             let after = if is_root { None } else { root(&rows[0]).cloned() };
             let mut item = Item {
@@ -780,10 +851,16 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 equal: rows.iter().all(|row| row.equal),
                 rows: BTreeMap::new(),
                 records: BTreeSet::new(),
+                digest: digest::Evidence::of(&rows),
                 id,
             };
+            if item.digest.is_some() {
+                // One cause can have any number of entities. The item is of its witness's.
+                item.rows = rows.iter().filter_map(|row| Some((row.reader?, 1))).collect();
+                rows.truncate(1);
+            }
             for row in rows {
-                if let Some(reader) = row.reader {
+                if let Some(reader) = row.reader.filter(|_| item.digest.is_none()) {
                     *item.rows.entry(reader).or_default() += 1;
                 }
                 item.said.extend(row.reader.zip(row.said));
@@ -1082,6 +1159,8 @@ pub(super) struct Judged<'a> {
     /// Where the digest judges, the readers that are accepted for their texts
     /// ([`Self::in_core`]).
     pub for_texts: &'a [overrule::InCore],
+    /// The digest is the judge of the readers (WP-1084).
+    pub digest_judges: bool,
     /// What owned files open, once an error of a namespace asks for it (WP-997).
     pub spaces: OnceCell<Spaces>,
 }
@@ -1284,7 +1363,7 @@ impl Judged<'_> {
                 let site = index.names.get(&(&f.path[..], f.at)).copied();
                 let lo = site.map_or(f.at, |at| coordinates(at).1);
                 let class = if self.collides(f) { Class::Binding } else { Class::Proof };
-                let mut row = Row::new(Some(reader), class, "denotes_other");
+                let mut row = Row::new(Some(reader), class, DENOTES_OTHER);
                 row.at = Some(self.at(&f.path, lo));
                 row.image = Some((f.path.clone(), f.image));
                 let [before, after] =
@@ -1302,6 +1381,7 @@ impl Judged<'_> {
                 row.rivals = BTreeSet::from([f.before, f.after]);
                 row.enclosing = self.enclosing(&f.path, lo);
                 row.near.clone_from(&near);
+                row.finding = Some(digest::Finding::new(&row.kind, &f.name));
                 (f, site, row)
             })
             .collect();
@@ -1426,6 +1506,9 @@ impl Judged<'_> {
             row.image.clone_from(&about.image);
             row.evidence = about.evidence(&self.root);
             row.equal = about.equal;
+            let what = about.message.split_once(": ").map_or("", |(_, what)| what);
+            let finding = Some(digest::Finding::new(&about.kind, what));
+            row.finding = finding.filter(|_| reason != "diagnostic");
         }
         row.sites = sites.iter().copied().cloned().collect();
         let ladders = &self.p.ladders.sites;
@@ -1490,8 +1573,13 @@ impl Judged<'_> {
         // Not what is around the reader: that is of the plan, and the class is in
         // the id.
         let nothing = row.at.is_none() && row.subjects.is_empty() && row.enclosing.is_empty();
-        if nothing || matches!(reason, "no_verdict" | "map_failed") {
+        if nothing || matches!(reason, NO_VERDICT | "map_failed") {
             row.class = Class::Unattributed;
+        }
+        if reason == NO_VERDICT {
+            row.message = self.root.without(&row.message);
+            let track = self.basis.tracks.iter().find(|t| t.observer == reader);
+            row.at = track.map(|t| At::File(self.root.shown(&t.main_path).to_vec()));
         }
         let refusal = self.m.verdict.emitted.get(&reader);
         if reason == "diagnostic" {
@@ -1848,7 +1936,10 @@ impl Judged<'_> {
             out.push(row);
         }
         if items.is_empty() && out.is_empty() {
-            let open = self.p.checked_slots.iter().filter(|(_, a)| **a != SiteAnswer::Confirmed);
+            // What waits for a reader without a verdict is that reader's item (WP-1072).
+            let open = self.p.checked_slots.iter().filter(|(at, answer)| {
+                **answer != SiteAnswer::Confirmed && !self.m.unheard.contains(at)
+            });
             for (site, answer) in open {
                 let (path, lo, ..) = coordinates(site);
                 let mut row = Row::new(None, Class::Proof, "slot");
@@ -1912,7 +2003,17 @@ impl Judged<'_> {
             for wanted in clash.keys() {
                 let text = wanted.text.as_deref().map(|text| String::from_utf8_lossy(text).into());
                 let text: Option<String> = text.or_else(|| texts.spelling(site, &Rung::Base));
-                wants.push(format!("{} needs `{}`", wanted.name, text.as_deref().unwrap_or("?")));
+                let text = text.as_deref().unwrap_or("?");
+                wants.push(match wanted.part {
+                    Part::Holds => {
+                        format!(
+                            "{} stays `{text}`, since a reader declares or pastes the name, or \
+                             finds a local one",
+                            wanted.name
+                        )
+                    }
+                    Part::Compared | Part::Edits => format!("{} needs `{text}`", wanted.name),
+                });
             }
             wants.sort();
             wants.dedup();
@@ -2000,21 +2101,55 @@ impl Judged<'_> {
                 label: label.filter(|_| !empty),
             }
         };
-        item.subjects.iter().chain(item.met.keys()).chain(around).map(side).collect()
+        let mut subjects: Vec<_> = item.subjects.iter().collect();
+        if item.digest.is_some() {
+            // The key of a file-local one depends on where the tree is.
+            subjects.sort_by_cached_key(|key| self.without_root(key));
+        }
+        subjects.into_iter().chain(item.met.keys()).chain(around).map(side).collect()
+    }
+
+    /// Whether an item of no reader is about a place that only readers without a verdict
+    /// read: nobody saw what is there, so no step comes from it (WP-1083).
+    fn unheard(&self, item: &Item) -> bool {
+        let at = item.row.at.as_ref();
+        let at = at.filter(|_| item.readers.is_empty() && item.row.class == Class::Proof);
+        let Some(At::Offset(path, _)) = at else { return false };
+        let (path, verdict) = (self.root.whole(path), &self.m.verdict);
+        let lost = |id| verdict.missing.contains(id) || verdict.no_pre_image.contains(id);
+        let mut readers = self.basis.tracks.iter().filter(|t| t.inputs.contains(&path)).peekable();
+        readers.peek().is_some() && readers.all(|t| lost(&t.observer))
+    }
+
+    /// Whether nothing is proposed for an item, and what the tool has no answer for if there
+    /// is no step.
+    fn stuck(&self, item: &Item) -> (bool, &'static str) {
+        if self.unheard(item) {
+            return (true, GAP_OF_NO_VERDICT);
+        }
+        (item.row.stuck(), item.row.gap())
     }
 
     /// The spellings that the search judged at the place of an item, or at the callee where the
     /// place is in the arguments of a dependent call (WP-1038).
     fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Refuted)> {
         let at = item.row.at.as_ref().filter(|_| item.row.class != Class::Plan);
-        let Some(At::Offset(path, lo)) = at else { return Vec::new() };
-        let path = self.root.whole(path);
+        // Those of the findings that an item of the digest has are of it too (WP-1084).
+        let records = item.row.cause.iter().flat_map(|cause| &cause.records);
+        let places: BTreeSet<_> =
+            at.into_iter().chain(records.filter_map(|f| f.at.as_ref())).collect();
         let mut out = Vec::new();
-        let mut judged: Vec<_> =
-            self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)).collect();
-        if judged.is_empty() {
-            let callee = self.p.survey.call_around(&path, *lo);
-            judged.extend(callee.and_then(|at| self.tried.get_key_value(at)));
+        let mut judged = BTreeMap::new();
+        for at in places {
+            let At::Offset(path, lo) = at else { continue };
+            let path = self.root.whole(path);
+            let mut here: Vec<_> =
+                self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)).collect();
+            if here.is_empty() {
+                let callee = self.p.survey.call_around(&path, *lo);
+                here.extend(callee.and_then(|at| self.tried.get_key_value(at)));
+            }
+            judged.extend(here);
         }
         for (at, forms) in judged {
             for ((rung, companion), by) in forms {
@@ -2204,13 +2339,15 @@ impl Judged<'_> {
         let tried = self.tried(item, texts);
         let held = self.held_by(item, texts);
         let class = item.row.class.name();
-        let resolutions = rules.of(&Cause {
+        let cause = Cause {
             id: &item.id,
             class,
             sides: self.sides(item, rules.names, told),
             evidence: &evidence,
             equal: item.equal,
-        });
+        };
+        let (stuck, gap) = self.stuck(item);
+        let resolutions = if stuck { Vec::new() } else { rules.of(&cause) };
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
@@ -2248,6 +2385,7 @@ impl Judged<'_> {
         } else {
             ("message", Value::Str(item.row.message.clone()))
         });
+        fields.extend(item.digest.iter().flat_map(|of| of.fields(&self.root, texts)));
         fields.extend(item.unchecked(unchecked));
         fields.extend([
             ("entities", Value::Array(entities)),
@@ -2256,8 +2394,7 @@ impl Judged<'_> {
             ("tried", Value::Array(tried.collect())),
         ]);
         fields.extend(self.front_end_words(item).map(|words| ("front_end", Value::Array(words))));
-        let steps = resolutions.iter().map(Resolution::json).collect();
-        fields.push(("resolutions", Value::Array(steps)));
+        fields.extend(steps_of(&resolutions, gap));
         fields.extend(item.row.keys.map(|keys| {
             let [rule, image] = keys.map(|key| Value::Str(key.to_string()));
             ("keys", json_obj(vec![("rule", rule), ("image", image)]))
@@ -2296,6 +2433,8 @@ impl Judged<'_> {
             ("classes", Value::Null),
             ("conflict", Value::Null),
             ("gap", Value::Null),
+            (NO_STEPS, Value::Null),
+            (ALL_ITEMS, Value::Null),
         ];
         fields.extend(
             self.decided
@@ -2375,6 +2514,8 @@ impl Judged<'_> {
             let told = all_told(&rows);
             let locals = |rows: &mut [Row]| rows.iter_mut().for_each(|row| self.name_locals(row));
             locals(&mut rows);
+            // The findings that are in an item of the digest are still known.
+            let findings = self.under_digest(&refused, &mut rows).map(|rows| group(rows, &name));
             let grouped = |rows| {
                 let mut items = group(rows, &name);
                 self.after_directives(&mut items);
@@ -2387,8 +2528,8 @@ impl Judged<'_> {
                 // A unit without a plan hides no reason that names it.
                 let seen: Vec<_> =
                     seen.iter().copied().filter(|item| item.row.class != Class::Plan).collect();
-                let mut others = self.others(&seen, unparsed, accepted);
                 // None of these is about the image, so they change no other item.
+                let mut others = self.others(&seen, unparsed, accepted);
                 others.extend(self.openings());
                 locals(&mut others);
                 if others.is_empty() {
@@ -2398,13 +2539,14 @@ impl Judged<'_> {
                 rows.extend(others);
                 Some(grouped(rows))
             };
+            let seen = || findings.as_ref().unwrap_or(&items).iter();
             let left_out = LeftOut::of(&items);
             // An item that is left out says nothing, so it hides no such reason.
             let listed = (!left_out.items.is_empty()).then(|| {
-                let seen: Vec<_> = items.iter().filter(|item| left_out.lists(item)).collect();
+                let seen: Vec<_> = seen().filter(|item| left_out.lists(item)).collect();
                 with_others(&seen)
             });
-            let all = with_others(&items.iter().collect::<Vec<_>>());
+            let all = with_others(&seen().collect::<Vec<_>>());
             Ok(Causes {
                 refused: refused.clone(),
                 items: all.unwrap_or(items),
@@ -2554,6 +2696,8 @@ impl Judged<'_> {
         let (items, found): (Vec<_>, Vec<_>) = listed.map(one).unzip();
         let ids = items.iter().map(|item| own_text(item, "id").to_owned());
         let steps = Steps { of: ids.zip(found).collect(), cxx20: rules.cxx20 };
+        // No reason against the image, so neither a waiver nor a step is about one.
+        let items = [self.spreads(told, &mut texts), items].concat();
         // `LookPast` fills these.
         fields.push(("look_past", Value::Null));
         fields.push(("tool_gaps", Value::Null));
@@ -2567,12 +2711,22 @@ impl Judged<'_> {
         self.list(&causes, &BTreeSet::new())
     }
 
-    /// The end with a refused reader left, and the items `waived`.
-    fn left(&self, mut causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
+    /// The list of this image, whoever accepts it and whatever a steps file says (WP-1091).
+    pub fn by_itself(&self) -> Result<Listed> {
+        let mut causes = self.causes(&[], self.overruled(true)?)?;
+        self.list_left(&mut causes, &BTreeSet::new())
+    }
+
+    fn list_left(&self, causes: &mut Causes, waived: &BTreeSet<String>) -> Result<Listed> {
         // Where the digest judges, each reader is told by itself (WP-984).
         let of = self.for_texts.iter().map(|(id, _, rows)| (*id, rows.clone()));
         self.list_overruled(&mut causes.over, of);
-        let list = self.list(&causes, waived)?;
+        self.list(causes, waived)
+    }
+
+    /// The end with a refused reader left, and the items `waived`.
+    fn left(&self, mut causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
+        let list = self.list_left(&mut causes, waived)?;
         Ok(Applied::Refused(list, causes.over, causes.by_rule))
     }
 
@@ -2627,7 +2781,9 @@ impl Judged<'_> {
                     Applied::Accepted(accepted.beside(causes.by_rule), causes.over)
                 }
                 Ok(waive::Decision::Some(waived)) => self.left(causes, &waived)?,
-                Err(why) => Applied::Wrong(self.list(&causes, &BTreeSet::new())?, why),
+                Err(why) => {
+                    Applied::Wrong(self.list(&causes, &BTreeSet::new())?, why, causes.refused)
+                }
             },
         )
     }
@@ -2644,8 +2800,8 @@ pub(super) enum Applied {
     Accepted(waive::Accepted, Overruled),
     /// A refused reader is left. With those that the digest accepts all the same.
     Refused(Listed, Overruled, waive::Accepted),
-    /// A line cannot be applied, and why.
-    Wrong(Listed, String),
+    /// A line cannot be applied, and why. With the readers that are refused.
+    Wrong(Listed, String, BTreeSet<Digest>),
 }
 
 /// How many items of a list have each word of the front end: one with two words is
@@ -2669,12 +2825,14 @@ pub(super) fn count(list: &mut Value, items: &[Value]) {
         json_u64(items.iter().filter(has).count() as u64)
     };
     let mut classes = CLASSES.map(|c| (c.name(), number("class", c.name()))).to_vec();
-    let more = [NAME_TEXT, PLAN].map(|class| (class, number("class", class)));
+    let more = [NAME_TEXT, PLAN, STAY].map(|class| (class, number("class", class)));
     classes.extend(more.into_iter().filter(|(_, n)| n.as_u64() != Some(0)));
     let numbers = [
         ("classes", json_obj(classes)),
         ("conflict", number("label", "conflict")),
         ("gap", number("label", "gap")),
+        (NO_STEPS, json_u64(items.iter().filter(|item| item.get(STEP).is_some()).count() as u64)),
+        (ALL_ITEMS, json_u64(items.len() as u64)),
     ];
     let Value::Object(fields) = list else { return };
     for (key, value) in numbers {
@@ -2745,6 +2903,17 @@ fn own_text<'a>(item: &'a Value, key: &str) -> &'a str {
     item.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// The field that says in words why the search stopped (WP-1072): of the list, of the
+/// control's report and of the summary.
+pub(super) const WHY: &str = "why_stopped";
+
+/// Say at the head of `list` why the search stopped.
+pub(super) fn say_why(list: &mut Value, why: Vec<(String, Value)>) {
+    let Value::Object(fields) = list else { return };
+    let at = fields.iter().position(|(key, _)| key == "classes").unwrap_or(fields.len());
+    fields.splice(at..at, why);
+}
+
 /// Write the list and the files of its steps, and say where the list is.
 pub(super) fn write(dir: &Path, list: &Value, steps: &Steps, basis: &Basis<'_>) -> Result<Value> {
     let (given, policy) = (basis.given, basis.args.policy.as_deref());
@@ -2756,16 +2925,37 @@ pub(super) fn write(dir: &Path, list: &Value, steps: &Steps, basis: &Basis<'_>) 
         let lines = if is_file(&path, policy) { &next } else { lines };
         crate::migrate_run::write_file_atomic(&path, lines.as_bytes())?;
     }
-    let path = dir.join(JSON);
-    let json = slip_model::json::write_pretty(list)
-        .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
-    crate::migrate_run::write_file_atomic(&dir.join(TEXT), words(list).as_bytes())?;
-    crate::migrate_run::write_file_atomic(&path, json.as_bytes())?;
-    let items = list.get("items").and_then(Value::as_array).map_or(0, <[Value]>::len);
+    let (path, items) = write_list(dir, &[JSON, TEXT].map(str::to_owned), list)?;
     Ok(json_obj(vec![
         ("file", Value::Str(path.display().to_string())),
         ("items", json_u64(items as u64)),
+        (NO_STEPS, list.get(NO_STEPS).cloned().unwrap_or(Value::Null)),
     ]))
+}
+
+/// The names of the two files of the list of judgment `number`.
+pub(super) fn of_judgment(number: u64) -> [String; 2] {
+    ["json", "txt"].map(|end| format!("{JUDGMENT}{number}.{end}"))
+}
+
+/// The steps file `policy`, if it is one of the two files of the list of judgment `number`.
+pub(super) fn given(dir: &Path, number: u64, policy: Option<&Path>) -> Option<PathBuf> {
+    of_judgment(number).map(|name| dir.join(name)).into_iter().find(|path| is_file(path, policy))
+}
+
+/// Write the list as JSON and in words, and say where the JSON is and how many items it has.
+pub(super) fn write_list(
+    dir: &Path,
+    [json, text]: &[String; 2],
+    list: &Value,
+) -> Result<(PathBuf, usize)> {
+    let path = dir.join(json);
+    let json = slip_model::json::write_pretty(list)
+        .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+    crate::migrate_run::write_file_atomic(&dir.join(text), words(list).as_bytes())?;
+    crate::migrate_run::write_file_atomic(&path, json.as_bytes())?;
+    let items = list.get("items").and_then(Value::as_array).map_or(0, <[Value]>::len);
+    Ok((path, items))
 }
 
 /// What the list is made of.
@@ -2790,9 +2980,38 @@ struct Causes {
     unchecked: bool,
 }
 
-/// What an item of the class `plan` says in place of a step.
+/// WP-1084. The field of an item that no step is known for.
+const STEP: &str = "step";
+/// How many of the items of a list have it, and how many there are.
+const NO_STEPS: &str = "items_without_a_step";
+const ALL_ITEMS: &str = "items_total";
+
+/// What is missing for a step where a reader has no verdict.
+const GAP_OF_NO_VERDICT: &str = "no verdict";
+
+/// The kind of an item of a name that finds another entity in the image.
+const DENOTES_OTHER: &str = "denotes_other";
+
+/// What says that an item has no step, and what in the tool is missing for one.
+fn no_step_of(gap: &str) -> (&'static str, Value) {
+    (STEP, Value::Str(format!("none, a gap of the tool ({gap})")))
+}
+
+/// The steps of an item, or that it has none.
+fn steps_of(steps: &[Resolution], gap: &str) -> impl Iterator<Item = (&'static str, Value)> {
+    let none = steps.is_empty().then(|| no_step_of(gap));
+    let steps = steps.iter().map(Resolution::json).collect();
+    [("resolutions", Value::Array(steps))].into_iter().chain(none)
+}
+
+fn no_step_line(item: &Value) -> Option<String> {
+    item.get(STEP).map(|_| format!("step: {}", word(item, STEP)))
+}
+
+/// What an item of the class `plan`, or of a reader without a verdict, says in place of a step.
 fn no_step(kind: &str) -> &'static str {
     match kind {
+        NO_VERDICT => NO_STEP_FOR_NO_VERDICT,
         "unit_not_parsed" => NO_STEP_FOR_UNPARSED,
         _ if kind.ends_with("lookup_unknown") => NO_STEP_FOR_LOOKUP,
         _ => NO_STEP,
@@ -2874,7 +3093,7 @@ fn report(
     }
     let _ = write!(out, "\nwitness: {}", witness.unwrap_or("the image, no reader"));
     let _ = write!(out, "\nsaid: {}", item.row.message);
-    if item.row.class == Class::Plan {
+    if item.row.class == Class::Plan || item.row.kind == NO_VERDICT {
         let _ = write!(out, "\n{}", no_step(&item.row.kind));
         return out;
     }
@@ -2949,6 +3168,10 @@ fn words(list: &Value) -> String {
     let classes = fields(&of(list, "classes"));
     let mut decided = fields(list);
     decided.retain(|(name, _)| name.starts_with("decided_by_") || name == "not_decided");
+    if list.get(OF_JUDGMENT).is_some() {
+        let number = word(list, OF_JUDGMENT);
+        let _ = writeln!(out, "the list of judgment {number}, after which the search went on");
+    }
     let _ = writeln!(
         out,
         "{} owned, {} proposed, {} declared to stay\n{} reader(s): {} accepted, {} not parsed, {} refused, {} without a verdict\n{} conflict(s), {} gap(s)\n{}\n{}",
@@ -2974,6 +3197,10 @@ fn words(list: &Value) -> String {
             word(&left_out, "readers")
         );
     }
+    if list.get(NO_STEPS).is_some() {
+        let [none, all] = [NO_STEPS, ALL_ITEMS].map(|key| word(list, key));
+        let _ = writeln!(out, "items without a step: {none} of {all}");
+    }
     let look_past = of(list, "look_past");
     let strings = |v: &Value, key: &str| {
         let all = v.get(key).and_then(Value::as_array).unwrap_or_default();
@@ -2987,6 +3214,9 @@ fn words(list: &Value) -> String {
             strings(&look_past, "stays")
         );
     }
+    if list.get(WHY).is_some() {
+        let _ = writeln!(out, "why the search stopped: {}", word(list, WHY));
+    }
     for item in list.get("items").and_then(Value::as_array).unwrap_or_default() {
         let state = if word(item, "state") == "looked_past" { ", looked past" } else { "" };
         let mut lines = vec![format!(
@@ -2996,6 +3226,14 @@ fn words(list: &Value) -> String {
             word(item, "class"),
             word(item, "kind")
         )];
+        if word(item, "class") == STAY {
+            let at = item.get("place").filter(|at| at.get("file").is_some());
+            lines.extend(at.map(|at| format!("at {}", at_text(at))));
+            lines.extend(stays::lines(item));
+            lines.extend(no_step_line(item));
+            let _ = writeln!(out, "\n{}", lines.join("\n  "));
+            continue;
+        }
         let readers = of(item, "readers");
         let blocks = word(item, "blocks");
         let count = word(&readers, "count");
@@ -3047,13 +3285,16 @@ fn words(list: &Value) -> String {
         let entities = item.get("entities").and_then(Value::as_array).unwrap_or_default();
         let omitted = item.get("entities_omitted").and_then(Value::as_u64).unwrap_or_default();
         let room = LINES - lines.len();
+        // What WP-1084 adds is beside the lines of the others.
+        lines.extend(digest::lines(item));
         // The steps come before what is only near, and leave two lines at least.
-        let steps = if word(item, "class") == PLAN {
+        let steps = if word(item, "class") == PLAN || word(item, "kind") == NO_VERDICT {
             vec![no_step(&word(item, "kind")).to_owned()]
         } else {
             steps(item, room.saturating_sub(2))
         };
         let room = room - steps.len();
+        let steps: Vec<_> = steps.into_iter().chain(no_step_line(item)).collect();
         let all = entities.len() <= room && omitted == 0;
         let shown = if all { entities.len() } else { entities.len().min(room - 1) };
         let near = |e: &&Value| e.get("role").and_then(Value::as_str) == Some("near");
@@ -3132,11 +3373,36 @@ pub(in super::super::super) fn clear(
             }
             continue;
         }
-        match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(Failure::Input(format!("{}: {e}", path.display())));
-            }
-            _ => {}
+        remove(&path)?;
+    }
+    Ok(())
+}
+
+fn remove(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(Failure::Input(format!("{}: {e}", path.display())))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Remove the lists of single judgments (WP-1091). They are found by their names: an earlier
+/// run can have had more judgments than this one may have.
+pub(in super::super::super) fn clear_judgments(dir: &Path, policy: Option<&Path>) -> Result<()> {
+    let failed = |e| Failure::Input(format!("{}: {e}", dir.display()));
+    let files = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        files => files.map_err(failed)?,
+    };
+    for file in files {
+        let name = file.map_err(failed)?.file_name();
+        let number = name.to_str().and_then(|name| name.strip_prefix(JUDGMENT)?.split_once('.'));
+        let number = number.and_then(|(number, _)| number.parse().ok());
+        let ours = number.is_some_and(|number| of_judgment(number).iter().any(|of| name == **of));
+        let path = dir.join(&name);
+        if ours && !is_file(&path, policy) {
+            remove(&path)?;
         }
     }
     Ok(())

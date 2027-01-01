@@ -245,12 +245,22 @@ fn no_line_accepts(
 fn check_list(code: Option<i32>, root: &std::path::Path, silent: &[&str]) -> (String, String) {
     let list = conflicts(code, root, silent.len() as u64);
     let text = |of: &Value, key: &str| of.get(key).unwrap().as_str().unwrap().to_owned();
-    let [item] = list.get("items").unwrap().as_array().unwrap() else { panic!("{list:?}") };
-    let said = ["class", "kind", "label"].map(|key| text(item, key));
-    assert_eq!(said, ["unattributed", "no_verdict", "gap"]);
-    assert_eq!(item.get("place"), Some(&Value::Null));
-    let witness = text(item.get("readers").unwrap(), "witness");
-    assert!(silent.iter().any(|file| witness.ends_with(file)), "{list:?}");
+    let items = list.get("items").unwrap().as_array().unwrap();
+    // Each is an item of its own, at its unit (WP-1072).
+    let mut files = Vec::new();
+    for item in items {
+        let said = ["class", "kind", "label"].map(|key| text(item, key));
+        assert_eq!(said, ["unattributed", "no_verdict", "gap"]);
+        let file = text(item.get("place").unwrap(), "file");
+        let witness = text(item.get("readers").unwrap(), "witness");
+        assert_eq!(witness, file, "{list:?}");
+        files.push(file.rsplit_once('/').unwrap().1.to_owned());
+    }
+    files.sort_unstable();
+    let mut silent = silent.to_vec();
+    silent.sort_unstable();
+    assert_eq!(files, silent, "{list:?}");
+    let item = &items[0];
     (text(item, "id"), text(item, "evidence"))
 }
 

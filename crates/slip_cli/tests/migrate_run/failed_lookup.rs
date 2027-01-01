@@ -201,6 +201,7 @@ fn a_lookup_that_many_directives_lead_to_is_not_published() {
         "DerivedIndeterminate dep/dep.h:21",
         "DerivedOnlyPost dep/dep.h:16",
         "SideEffectUnplaced dep/dep.h:17",
+        "digest_different dep/dep.h:16",
     ];
     let causes =
         [("complete", complete), ("complete_order", &["DerivedIndeterminate dep/dep.h:22"])];
@@ -336,8 +337,8 @@ fn wp907_known_loss_an_unrelated_function_in_the_destination() {
 #[test]
 fn a_trial_with_a_side_effect_is_not_published() {
     let causes: [(_, &[_]); 2] = [
-        ("ordinary_lookup_start", &["DerivedOnlyPost dep/dep.h:2"]),
-        ("source_start", &["DerivedOnlyPre dep/dep.h:2"]),
+        ("ordinary_lookup_start", &["DerivedOnlyPost dep/dep.h:2", "digest_different dep/dep.h:2"]),
+        ("source_start", &["DerivedOnlyPre dep/dep.h:2", "digest_different dep/dep.h:2"]),
     ];
     check_lists("trial", &programs::a_trial_with_a_side_effect(), &causes, &[]);
 }

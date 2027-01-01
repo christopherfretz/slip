@@ -1,6 +1,7 @@
 //! WP-610. Two readers of one macro can take different entities by the same
 //! text. A ladder has that text once, and each reader is judged on what it
 //! selected itself.
+use super::one_pass::by_digest;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
 use super::wp636_stays::{answered, causes, same_value};
@@ -80,6 +81,7 @@ const TAKES: [&str; 2] = ["legacy::detail::Take(int)", "legacy::detail::Take(lon
 
 #[test]
 fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
+    let _judge = by_digest();
     let lvalue = "int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + ";
     let rvalue = "int other() { return EXPECT_TAKE(legacy::Box<int>{1}); }\n";
     let constant = "template <class T> int Take(const Box<T> &b) { return b.v + 2; }\n";

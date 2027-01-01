@@ -92,6 +92,7 @@ mod repairs;
 pub(crate) mod reread;
 mod second;
 mod spelling_query;
+mod stay_roots;
 pub(crate) mod steps;
 mod sweep;
 mod unaccepted;
@@ -145,6 +146,8 @@ struct RoundSummary {
     stayers: u64,
     /// Final fold counts when its image was withheld.
     attempted: Option<StayerCensus>,
+    /// The units with no entity key that have copies on both sides (WP-1074).
+    unnamed_splits: u64,
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
     stay_seeds_by_rule: BTreeMap<String, u64>,
     /// The round's blocking refused sites by class (a site refusal's reason, any
@@ -350,6 +353,7 @@ fn run_steps(
     // Before anything can end the run: a list is of the last run alone (WP-945).
     if let Some(dir) = &a.rounds_dir {
         sweep::control::conflicts::clear(dir, a.policy.as_deref(), given.as_deref().ok())?;
+        sweep::control::conflicts::clear_judgments(dir, a.policy.as_deref())?;
     }
     let given = given?;
 
@@ -1515,6 +1519,7 @@ fn run_steps(
             basis_verified: true,
             movers: reported.mover_units.len() as u64,
             stayers: reported.stayer_units.len() as u64,
+            unnamed_splits: reported.unnamed_splits.len() as u64,
             pins_added: pin_count,
             pins_total: pin_count,
             frozen_added: frozen_count,
@@ -1905,6 +1910,10 @@ fn run_steps(
                     Ok(())
                 },
             )?;
+            if let Some(dir) = &a.rounds_dir {
+                // They are of images that were not published (WP-1091).
+                sweep::control::conflicts::clear_judgments(dir, a.policy.as_deref())?;
+            }
         } else {
             // Final EditSet was refused: write empty patch / empty VFS overlay if requested,
             // and mark any observer whose edits were withheld by the refused set.
@@ -2073,6 +2082,7 @@ fn run_steps(
             if one_pass {
                 let last = rounds.last().and_then(|round| round.ladder_report.as_ref());
                 fields.extend(sweep::unwritten::summary(last));
+                fields.extend(sweep::control::stopped(last));
             }
             if let Some(waived) = waived.and_then(waive::Accepted::json) {
                 fields.push(("waived".into(), waived));
@@ -3200,7 +3210,6 @@ fn fold_kind(error: &slip_reduce::fold::FoldError) -> &'static str {
         FoldError::ToParent { .. } => "to_parent",
         FoldError::MissingReading { .. } => "missing_reading",
         FoldError::UnlistedDeclaringFiles { .. } => "unlisted_declaring_file",
-        FoldError::ContentKeySplit { .. } => "content_key_split",
     }
 }
 
@@ -3403,6 +3412,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("s8_units", json_u64(rs.s8_units)),
         ("movers", json_u64(rs.movers)),
         ("stayers", json_u64(rs.stayers)),
+        ("unnamed_splits", json_u64(rs.unnamed_splits)),
         ("stay_seeds_by_rule", map_to_json(&rs.stay_seeds_by_rule)),
         ("sites_by_reason", map_to_json(&rs.sites_by_reason)),
         ("macro_edited_t2", json_u64(MACRO_EDITED_T2)),
@@ -3620,6 +3630,9 @@ fn render_summary_json(
         ("policy", final_fold.map_or(Value::Null, |f| policy_report_json(f, unpublished))),
         ("sides", sides_json(final_fold, unpublished)),
         ("stayer_census", census::summary(final_fold, unpublished, pinned_by, follows, rounds)),
+    ]);
+    fields.extend(stay_roots::summary(final_fold));
+    fields.extend([
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).
         (

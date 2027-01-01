@@ -13,6 +13,7 @@ use crate::migrate_run::{protocol, spelling_query, waive};
 use protocol::{Delta, Unit};
 use std::cell::OnceCell;
 use std::rc::Rc;
+use std::time::Instant;
 #[cfg(test)]
 mod audit;
 mod compare;
@@ -28,6 +29,7 @@ mod rows;
 mod stay;
 mod written;
 use compare::Measured;
+pub(in super::super) use compare::stopped;
 use frame::Frame;
 use image::{Declare, Refused};
 pub(super) use late::Failed;
@@ -46,8 +48,11 @@ struct Engine<'a, 'b> {
     driver: &'a mut Driver,
     err: &'a mut dyn Write,
     movers: BTreeSet<Digest>,
+    owned: &'a BTreeSet<Digest>,
     counts: Counts,
     judges: u64,
+    /// The first image of the search is judged, so the next one is of a batch that it tries.
+    trial: bool,
     /// What the searches before this one left of `--judge-rounds`.
     budget: u64,
     /// The site and rung of every step offered so far.
@@ -100,7 +105,9 @@ impl protocol::Driver for Engine<'_, '_> {
             if let Some(turned) = self.turned.get_mut(&image.id.overlay) {
                 turned.says(m);
             }
+            self.list_judgment(image, &answer)?;
         }
+        self.trial = true;
         Ok(answer)
     }
 
@@ -163,6 +170,57 @@ impl protocol::Driver for Engine<'_, '_> {
 }
 
 impl Engine<'_, '_> {
+    /// WP-1091. Write what the image that was just judged shows, before the search goes on: a
+    /// run that is stopped has this list. Nothing is accepted here and nothing noted.
+    fn list_judgment(&self, image: &Prepared, answer: &protocol::Judgment<Measured>) -> Result<()> {
+        // A plan that looks past a collision starts when the list of the run is written.
+        let first = self.p.trace.past.plans == 0;
+        let Some(dir) = self.basis.args.rounds_dir.as_ref().filter(|_| first) else {
+            return Ok(());
+        };
+        let number = self.driver.judge_passes();
+        if let Some(given) = conflicts::given(dir, number, self.basis.args.policy.as_deref()) {
+            slip_exec::progress::note(|| {
+                let given = given.display();
+                format!("list of judgment {number}: not written, {given} is the given steps file")
+            });
+            return Ok(());
+        }
+        let since = Instant::now();
+        let (m, id) = (&answer.evidence, Digest(image.id.overlay));
+        let refused = answer.readers.iter().filter(|(_, reader)| !reader.accepted);
+        let refused: BTreeSet<_> = refused.map(|(&id, _)| Digest(id)).collect();
+        let (basis, images) = (self.basis, &self.driver.images);
+        let mut judged = conflicts::Judged {
+            m,
+            tried: &self.tried,
+            front_end: basis.args.spelling_query.uses().then_some(&self.front_end),
+            accepted: refused.is_empty() && m.publishes,
+            refused,
+            image: (&image.overlay, &image.movers),
+            proposed: &self.movers,
+            plan: basis.fold,
+            owned: self.owned,
+            decided: images.decided(Some(id), basis.selected.len()),
+            equal_by: &|reader| images.found_equal(id, reader),
+            table: self.context.table,
+            p: self.p,
+            basis,
+            root: conflicts::Root::of(basis.args),
+            for_texts: &[],
+            digest_judges: images.digest_judges(id),
+            spaces: OnceCell::new(),
+        };
+        let in_core = if images.digest_judges(id) { judged.in_core(None)? } else { Vec::new() };
+        judged.for_texts = &in_core;
+        let (path, items) = past::write_judgment(dir, number, self.trial, judged.by_itself()?)?;
+        slip_exec::progress::note(|| {
+            let (s, path) = (since.elapsed().as_secs_f64(), path.display());
+            format!("list of judgment {number}: {items} items, {s:.1} s, {path}")
+        });
+        Ok(())
+    }
+
     /// Takes note of the image that the projection has now, with these units, if one can hold it.
     fn projected(&mut self, image: Option<&Prepared>, units: &[Unit]) {
         self.late.image = image.map(|image| image.id);
@@ -248,6 +306,7 @@ pub(super) fn run(
     let mut engine = Engine {
         counts,
         judges: judged,
+        trial: false,
         budget: basis.args.judge_rounds.saturating_sub(judged),
         p: &mut p,
         basis,
@@ -257,6 +316,7 @@ pub(super) fn run(
         driver,
         err,
         movers,
+        owned: &owned,
         steps: BTreeMap::new(),
         alone: BTreeMap::new(),
         written: BTreeSet::new(),
@@ -320,6 +380,7 @@ pub(super) fn run(
                 root: conflicts::Root::of(basis.args),
                 accepted: false,
                 for_texts: &[],
+                digest_judges: false,
                 spaces: OnceCell::new(),
             };
             let list = judged.unjudged()?;
@@ -382,6 +443,7 @@ pub(super) fn run(
                         root: conflicts::Root::of(basis.args),
                         accepted,
                         for_texts: &[],
+                        digest_judges: driver.images.digest_judges(Digest(c.id.overlay)),
                         spaces: OnceCell::new(),
                     };
                     // No plan that looks past a collision is published, so no line is of it.
@@ -398,7 +460,7 @@ pub(super) fn run(
                     judged.for_texts = &in_core;
                     let applied = judged.apply(lines, result.stop)?;
                     if let conflicts::Applied::Refused(list, ..)
-                    | conflicts::Applied::Wrong(list, _) = &applied
+                    | conflicts::Applied::Wrong(list, ..) = &applied
                         && !looks_past
                     {
                         driver.spelling_query.uses.gaps_by_word =
@@ -415,7 +477,7 @@ pub(super) fn run(
                             driver.accept_over(image, over, &mut m.verdict.over);
                             driver.waive(image, waived);
                         }
-                        conflicts::Applied::Refused(list, over, by_rule) => {
+                        conflicts::Applied::Refused(mut list, over, by_rule) => {
                             // They hold nothing back.
                             let mut held = rejected.clone();
                             let texts = by_rule.readers();
@@ -423,6 +485,12 @@ pub(super) fn run(
                             let equal = |id| over.is(id) && !over.for_texts.contains(&id);
                             let accepted = |id| equal(id) || texts.contains(&id);
                             held.retain(|id| !accepted(Digest(*id)));
+                            let end = (result.stop, result.forward_stop);
+                            let why = m.why_stopped(end, &held);
+                            conflicts::say_why(&mut list.0, why.clone());
+                            if let Value::Object(fields) = &mut trace {
+                                fields.extend(why);
+                            }
                             let why = m.unpublished(&held, basis.tracks, &p);
                             let told = over.for_texts.clone();
                             driver.images.overrule(image, over, &mut m.verdict.over);
@@ -430,7 +498,11 @@ pub(super) fn run(
                             driver.note_waived(image, by_rule);
                             unpublished = Some((why, list));
                         }
-                        conflicts::Applied::Wrong(list, why) => {
+                        conflicts::Applied::Wrong(mut list, why, refused) => {
+                            let mut held = rejected.clone();
+                            held.retain(|id| refused.contains(&Digest(*id)));
+                            let end = (result.stop, result.forward_stop);
+                            conflicts::say_why(&mut list.0, m.why_stopped(end, &held));
                             p.list_alone(list, basis)?;
                             return Err(Failure::Input(why));
                         }

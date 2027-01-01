@@ -4,7 +4,7 @@
 //!
 //! The programs are reduced from real code. Each compiler reads them in turn, and builds the
 //! sources and the image.
-use super::conflict_list::{at, items, strings, what};
+use super::conflict_list::{at, items, records, strings, what};
 use super::could_find_rows::{judged, last_judged};
 use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{Case, compilers, moved, value};
@@ -163,7 +163,11 @@ impl Ended<'_> {
         let list = self.refused(value_before);
         assert!(!items(&list).is_empty(), "{}: {list:?}", self.ran.at);
         for item in items(&list) {
-            assert_eq!((at(item).0, at(item).1), ("m.cpp", 4), "{}: {item:?}", self.ran.at);
+            // The call is where the records find it, in an item of the digest (WP-1084).
+            let of_records: Vec<_> = records(item).iter().map(at).collect();
+            let own = [at(item)];
+            let places = if of_records.is_empty() { &own[..] } else { &of_records };
+            assert!(places.iter().all(|at| (at.0, at.1) == ("m.cpp", 4)), "{places:?}: {item:?}");
             let tried = rows(item, "tried");
             assert!(tried.iter().all(|t| !strings(t, "refuted_by").is_empty()), "{item:?}");
             let tried: Vec<_> = tried.iter().map(|t| get_str(t, "spelling").unwrap()).collect();

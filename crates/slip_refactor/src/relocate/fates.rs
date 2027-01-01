@@ -16,7 +16,7 @@
 //! argument in kept files into runs of tokens that satisfy a predicate.
 
 use slip_kiln::Unit;
-use slip_kiln::kiln::pp::{DefIx, ExpIx, Fate, PpRecord};
+use slip_kiln::kiln::pp::{DefIx, ExpIx, Fate, PpRecord, SpelledIn};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 
 /// Bound on the made tokens followed from one written token
@@ -113,6 +113,14 @@ impl Account {
 pub(crate) fn stringizer(pp: &PpRecord, sm: &SourceManager, made: Loc) -> Option<DefIx> {
     let exp = pp.made(sm, made)?.exp?;
     Some(pp.exp(exp).def)
+}
+
+/// Whether the `##` that made the token at `made` (a [`Fate::Pasted`] location) joined the
+/// argument token written at `at` to one before it. A path before the name is then no
+/// token (`visit##T`), and behind it nothing changes (`T##Class`).
+pub(crate) fn joined(pp: &PpRecord, sm: &SourceManager, made: Loc, at: Loc) -> bool {
+    let behind = pp.made(sm, made).and_then(|made| made.operands.get(1..)).unwrap_or_default();
+    behind.iter().any(|&operand| pp.spelled_in(sm, operand) == SpelledIn::Arg(at))
 }
 
 /// Whether no copy of the token written at `at` reaches the parser or a
