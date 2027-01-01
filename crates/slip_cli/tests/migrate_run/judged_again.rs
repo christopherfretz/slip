@@ -226,3 +226,40 @@ fn wp1119_each_failed_attempt_leaves_what_it_had() {
     assert!(count("bytes ") == count("unit ") && count("unit ") >= 2, "{lines:?}");
     assert!(lines.iter().all(|line| !line.contains("a second time")), "{lines:?}");
 }
+
+/// The program of `docs/requests/KO2-type-in-the-value-of-a-const-array.md`, without its use of `a`.
+const KO2: &str = "struct S { int m[3]; };\n\
+    template <class T> int f(T, S *s) { const int &n = s->m[1]; return n; }\n\
+    constexpr int a[3] = {1, 2, 3};\n";
+
+/// Today's behaviour. The judge's parse evaluates `n` and so meets `int[3]` before `a`, and the
+/// map's does not. The front end names the type in the value of `a` after the first. Each
+/// attempt has the same odd value, so judging again does not help. With KO2 answered the reader
+/// is accepted, and this test turns into that.
+#[test]
+fn gap_wp1119_const_array_type_by_order() {
+    let reader = [KO2, C].concat();
+    let ran = run("ko2", &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+    assert_eq!(ran.code, 1, "{}", ran.said);
+    assert!(!ran.root.join("final.patch").exists(), "{}", ran.said);
+    let judged = judgments(&ran);
+    assert_eq!(counted(&ran), Some([1, 2 * judged, 1]));
+    let line =
+        |k| format!("c.cpp, its pre-image digests were not the map's (derived c.cpp; attempt {k})");
+    let lines: Vec<_> = (0..judged).flat_map(|_| (1..=2).map(line)).collect();
+    assert_eq!(again(&ran), lines);
+    let files = evidence(&ran);
+    assert_eq!(files.len() as u64, 3 * judged);
+    for text in files.values() {
+        assert_eq!(text.matches("\ngroup ").count(), 1, "{text}");
+        assert!(text.contains("a second walk of this parse gives the same"), "{text}");
+        assert!(text.contains(" a::<value>\n"), "{text}");
+    }
+
+    // The same reader without the template, whose reference the judge's option evaluates.
+    let template = KO2.lines().nth(1).unwrap();
+    let reader = reader.replace(template, "");
+    let ran = run("ko2-plain", &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+    ran.published("c++17");
+    assert_eq!(counted(&ran), None);
+}

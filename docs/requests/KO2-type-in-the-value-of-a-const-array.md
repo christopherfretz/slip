@@ -53,7 +53,8 @@ the two parses equal. Is anything else that stays in the unit able to change by 
 
 Slip digests the value of a constant with its type. The judge parses a reader with `odr_uses`, for the directives that it
 proposes, and compares it with a map that was made without. A reader with both of the above is so without a verdict
-in every run. The outcome digest writes the same type (`kiln_sema/src/outcome/value.rs:120`). The edit of a migration can also exchange the two evaluations,
-and then a unit that did not change reads as changed. Both only refuse: no wrong acceptance is known.
+in every run (`gap_wp1119_const_array_type_by_order`). The outcome digest writes the same type (`kiln_sema/src/outcome/value.rs:120`).
+The edit of a migration can also exchange the two evaluations, and then a unit that did not change reads as changed. Both only refuse: no wrong
+acceptance is known.
 
 Slip has no workaround: it does not repair the type.
