@@ -37,8 +37,8 @@ use super::report::{Details, details, result_summary};
 use super::residue::{extensions, not_instantiated, residue};
 use super::run_record::{Clock, Record, install_signals, interrupted, run_id};
 use super::store::{
-    DiskFiles, StoreBlobs, StoreShards, map_phase_finished, map_shard_of_round, request_of_round,
-    selected_of_round,
+    DiskFiles, PreImage, StoreBlobs, StoreShards, map_phase_finished, map_shard_of_round,
+    request_of_round, selected_of_round,
 };
 use super::unjudged::Places;
 use super::{CommandError, command_error, failure, read_checked, store_error};
@@ -947,6 +947,7 @@ pub(crate) fn main(
             plan: &plan,
             set: &set,
             set_record: &store.object_path(Object::EditSet, &set_id),
+            files: &PreImage::default(),
             declared: checked.declared.as_ref(),
             result: &checked.result,
             result_record: &store.object_path(Object::Result, &checked.result_id),
