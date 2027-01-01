@@ -1256,7 +1256,27 @@ one collapsed claim with `observers` 10000 and eight sample observers.
 observers that replace one range with the same text and mean different
 entities by it have made two different edits of one range (§5.4,
 `divergent`). So have one that writes a spelled piece and one that writes
-the same bytes as a literal.
+the same bytes as a literal, with one exception.
+
+**One entity in two forms (WP-1101).** One token can declare an entity in
+one observer and name it in another: `friend class T;` and `class T *p;`
+declare `T` when nothing did before. The first observer writes a literal
+piece, the second a spelled one. After §5.2, two `replace` claims with
+different `pieces` are **joined** into one edit when all of these hold:
+
+1. they are claims of the same site and give the same new bytes, piece by
+   piece;
+2. they differ only in that a piece is a literal in one and spelled in the
+   other;
+3. their `subjects` (of the collapsed claims) are equal and not empty: both
+   say that the token is that entity.
+
+The joined edit has the spelled piece, so its obligation stays; the
+observers that have a reference at the place answer it (`verify.md` §10.3).
+Its other fields are joined as in the table above, an observer that made
+both claims is counted once, and it is in the groups of both forms (§5.5).
+Everything else stays `divergent`: other bytes, other subjects or none, a
+piece of another kind, a third form. Insertion claims are not joined.
 
 This is decided, for M2 and for a script alike: `divergent` refuses, and
 reduce does not accept a site on equal text alone. The case it costs is
@@ -1290,7 +1310,7 @@ unselected subjects:
 |---|---|
 | `replace` claims with one `pieces`, and nothing else | **live**: a candidate edit |
 | `replace` claims with one `pieces`, and `unresolved` | **live** |
-| `replace` claims with two or more different `pieces` | rejected: `divergent` (`api.md` §7.1 rule 3a) |
+| `replace` claims with two or more different `pieces` | rejected: `divergent` (`api.md` §7.1 rule 3a), unless they are two that §5.3 joins: then as one `pieces` |
 | `replace` and `keep` | rejected: `contested` |
 | `refuse` (whatever else) | rejected: `site_refused` with the reason |
 | `keep` only, or `keep` and `unresolved` | **kept**: listed, not an edit |
@@ -1404,7 +1424,9 @@ with an edit inside one). That is what the effect means, not a
 disagreement let through (`spec/landed/edits/WP-062.md` §5). §5.2's
 treatment is of every shard as well: one more shard can select or
 deselect a subject, or name one at a claim, so that a `replace` becomes
-a `keep` or a `mixed_set` becomes an edit.
+a `keep` or a `mixed_set` becomes an edit. So is the comparison of subjects
+by which §5.3 joins two forms: one more shard can name the subject that
+one of the two claims lacked.
 
 **Every `replace` is explained.** Every site at which some shard claims
 a `replace` is an edit of the set, the site of a refusal, or `kept`

@@ -377,6 +377,42 @@ impl Builder {
         }
     }
 
+    /// Counts the edits of one site by their groups' roots, and gives the root
+    /// of its live edit. `joined`: they are the forms of one edit, which is
+    /// counted once and ties its groups. `rejected`: the site, if the table
+    /// rejected it.
+    fn note_roots(
+        &mut self,
+        roots: &[Option<Digest>],
+        joined: bool,
+        rejected: Option<Span>,
+    ) -> Option<Digest> {
+        let mut live = None;
+        for &root in roots.iter().flatten() {
+            self.roots.insert(root);
+            if let Some(span) = rejected {
+                note_root(&mut self.rejected_roots, root, Some(RootBlame::Replace(span)));
+            }
+            if let Some(other) = live
+                && joined
+                && other != root
+            {
+                self.one_group.union(other, root);
+            }
+            live = Some(root);
+        }
+        let ungrouped = if joined {
+            u64::from(live.is_none())
+        } else {
+            roots.iter().filter(|r| r.is_none()).count() as u64
+        };
+        self.ungrouped += ungrouped;
+        if rejected.is_some() {
+            self.ungrouped_rejected += ungrouped;
+        }
+        live
+    }
+
     /// The site whose claims have all been read: §5.2's treatment and
     /// §5.4's table.
     fn flush(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
@@ -391,7 +427,7 @@ impl Builder {
         self.sites += 1;
         let rejected_site = matches!(out.outcome, Outcome::Rejected { .. });
         let span = (at(pid, s.lo), at(pid, s.hi));
-        let mut live_root = None;
+        let mut roots = Vec::with_capacity(out.edits.len());
         let mut copies = Vec::new();
         for (pieces, _) in &out.edits {
             self.replaces += 1;
@@ -401,32 +437,9 @@ impl Builder {
                     copies.push((at(cp, c.lo), at(cp, c.hi)));
                 }
             }
-            let root = choice.map_or_else(|| cx.ties.find(&identity(&s, pieces)), |l| l.unit);
-            if let Some(r) = root {
-                self.roots.insert(r);
-                if rejected_site {
-                    note_root(&mut self.rejected_roots, r, Some(RootBlame::Replace(span)));
-                }
-            } else if !out.joined {
-                self.ungrouped += 1;
-                if rejected_site {
-                    self.ungrouped_rejected += 1;
-                }
-            }
-            if let (Some(a), Some(b)) = (live_root, root)
-                && out.joined
-                && a != b
-            {
-                self.one_group.union(a, b);
-            }
-            live_root = root.or(live_root);
+            roots.push(choice.map_or_else(|| cx.ties.find(&identity(&s, pieces)), |l| l.unit));
         }
-        if out.joined && live_root.is_none() {
-            self.ungrouped += 1;
-            if rejected_site {
-                self.ungrouped_rejected += 1;
-            }
-        }
+        let live_root = self.note_roots(&roots, out.joined, rejected_site.then_some(span));
         if !out.edits.is_empty() {
             copies.sort_unstable();
             copies.dedup();
