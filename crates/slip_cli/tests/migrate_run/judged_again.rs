@@ -251,6 +251,8 @@ fn gap_wp1119_const_array_type_by_order() {
     let files = evidence(&ran);
     assert_eq!(files.len() as u64, 3 * judged);
     for text in files.values() {
+        // Also in the second judgment: no attempt reads what R2 refused in the first.
+        assert!(text.starts_with("the parse is of this job\n"), "{text}");
         assert_eq!(text.matches("\ngroup ").count(), 1, "{text}");
         assert!(text.contains("a second walk of this parse gives the same"), "{text}");
         assert!(text.contains(" a::<value>\n"), "{text}");

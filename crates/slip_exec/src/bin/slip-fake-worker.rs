@@ -33,6 +33,7 @@
 //! | `hang` | sleeps for ever |
 //! | `alloc:<MiB>` | allocates `<MiB>` MiB and touches every page, holds it for `argv[2]` milliseconds if present, then as `ok` |
 //! | `sleep:<ms>` | sleeps `<ms>` milliseconds, then as `ok` |
+//! | `note:<file>` | appends its process id and a newline to `<file>`, waits for the file `argv[2]` if present, then as `ok` |
 //! | `garbage` | writes `ff ff ff ff` and `garbage` to standard output (a frame length above any limit) and exits 0 |
 //! | `wrong-work` | reports verify measurements for a map job |
 //! | `wrong-observer` | publishes the `ok` shard, answers `Done` naming another observer (the id with its first byte inverted), exits 0 |
@@ -288,6 +289,15 @@ fn behave(job: &Job) -> Result<Shard, String> {
         }
         "wait" => {
             wait_for_gate(std::path::Path::new(value))?;
+            Ok(ok_shard(job))
+        }
+        "note" => {
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(value);
+            file.and_then(|mut f| f.write_all(format!("{}\n", std::process::id()).as_bytes()))
+                .map_err(|e| format!("note: {value}: {e}"))?;
+            if let Some(gate) = arg(2) {
+                wait_for_gate(std::path::Path::new(&gate))?;
+            }
             Ok(ok_shard(job))
         }
         "garbage" => {
