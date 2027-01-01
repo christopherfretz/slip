@@ -643,6 +643,13 @@ impl Row {
 }
 
 impl Row {
+    /// What stays can cure an error that no spelling of its name does (WP-1126). At a kept
+    /// name that has one the units of the notes are its subjects, else they are beside them.
+    fn take_notes(&mut self, notes: &blame::Notes) {
+        let of = if notes.of_name { &mut self.subjects } else { &mut self.noted };
+        of.extend(&notes.movers);
+    }
+
     /// The item is of a unit that the tool cannot judge, whatever single entity stays.
     fn stuck(&self) -> bool {
         self.kind == NO_VERDICT || self.cause.as_ref().is_some_and(|cause| cause.of_source)
@@ -699,6 +706,16 @@ struct Item {
 }
 
 impl Item {
+    /// Takes a unit that it has as a subject or as what it collides with out of the others, and
+    /// one around the place or of the notes out of those near it.
+    fn each_once(&mut self) {
+        let named = |key: &Digest| self.subjects.contains(key) || self.met.contains_key(key);
+        self.enclosing.retain(|key| !named(key));
+        self.noted.retain(|key| !named(key));
+        let beside = |key: &Digest| self.enclosing.contains(key) || self.noted.contains(key);
+        self.near.retain(|key| !named(key) && !beside(key));
+    }
+
     /// The field of an item for a refused reader, if a line of the steps file was
     /// `unchecked` for it (WP-1007).
     fn unchecked(&self, unchecked: bool) -> Option<(&'static str, Value)> {
@@ -888,11 +905,7 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 item.evidence.insert(row.evidence);
                 item.records.insert(row.record);
             }
-            let named = |key: &Digest| item.subjects.contains(key) || item.met.contains_key(key);
-            item.enclosing.retain(|key| !named(key));
-            item.noted.retain(|key| !named(key));
-            let beside = |key: &Digest| item.enclosing.contains(key) || item.noted.contains(key);
-            item.near.retain(|key| !named(key) && !beside(key));
+            item.each_once();
             item
         })
         .collect();
@@ -1609,10 +1622,8 @@ impl Judged<'_> {
         let refusal = self.m.verdict.emitted.get(&reader);
         if reason == "diagnostic" {
             row.error = about.map(|about| about.number);
-            // WP-1126: what stays can cure an error that no spelling of its name does.
             if let Some(notes) = row.error.and_then(|number| self.m.notes.get(&(reader, number))) {
-                let of = if notes.of_name { &mut row.subjects } else { &mut row.noted };
-                of.extend(&notes.movers);
+                row.take_notes(notes);
             }
             if !nothing {
                 row.class = Class::Spelling;

@@ -118,7 +118,7 @@ fn one_call(ran: &Ran, place: (&str, u64, u64), want: &[(&str, &str)]) {
     let [item] = items(&list) else { panic!("{list:?}") };
     assert_eq!(what(item)[..2], ["spelling", "sema_ovl_ambiguous_call"], "{list:?}");
     assert_eq!(at(item), place, "{list:?}");
-    assert!(rows(item, "tried").is_empty(), "{list:?}");
+    assert!(rows(item, "untried").is_empty(), "{list:?}");
     assert_eq!(lines(item), want, "{list:?}");
     assert_eq!(item.get("step").is_some(), want.is_empty(), "{list:?}");
     assert_eq!(judgments(&ran.summary), 1, "{}", ran.said);
