@@ -351,7 +351,8 @@ pub(super) fn run(
     };
     // Another end of the search comes again, whatever its limit.
     let limited = |end: &str| matches!(end, "budget" | "nothing_to_propose");
-    let goes_on = searched.as_ref().is_ok_and(|result| limited(result.forward_stop));
+    let goes_on =
+        engine.late_is_over() && searched.as_ref().is_ok_and(|result| limited(result.forward_stop));
     let untried = late::Untried { goes_on, ..untried };
     let left = goes_on && !untried.at.is_empty();
     let Engine {

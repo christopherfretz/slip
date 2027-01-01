@@ -155,6 +155,8 @@ fn wp1122_a_hidden_global_function_names_its_path() {
     let program = Program { tag: "hidden", dep: HIDDEN, main: &main, others: &[] };
     program.names(&["::str"], 1);
     program.publishes(2, &["return ::str(lib::Set{});"]);
+    // The limit that the step names is enough, and no smaller one is.
+    assert_eq!(program.run("3").code, 0);
     // With two the search ends before its limit, and does not say that it tried all it has.
     let ran = program.run("2");
     let list = ran.refused();

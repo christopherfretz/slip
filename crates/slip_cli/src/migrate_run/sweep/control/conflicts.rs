@@ -2191,6 +2191,21 @@ impl Judged<'_> {
         out
     }
 
+    /// The steps of an item, and what of the tool has no answer if there is none.
+    fn steps(
+        &self,
+        item: &Item,
+        rules: &Rules<'_>,
+        cause: &Cause<'_>,
+        untried: &[String],
+    ) -> (Vec<Resolution>, &'static str) {
+        let (stuck, gap) = self.stuck(item);
+        let goes_on = self.untried.goes_on && !untried.is_empty();
+        let rerun = goes_on.then(|| resolutions::rerun(untried, self.untried.judges));
+        let of_class = if stuck { Vec::new() } else { rules.of(cause) };
+        (rerun.into_iter().chain(of_class).collect(), gap)
+    }
+
     /// The spellings that the search judged.
     fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Refuted)> {
         let mut out = Vec::new();
@@ -2379,8 +2394,7 @@ impl Judged<'_> {
         let entities = entities.map(|(key, role)| self.entity(&key, role, told)).collect();
         let omitted = (item.enclosing.len() + item.near.len()).saturating_sub(AROUND);
         let evidence = item.evidence();
-        let tried = self.tried(item, texts);
-        let untried = self.untried(item);
+        let (tried, untried) = (self.tried(item, texts), self.untried(item));
         let held = self.held_by(item, texts);
         let class = item.row.class.name();
         let cause = Cause {
@@ -2390,11 +2404,7 @@ impl Judged<'_> {
             evidence: &evidence,
             equal: item.equal,
         };
-        let (stuck, gap) = self.stuck(item);
-        let mut resolutions = if stuck { Vec::new() } else { rules.of(&cause) };
-        if self.untried.goes_on && !untried.is_empty() {
-            resolutions.insert(0, resolutions::rerun(&untried, self.untried.judges));
-        }
+        let (resolutions, gap) = self.steps(item, rules, &cause, &untried);
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
