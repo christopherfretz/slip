@@ -351,10 +351,8 @@ pub(super) fn run(
         front_end,
         ..
     } = engine;
-    let worse = searched
-        .as_ref()
-        .ok()
-        .and_then(|result| conflicts::worse::Round::last(result, &steps, context.table));
+    let worse =
+        searched.as_ref().ok().and_then(|result| conflicts::worse::Round::last(result, &steps));
     if let Some(round) = &worse {
         slip_exec::progress::note(|| round.note());
     }

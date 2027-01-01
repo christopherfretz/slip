@@ -947,15 +947,6 @@ impl Texts<'_> {
         Some(String::from_utf8_lossy(&out).into_owned())
     }
 
-    /// What a place says: the text there, and that of its companion.
-    fn form(&mut self, at: &Site, (rung, companion): &Form) -> String {
-        let text = self.spelling(at, rung).unwrap_or_else(|| "?".into());
-        match companion.as_ref().and_then(|rung| self.spelling(at, rung)) {
-            Some(more) => format!("{text}; {}", more.trim().trim_end_matches(';')),
-            None => text,
-        }
-    }
-
     /// Line and column of an offset, from 1. None if the file cannot be read.
     fn line(&mut self, path: &[u8], offset: u64, image: bool) -> Option<(u64, u64)> {
         let text = self.of(path, image)?;
@@ -2186,8 +2177,12 @@ impl Judged<'_> {
             judged.extend(here);
         }
         for (at, forms) in judged {
-            for (form, by) in forms {
-                out.push((texts.form(at, form), by.clone()));
+            for ((rung, companion), by) in forms {
+                let mut text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
+                if let Some(more) = companion.as_ref().and_then(|rung| texts.spelling(at, rung)) {
+                    text = format!("{text}; {}", more.trim().trim_end_matches(';'));
+                }
+                out.push((text, by.clone()));
             }
         }
         out

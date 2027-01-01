@@ -15,39 +15,28 @@ pub(in super::super) struct Round {
     kept: bool,
     worse: BTreeSet<Digest>,
     gained: usize,
-    /// What it writes at each place. The two places of one directive are one step.
-    steps: BTreeMap<Site, Form>,
+    /// How many steps it has.
+    of: usize,
+    /// What they write, in the order of their places.
+    steps: BTreeMap<Site, Rung>,
 }
 
 impl Round {
     pub fn last<I>(
         result: &protocol::Outcome<I, Measured>,
         steps: &BTreeMap<Delta, (Site, Rung)>,
-        table: &Physical,
     ) -> Option<Self> {
         if result.forward_stop != protocol::Stop::ReadersWorse.as_str() {
             return None;
         }
         let trial = result.generations.last()?.trials.last()?;
         let written = trial.units.iter().flatten().filter_map(|delta| steps.get(delta));
-        let written: BTreeMap<_, _> = written.map(|(at, rung)| (at, rung)).collect();
-        let second = |at: &Site| proposals::companion(table, at);
-        let seconds: BTreeSet<_> = written.keys().filter_map(|at| second(at)).collect();
-        // A companion that the round leaves as it is stands in the image that the search ended on.
-        let frame = result.control.as_ref().map(|c| &c.judgment.evidence.frame);
-        let form = |at: &Site, rung: &Rung| {
-            let more = second(at).and_then(|at| {
-                let stands = || frame?.sites.get(&at).map(Ladder::chosen);
-                written.get(&at).copied().or_else(stands).cloned()
-            });
-            (rung.clone(), more.filter(|rung| *rung != Rung::Base))
-        };
-        let steps = written.iter().filter(|(at, _)| !seconds.contains(**at));
         Some(Self {
             kept: trial.declined.is_none(),
             worse: trial.regressed.iter().copied().map(Digest).collect(),
             gained: trial.improved.len(),
-            steps: steps.map(|(at, rung)| ((*at).clone(), form(at, rung))).collect(),
+            of: trial.units.len(),
+            steps: written.cloned().collect(),
         })
     }
 
@@ -57,7 +46,7 @@ impl Round {
             "readers worse: {}, gained {}, round of {} steps, ends on {}",
             self.worse.len(),
             self.gained,
-            self.steps.len(),
+            self.of,
             if self.kept { "the round's image" } else { "the image before" }
         )
     }
@@ -76,12 +65,12 @@ impl Judged<'_> {
             let track = self.basis.tracks.iter().find(|track| track.observer == id);
             let read = |at: &Site| track.is_some_and(|t| t.inputs.contains(coordinates(at).0));
             let steps: Vec<_> = round.steps.iter().filter(|(at, _)| read(at)).collect();
-            let listed = steps.iter().take(LISTED).map(|(at, form)| {
+            let listed = steps.iter().take(LISTED).map(|(at, rung)| {
                 let (path, lo, ..) = coordinates(at);
                 let at_step = self.at(path, lo);
                 json_obj(vec![
                     ("place", place(Some(&at_step), None, &self.root, &mut texts)),
-                    ("spelling", Value::Str(texts.form(at, form))),
+                    ("spelling", Value::Str(written(at, texts.spelling(at, rung)))),
                 ])
             });
             let listed = listed.collect();
@@ -95,10 +84,19 @@ impl Judged<'_> {
             ("kept", Value::Bool(round.kept)),
             ("gained", json_u64(round.gained as u64)),
             ("readers", json_u64(round.worse.len() as u64)),
-            ("steps_of_round", json_u64(round.steps.len() as u64)),
+            ("steps_of_round", json_u64(round.of as u64)),
             ("each", Value::Array(each)),
         ]);
         (GOT_WORSE.into(), field)
+    }
+}
+
+/// The text of a step. An insertion is without the blanks around it and its `;`.
+fn written(at: &Site, text: Option<String>) -> String {
+    let text = text.unwrap_or_else(|| "?".into());
+    match at {
+        Site::Range(_) => text,
+        Site::Insert(_) => text.trim().trim_end_matches(';').into(),
     }
 }
 

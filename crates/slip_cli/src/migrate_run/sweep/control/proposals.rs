@@ -63,7 +63,7 @@ pub(super) fn form<'a>(
 }
 
 /// Where a pair writes the second directive, for the directive whose name is at `at`.
-pub(super) fn companion(table: &Physical, at: &Site) -> Option<Site> {
+fn companion(table: &Physical, at: &Site) -> Option<Site> {
     let Site::Range(name) = at else { return None };
     let mut rows = table.directives.get(&name.path)?.iter();
     let (&(_, end), _) =
