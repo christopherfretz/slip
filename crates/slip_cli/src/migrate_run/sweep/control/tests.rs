@@ -1406,6 +1406,46 @@ fn wp896_the_names_of_a_group_step_together() {
     }
 }
 
+/// WP-1122. What is left is what the search would go on with, also where it ended before it
+/// read its last trial. Asking changes nothing, and a trial without a judgment refutes nothing.
+#[test]
+fn wp1122_what_is_left_is_what_the_search_goes_on_with() {
+    let m = measured(&kept_names(), &[at(10), at(50)], &[]);
+    let (first, second) = (b"a::f".to_vec(), b"::a::f".to_vec());
+    let (both, last) = (vec![first.clone(), second.clone()], vec![second.clone()]);
+    for (judged, failures, f, g) in [
+        (true, at(10), &last, &both),
+        (true, at(50), &both, &last),
+        (true, at(20), &last, &last),
+        (false, at(10), &both, &both),
+    ] {
+        with_groups(kept_names(), |engine| {
+            let trial = engine.choices(&m, &BTreeSet::new()).unwrap();
+            engine.late.trial = trial.into_iter().map(|mut c| c.pop_front().unwrap()).collect();
+            let id = protocol::ImageId { plan: ENTITY.0, overlay: ENTITY.0, declared: ENTITY.0 };
+            engine.late.image = Some(id);
+            if judged {
+                let failures = BTreeSet::from([failures]);
+                engine.late.judged.insert(id, [failures.clone(), failures]);
+            }
+            let want = BTreeMap::from([(at(10), f.clone()), (at(50), g.clone())]);
+            assert_eq!(engine.untried(&m).unwrap().at, want);
+            assert!(engine.p.trace.late.is_empty());
+            if judged {
+                engine.read_trial();
+                assert_eq!(engine.untried(&m).unwrap().at, want);
+            }
+        });
+    }
+    // The spelling of the image is not left, whoever refuses it.
+    let mut p = kept_names();
+    assert!(p.ladders.retry(&at(10), &write(b"a::f")));
+    let m = measured(&p, &[at(10)], &[]);
+    with_groups(p, |engine| {
+        assert_eq!(engine.untried(&m).unwrap().at, BTreeMap::from([(at(10), last)]));
+    });
+}
+
 /// A judgment refuses another name of a group while a spelling of the group stands. From
 /// then on all names of the group step, also one that nothing refused.
 #[test]
