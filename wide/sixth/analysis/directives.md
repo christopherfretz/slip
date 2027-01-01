@@ -23,7 +23,7 @@ the stayers in those namespaces: `clang::dataflow::test::SolverTest`, `clang::da
 
 records with something that stays or is not known found through the directive: {'retargeted': 655, 'kept': 12}
 
-other namespaces in the lists, by records: retargeted `clang::ento` 153, retargeted `clang::diag` 122, retargeted `clang::CodeGen` 61, retargeted `clang::tok` 54, retargeted `clang::tooling` 51, retargeted `clang::Builtin` 42, retargeted `clang::SrcMgr` 29, retargeted `clang::sema` 28, retargeted `clang::ast_matchers` 23, retargeted `clang::driver` 21, retargeted `clang::attr` 19, retargeted `clang::serialization` 18, retargeted `clang::arcmt` 18, retargeted `clang::ObjCPropertyAttribute` 13, retargeted `clang::concepts` 10, retargeted `clang::cxtu` 10, retargeted `clang::cxstring` 9, kept `clang::ast_matchers` 9, retargeted `clang::syntax` 9, retargeted `clang::cxcursor` 8
+other namespaces in the lists, by records: retargeted `clang::ento` 153, retargeted `clang::diag` 122, retargeted `clang::CodeGen` 61, retargeted `clang::tok` 54, retargeted `clang::tooling` 51, retargeted `clang::Builtin` 42, retargeted `clang::SrcMgr` 29, retargeted `clang::sema` 28, retargeted `clang::ast_matchers` 23, retargeted `clang::driver` 21, retargeted `clang::attr` 19, retargeted `clang::serialization` 18, retargeted `clang::arcmt` 18, retargeted `clang::ObjCPropertyAttribute` 13, retargeted `clang::concepts` 10, retargeted `clang::cxtu` 10, retargeted `clang::syntax` 9, kept `clang::ast_matchers` 9, retargeted `clang::cxstring` 9, retargeted `clang::frontend` 8
 
 0 different entities that the plan does not know, by the directives that find them:
 

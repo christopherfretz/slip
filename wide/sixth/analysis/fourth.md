@@ -1,23 +1,4 @@
-judgment file `-`; images not parsed 0, with a first error 0; list `conflicts.judgment-1.json`, 0 items
-
-## 1. W1: a qualified name in a macro argument
-
-
-forward declaration with a nested name: 0 images by first error
-
-a paste that makes no token: 0 images by first error
-
-`place_read_two_ways`: 0 items, roots 0, by file {}
-
-
-## 2. W2: a directive or qualifier that names `clang`
-
-
-expected namespace name: 0 images by first error
-
-undeclared identifier 'clang': 0 images by first error
-
-any other first error that names 'clang' alone: 0 images by first error
+The judgment over time. The first two parts of this table need the list, which this run does not have.
 
 ## 3. W3: the judgment over time
 
