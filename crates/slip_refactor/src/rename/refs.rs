@@ -99,6 +99,20 @@ fn span_key(s: Span) -> (u32, u32) {
     (s.lo.to_raw(), s.hi.to_raw())
 }
 
+/// Whether the written reference is the name of a declaration too: of an
+/// explicit specialisation or instantiation, of a redeclaration outside its
+/// scope, of a befriended function. `friend class T;` and `struct T x;` name
+/// the class as any type specifier does.
+fn names_a_declaration(role: Role, kind: Option<KeyKind>) -> bool {
+    match role {
+        Role::SpecTarget | Role::Redecl => true,
+        Role::Elaborated => {
+            matches!(kind, Some(KeyKind::Function | KeyKind::FunctionTemplate))
+        }
+        _ => false,
+    }
+}
+
 /// Claims `hits`, the references `target::seeds` kept.
 pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
     let classes = ctx.asks_for_classes();
@@ -161,6 +175,9 @@ pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
             a => a,
         };
         match action {
+            Action::Edit if names_a_declaration(r.role, kind) => {
+                ctx.claims.replace_declared(&ctx.sites, r.name, &[id], written);
+            }
             Action::Edit => ctx.claims.replace(&ctx.sites, r.name, &[id], written),
             Action::UsingDecl | Action::Refuse => {
                 ctx.claims.refuse(&ctx.sites, r.name, &[id], Reason::UnsupportedRole);

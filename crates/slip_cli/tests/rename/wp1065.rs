@@ -310,8 +310,8 @@ fn wp1065_an_opaque_declaration_in_another_header() {
     assert!(out.value("verify:").unwrap().starts_with("verified 2, "), "{out:?}");
 }
 
-/// §2: a name in a macro argument is edited and one in a macro body refuses, as for a
-/// class.
+/// §2: a name in a macro argument is edited, and one in a macro body too (WP-1103), as
+/// for a class; a pasted one refuses.
 #[test]
 fn wp1065_a_place_in_a_macro() {
     // The body has the qualifier, the argument the name.
@@ -338,22 +338,19 @@ int main() {  return int(FULL(n, @, A)) + int(TY(@){}); }
              int main() { ID(n::@) e = ID(n::@::A); switch (e) { CASE(n::@::A); } return e; }\n",
         )],
     );
+    // The body has the name (WP-1103).
     for (kind, head) in [("class", "struct @ { };"), ("enum", "enum @ { A };")] {
-        let text: &'static str = match kind {
-            "class" => {
-                "namespace n { struct @ { }; }\n#define MK n::@ a\n\
-                 int main() { MK; (void)a; return 0; }\n"
-            }
-            _ => {
-                "namespace n { enum @ { A }; }\n#define MK n::@ a\n\
-                 int main() { MK; (void)a; return 0; }\n"
-            }
-        };
-        assert!(text.contains(head));
-        let lines = ["state refused", "refusal site_refused macro_body: "];
+        let text = format!(
+            "namespace n {{ {head} }}\n#define MK n::@ a\nint main() {{ MK; (void)a; return 0; }}\n"
+        );
         let name = format!("macro-body-{kind}");
-        let out = not_written(&name, "n::T", CXX17, &["--kind", kind], text, &lines);
-        assert!(out.stdout.contains(" in macro MK "), "{out:?}");
+        let files = [("src/a.cpp", text.as_str())];
+        let t = tree(&name, CXX17, &files);
+        builds(&t, &name, CXX17, &files);
+        let out = rename(&t, "n::T", &["--kind", kind]);
+        assert_eq!(last_state(&out), Some("verified"), "{name}: {out:?}");
+        assert_eq!(t.read("src/a.cpp"), image(&text, "U"), "{name}");
+        builds(&t, &name, CXX17, &files);
     }
     not_written(
         "macro-pasted",

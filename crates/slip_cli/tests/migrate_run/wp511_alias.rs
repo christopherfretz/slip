@@ -551,6 +551,31 @@ fn wp511_the_publishing_round_lists_no_alias() {
     assert!(get_str(pin, "path").unwrap().ends_with("/shared.h"));
 }
 
+/// WP-1076: the directive in the block has a row, with one key for its two readers. What the run
+/// publishes: where it ends, what stays and what moves. The value of the program, 2 from the
+/// sources and from the image with each compiler, is asserted by `run_second_pass_alias`.
+#[test]
+fn wp1076_a_directive_with_one_key_leaves_the_second_pass_nothing_to_step_back() {
+    let (root, _declared, result) = run_second_pass_alias("wp1076-second-pass", true);
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{result:?}");
+    let states: Vec<_> = rows(&result, "passes").iter().map(|p| get_str(p, "state")).collect();
+    assert_eq!(states, [Some("banked"), Some("no_advance")]);
+    assert!(rows(&result, "replays").is_empty());
+    assert_eq!(get_u64(&result, "alias_count"), Some(0));
+    let census = get_field(&result, "stayer_census").unwrap();
+    let stay: Vec<_> = rows(census, "rows").iter().map(|row| get_str(row, "name")).collect();
+    assert_eq!((stay, get_u64(census, "movers")), (vec![Some("legacy::f")], Some(2)));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let new = patch.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++"));
+    let h = "+namespace acme { inline int* h(){return nullptr;} }";
+    // The opening at the end of `defs.h` is empty: `f` stays.
+    let defs = "+namespace acme { struct Key { int v; }; } namespace legacy { \
+                template<class T> int f(T*, ::acme::Key* k = nullptr){return k ? k->v : 2;} } \
+                namespace acme { }";
+    let used = "+static int use(){using namespace legacy; return FUN(::acme::h());}";
+    assert_eq!(new.collect::<Vec<_>>(), [h, defs, h, used], "{patch}");
+}
+
 // The map's record of written declarations, friends and old spellings has no
 // version of its own. It must stay inside the run that wrote it: neither a
 // store made by another build nor the scratch files of a dead run can reach
