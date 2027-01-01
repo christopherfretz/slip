@@ -251,6 +251,17 @@ fn wp1078_a_splice_in_a_qualified_name_outside_a_macro() {
     assert!(failed.is_empty(), "each form has its own message above: {failed:?}");
 }
 
+/// The splice is behind a leading `::`, outside a macro. The name was published with the two
+/// lines joined before WP-1078. Now it is not edited: an item at the first name.
+#[test]
+fn gap_wp1078_a_name_after_a_leading_separator_and_a_splice() {
+    let header = "#pragma once\nnamespace legacy { namespace app { \
+                  inline int fun() { return 3; } } }\n";
+    let main = "#include \"f.h\"\nint main() { return ::\\\nlegacy::app::fun(); }\n";
+    let case = Case::new("wp1078-rooted-file", &[("f.h", header), ("m.cpp", main)]);
+    listed(&case, ["spelling", "sema_no_member"], ("m.cpp", 2, 23));
+}
+
 /// A later `__LINE__` of `main`: the splice before a name stays, so the line is the same and the
 /// unit is published. A name that a splice cuts is written whole, the line is another one, and
 /// the unit is an item of the digest, at `main`. The records find the change at the `__LINE__`.
