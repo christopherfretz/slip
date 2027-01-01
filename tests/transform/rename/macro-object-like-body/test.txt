@@ -1,5 +1,6 @@
-# `#define NAME f`: the token is written in a replacement list, `refuse(macro_body)`.
+# `#define NAME f`: the token is written in a replacement list, and is edited there.
 spec: edits §2.2
 spec: edits §2.3
+spec: edits §9.3
 run: rename --from a::f --to g
-state: refused
+state: verified

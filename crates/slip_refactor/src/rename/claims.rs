@@ -13,20 +13,22 @@
 //! anything else, `literal(new)`.
 //!
 //! Nothing here computes a range: every range is a `Located` answer of
-//! `Sites::name_token` for a span Kiln gave, or `[0, 0)` of the main
+//! `Sites::name_token` for a span Kiln gave, of `Sites::body_token` for a
+//! reference in a macro's body ([`super::bodies`]), or `[0, 0)` of the main
 //! file where `sites` gives none (§4.2).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
-use slip_kiln::sites::{Located, Sites};
+use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::FileRef;
 use slip_model::edits::{
     Claim, Instance, KeyId, MacroSite, PASTED_NOTE, Piece, Place, Reason, Report, Severity, Stance,
     tiers,
 };
 
+use super::bodies;
 use super::pastes::{self, Note};
 
 /// How a replacement is written (§9.3 "The pieces").
@@ -53,29 +55,32 @@ impl Written {
 
 /// One derivation.
 #[derive(Debug)]
-struct Derivation {
+pub(super) struct Derivation {
     /// The range; `None` is `[0, 0)` of the main file.
-    at: Option<(FileId, u64, u64)>,
-    stance: Stance,
-    written: Option<Written>,
-    subjects: BTreeSet<KeyId>,
-    reason: Reason,
-    tier: u64,
-    macro_site: Option<MacroSite>,
+    pub(super) at: Option<(FileId, u64, u64)>,
+    pub(super) stance: Stance,
+    pub(super) written: Option<Written>,
+    pub(super) subjects: BTreeSet<KeyId>,
+    pub(super) reason: Reason,
+    pub(super) tier: u64,
+    pub(super) macro_site: Option<MacroSite>,
 }
 
 /// The derivations of a run, by the span Kiln gave and the stance.
 #[derive(Debug)]
 pub(crate) struct Claims {
-    old: Vec<u8>,
+    pub(super) old: Vec<u8>,
     new: Vec<u8>,
-    derivations: BTreeMap<(u32, u32, Stance), Derivation>,
+    pub(super) derivations: BTreeMap<(u32, u32, Stance), Derivation>,
     /// Instances (§4.5) of the claim of a span: placed at its range by
     /// [`Claims::finish`], dropped if the span has no claim with a range.
     instances: Vec<((u32, u32), Instance)>,
     /// Reports (§4.5) attached to the claim of a span (WP-152: naming the
     /// specialisation and declaration found for `captured_at_instance`).
     reports: Vec<((u32, u32), Report)>,
+    /// The notes of each refused site in a macro's body, by its range
+    /// ([`Claims::prove_bodies`]).
+    pub(super) body_notes: BTreeMap<(FileId, u64, u64), Vec<Vec<u8>>>,
     /// What [`Claims::note_pastes`] says, each with a place of its own.
     notes: Vec<Note>,
     /// The ranges it says a copy of is pasted.
@@ -96,6 +101,7 @@ impl Claims {
             derivations: BTreeMap::new(),
             instances: Vec::new(),
             reports: Vec::new(),
+            body_notes: BTreeMap::new(),
             notes: Vec::new(),
             pasted: BTreeSet::new(),
         }
@@ -115,7 +121,8 @@ impl Claims {
 
     /// The name token `name` denotes `subjects` and becomes the new name,
     /// written as `written` says; a `refuse` with `sites`' reason when it
-    /// cannot be edited.
+    /// cannot be edited. In a macro's body it is a `replace` that
+    /// [`Claims::prove_bodies`] has still to prove.
     pub fn replace(
         &mut self,
         sites: &Sites<'_, '_>,
@@ -136,9 +143,14 @@ impl Claims {
                     macro_site,
                 },
             ),
-            Located::Refused { reason, tier, at, macro_site } => self.add(
-                name,
-                Derivation {
+            Located::Refused { reason, tier, at, macro_site } => {
+                let body = (reason == SiteReason::MacroBody)
+                    .then(|| {
+                        let stance = Stance::Replace;
+                        bodies::derivation(sites, name, &self.old, stance, Some(written), subjects)
+                    })
+                    .flatten();
+                let refused = || Derivation {
                     at,
                     stance: Stance::Refuse,
                     written: None,
@@ -146,15 +158,21 @@ impl Claims {
                     reason: reason.wire(),
                     tier,
                     macro_site,
-                },
-            ),
+                };
+                self.add(name, body.unwrap_or_else(refused));
+            }
         }
     }
 
     /// The name token `name` denotes something that is not a subject.
-    /// Dropped when it cannot be located (nothing would be edited there).
+    /// Dropped when it cannot be located (nothing would be edited there). In
+    /// a macro's body it is a `keep` too, for another observer can read a
+    /// subject there and replace it (§5.4).
     pub fn keep(&mut self, sites: &Sites<'_, '_>, name: Span) {
         self.located_only(sites, name, Stance::Keep);
+        if let Some(d) = bodies::derivation(sites, name, &self.old, Stance::Keep, None, &[]) {
+            self.add(name, d);
+        }
     }
 
     /// The name token `name` may denote a subject; this observer cannot
@@ -242,7 +260,7 @@ impl Claims {
 
     /// Records `d` for span `name`, or joins it to the derivation of that
     /// span with that stance.
-    fn add(&mut self, name: Span, d: Derivation) {
+    pub(super) fn add(&mut self, name: Span, d: Derivation) {
         let key = (name.lo.to_raw(), name.hi.to_raw(), d.stance);
         match self.derivations.get_mut(&key) {
             None => {
@@ -317,7 +335,13 @@ impl Claims {
                 (Stance::Replace, _) => vec![Piece::Literal(self.new.clone())],
                 _ => Vec::new(),
             };
-            let pasted = d.stance == Stance::Replace && self.pasted.contains(&(file, lo, hi));
+            let notes = match (d.stance, d.tier, d.at) {
+                (Stance::Refuse, tiers::T2, Some(at)) => self.body_notes.get(&at).cloned(),
+                (Stance::Replace, _, Some(at)) if self.pasted.contains(&at) => {
+                    Some(vec![PASTED_NOTE.to_vec()])
+                }
+                _ => None,
+            };
             claims.push(Claim {
                 file: i,
                 lo,
@@ -329,7 +353,7 @@ impl Claims {
                 tiers: d.tier,
                 macro_site: d.macro_site,
                 votes: 1,
-                notes: pasted.then(|| PASTED_NOTE.to_vec()).into_iter().collect(),
+                notes: notes.unwrap_or_default(),
             });
         }
         let mut noted = Vec::with_capacity(self.notes.len());
