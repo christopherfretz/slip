@@ -1,6 +1,7 @@
 //! WP-1123 (`spec/landed/migrate/WP-1123.md`). What a read-only macro writes for one file
-//! alone goes with the units that name it: where they all move it moves, where they stay
-//! it stays, and where some do each the call is an item and nothing is published.
+//! alone goes with the units that name it. It stays for one that stays and names it in the
+//! text of the macro, and if another is to move then, the call is an item and nothing is
+//! published. Otherwise it moves, and a user that stays has the path written.
 use super::conflict_list::{at, items, what};
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
@@ -104,6 +105,90 @@ const ALL_MOVES: &str = r#"--- m.cpp
  } } }
 "#;
 
+/// The patch of `m.cpp` where the declarations move and `Util::read` stays with the path, as
+/// main had it before.
+const PATH_ONLY: &str = r#"--- m.cpp
++++ m.cpp
+@@ -2,8 +2,8 @@
+ #include "dep/topic.h"
+ #include "util.h"
+ #include "other.h"
+-namespace legacy { namespace proj { namespace rx {
++namespace acme { namespace proj { namespace rx {
+ SET_TOPIC("UTIL")
+-int Util::read() { return (topic_slot(0)[0] == 'U' ? 1 : 0) - legacy::proj::other::one(); }
++}}} namespace legacy { namespace proj { namespace rx { int Util::read() { return (acme::proj::rx::topic_slot(0)[0] == 'U' ? 1 : 0) - acme::proj::other::one(); } }}} namespace acme { namespace proj { namespace rx {
+ } } }
+ int main() { return legacy::proj::rx::Util::read(); }
+"#;
+/// The same with the assert in a block of its own, after `Util::read` and before it.
+const PATH_BLOCK: &str = r#"--- m.cpp
++++ m.cpp
+@@ -2,12 +2,12 @@
+ #include "dep/topic.h"
+ #include "util.h"
+ #include "other.h"
+-namespace legacy { namespace proj { namespace rx {
++namespace acme { namespace proj { namespace rx {
+ SET_TOPIC("UTIL")
+-int Util::read() { return (topic_slot(0)[0] == 'U' ? 1 : 0) - legacy::proj::other::one(); }
++}}} namespace legacy { namespace proj { namespace rx { int Util::read() { return (acme::proj::rx::topic_slot(0)[0] == 'U' ? 1 : 0) - acme::proj::other::one(); } }}} namespace acme { namespace proj { namespace rx {
+ } } }
+-namespace legacy { namespace proj { namespace rx {
++namespace acme { namespace proj { namespace rx {
+ int a() { return 0; }
+ static_assert(sizeof(topic_slot(0)) > 0, "");
+ } } }
+-int main() { return legacy::proj::rx::Util::read() + legacy::proj::rx::a(); }
++int main() { return legacy::proj::rx::Util::read() + acme::proj::rx::a(); }
+"#;
+/// See [`PATH_BLOCK`].
+const PATH_AFTER: &str = r#"--- m.cpp
++++ m.cpp
+@@ -2,10 +2,10 @@
+ #include "dep/topic.h"
+ #include "util.h"
+ #include "other.h"
+-namespace legacy { namespace proj { namespace rx {
++namespace acme { namespace proj { namespace rx {
+ SET_TOPIC("UTIL")
+-int Util::read() { return (topic_slot(0)[0] == 'U' ? 1 : 0) - legacy::proj::other::one(); }
++}}} namespace legacy { namespace proj { namespace rx { int Util::read() { return (acme::proj::rx::topic_slot(0)[0] == 'U' ? 1 : 0) - acme::proj::other::one(); } }}} namespace acme { namespace proj { namespace rx {
+ int a() { return 0; }
+ static_assert(sizeof(topic_slot(0)) > 0, "");
+ } } }
+-int main() { return legacy::proj::rx::Util::read() + legacy::proj::rx::a(); }
++int main() { return legacy::proj::rx::Util::read() + acme::proj::rx::a(); }
+"#;
+/// See [`PATH_BLOCK`].
+const PATH_BEFORE: &str = r#"--- m.cpp
++++ m.cpp
+@@ -2,10 +2,10 @@
+ #include "dep/topic.h"
+ #include "util.h"
+ #include "other.h"
+-namespace legacy { namespace proj { namespace rx {
++namespace acme { namespace proj { namespace rx {
+ SET_TOPIC("UTIL")
+ int a() { return 0; }
+ static_assert(sizeof(topic_slot(0)) > 0, "");
+-int Util::read() { return (topic_slot(0)[0] == 'U' ? 1 : 0) - legacy::proj::other::one(); }
++}}} namespace legacy { namespace proj { namespace rx { int Util::read() { return (acme::proj::rx::topic_slot(0)[0] == 'U' ? 1 : 0) - acme::proj::other::one(); } }}} namespace acme { namespace proj { namespace rx {
+ } } }
+-int main() { return legacy::proj::rx::Util::read() + legacy::proj::rx::a(); }
++int main() { return legacy::proj::rx::Util::read() + acme::proj::rx::a(); }
+"#;
+/// The patch of `other.h` beside them.
+const OTHER_H: &str = r#"--- other.h
++++ other.h
+@@ -1,4 +1,4 @@
+ #pragma once
+-namespace legacy { namespace proj { namespace other {
++namespace acme { namespace proj { namespace other {
+ inline int one() { return 1; }
+ } } }
+"#;
+
 struct Ran {
     root: case_scratch::Scratch,
     code: i32,
@@ -171,11 +256,26 @@ impl Ran {
              macro in the part that moves is an edit by hand"
         );
         assert_eq!(get_str(item, "message"), Some(&*message));
-        let lines: Vec<_> =
+        let mut lines: Vec<_> =
             rows(item, "resolutions").iter().map(|step| get_str(step, "line").unwrap()).collect();
+        // They are in the order of the units' ids.
+        lines.sort_unstable();
         assert_eq!(lines, steps);
         let accepted = get_field(&list, "readers").and_then(|of| get_u64(of, "not_parsed"));
         assert_eq!(accepted, Some(0), "{list:?}");
+    }
+}
+
+impl Ran {
+    /// Nothing is published: at `place` the image does not find a declaration of the macro.
+    /// The items are of `kinds`, and none has a step.
+    fn undeclared(&self, place: (&str, u64, u64), kinds: &[&str]) {
+        assert_eq!((self.end(), &*self.patch), ((1, "conflicts"), ""), "{}", self.said);
+        let list = json::parse(file(&self.root, "conflicts.json").as_bytes()).unwrap();
+        let items = items(&list);
+        assert_eq!(items.iter().map(|item| what(item)[1]).collect::<Vec<_>>(), kinds);
+        assert!(items.iter().all(|item| rows(item, "resolutions").is_empty()), "{list:?}");
+        assert_eq!(at(items.last().unwrap()), place);
     }
 }
 
@@ -257,14 +357,138 @@ fn wp1123_a_user_that_stays_and_can_have_the_path_holds_nothing() {
     assert!(ran.patch.contains("+namespace acme { namespace proj { namespace rx {"));
 }
 
-/// The same without another user. Every user stays, so the declarations do. Before, they
-/// moved alone, and the patch closed and opened the namespace around `Util::read`.
+/// The same without another user: the declarations move alone, and the namespace is closed
+/// and opened around `Util::read`.
 #[test]
-fn wp1123_the_only_user_keeps_the_declarations_though_it_can_have_the_path() {
+fn wp1123_the_only_user_that_can_have_the_path_holds_nothing() {
     let main = MAIN.replace("(TOPIC()", "(topic_slot(0)");
     let ran = program("only", &main, TOPIC, STAY);
-    assert_eq!(ran.published(), [(ENUM, LOCAL), (SLOT, LOCAL), HELD]);
-    assert_eq!(ran.patch, OTHER_MOVES.replace("(TOPIC()", "(topic_slot(0)"));
+    assert_eq!(ran.published(), [HELD]);
+    assert_eq!(ran.patch, PATH_ONLY.to_owned() + OTHER_H);
+}
+
+/// `MAIN` with the name in the text of `Util::read`, and a `static_assert` that names it too.
+/// The assert has no unit key, so it is no user. It is in text that moves.
+fn with_assert(read: &str, before: &str, after: &str) -> String {
+    let main = MAIN.replace("TOPIC()", read);
+    let main = main.replace("int Util::read()", &format!("{before}int Util::read()"));
+    let main = main.replacen("\n} } }\n", &format!("\n{after}}} }} }}\n"), 1);
+    main.replace("rx::Util::read(); }", "rx::Util::read() + legacy::proj::rx::a(); }")
+}
+
+const ASSERT: &str = "int a() { return 0; }\nstatic_assert(sizeof(topic_slot(0)) > 0, \"\");\n";
+
+/// The declarations move with the assert, which finds them, and `Util::read` has the path.
+#[test]
+fn wp1123_an_assert_that_moves_finds_what_the_only_user_has_the_path_to() {
+    let block =
+        format!("}} }} }}\nnamespace legacy {{ namespace proj {{ namespace rx {{\n{ASSERT}");
+    for (tag, before, after, patch) in [
+        ("assert-block", "", &*block, PATH_BLOCK),
+        ("assert-after", "", ASSERT, PATH_AFTER),
+        ("assert-before", ASSERT, "", PATH_BEFORE),
+    ] {
+        let ran = program(tag, &with_assert("topic_slot(0)", before, after), TOPIC, STAY);
+        assert_eq!(ran.published(), [HELD], "{tag}");
+        assert_eq!(ran.patch, patch.to_owned() + OTHER_H, "{tag}");
+    }
+}
+
+/// A limit. `Util::read` names them through the macro, so they stay, and the assert moves
+/// away from them.
+#[test]
+fn gap_wp1123_text_without_a_unit_names_them() {
+    let ran = program("assert-macro", &with_assert("TOPIC()", "", ASSERT), TOPIC, STAY);
+    ran.undeclared(("m.cpp", 9, 22), &["stay_spreads", "sema_undeclared_var_use"]);
+    let ran = program("assert-macro-moves", &with_assert("TOPIC()", "", ASSERT), TOPIC, "");
+    assert_eq!(ran.published(), []);
+}
+
+/// A limit. `g` is in the global namespace and names them through the macro. It is not under
+/// `--from`, so it is not counted, and they move away from it with no user in the way.
+#[test]
+fn gap_wp1123_user_outside_from() {
+    let main = MAIN.replace(
+        "(TOPIC()[0] == 'U' ? 1 : 0) - legacy::proj::other::one()",
+        "legacy::proj::other::one() - 1",
+    );
+    let main = main.replace(
+        "int main() { return legacy::proj::rx::Util::read(); }",
+        "int g() { using namespace legacy::proj::rx; return TOPIC()[0] - 85; }
+int main() { return legacy::proj::rx::Util::read() + g(); }",
+    );
+    let ran = program("outside", &main, TOPIC, STAY);
+    ran.undeclared(("topic.h", 7, 28), &["sema_undeclared_var_use"]);
+    let ran = program("outside-moves", &main, TOPIC, "");
+    assert_eq!(ran.published(), []);
+}
+
+/// A limit. The old namespace has a directive for the new one, so the macro in `Util::read`
+/// would find the declarations also if they moved with `peek`. The plan does not know that.
+#[test]
+fn gap_wp1123_a_directive_that_still_finds_them() {
+    let directive = "namespace acme { namespace proj { namespace rx { } } }
+namespace legacy { namespace proj { namespace rx { using namespace acme::proj::rx; } } }
+";
+    let topic = TOPIC.to_owned() + directive;
+    let main = with_peek(MAIN);
+    let ran = program("directive", &main, &topic, STAY);
+    ran.split(("m.cpp", 6, 1), HELD.0, "legacy::proj::rx::peek()", &[STAY_PEEK]);
+    let ran = program("directive-declared", &main, &topic, &format!("{STAY}{STAY_PEEK}\n"));
+    assert_eq!(ran.published().len(), 4);
+}
+
+/// Two users are to move. The steps that the run proposes for its steps file are both
+/// lines together, and with them it publishes.
+#[test]
+fn wp1123_the_proposed_steps_have_every_user_that_was_to_move() {
+    let both = ["p1", "p2"].map(|name| format!("int {name}() {{ return TOPIC()[0] - 85; }}\n"));
+    let main = MAIN.replace("int Util::read()", &(both.concat() + "int Util::read()"));
+    let calls = "rx::Util::read() + legacy::proj::rx::p1() + legacy::proj::rx::p2(); }";
+    let main = main.replace("rx::Util::read(); }", calls);
+    let ran = program("two-movers", &main, TOPIC, STAY);
+    let names = ["legacy::proj::rx::p1()", "legacy::proj::rx::p2()"];
+    let steps = names.map(|name| format!("stay {name}"));
+    ran.split(("m.cpp", 6, 1), HELD.0, &names.join(", "), &[&*steps[0], &*steps[1]]);
+    let proposed = file(&ran.root, "steps.proposed");
+    let mut lines: Vec<_> = proposed.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, steps);
+
+    let ran = program("two-movers-declared", &main, TOPIC, &(STAY.to_owned() + &proposed));
+    let [p1, p2] = names.map(|name| (name, HELD.1));
+    assert_eq!(ran.published(), [(ENUM, LOCAL), (SLOT, LOCAL), HELD, p1, p2]);
+}
+
+/// Verify's records refuse another reader and its outcome digest accepts it (WP-979), so no
+/// reader is against the image. The call still ends the run.
+#[test]
+fn wp1123_an_equal_digest_does_not_publish_past_users_on_both_sides() {
+    // The argument becomes `(const ::legacy::Fn &)`, and the message has its text.
+    let message = "#include \"dep/fn.h\"
+#define TEXT(...) TEXT_I(__VA_ARGS__)
+#define TEXT_I(...) #__VA_ARGS__
+#define METHOD(R, name, args) \\
+  static_assert(true, TEXT(args) \" should be in parentheses.\"); R name args const { return R(); }
+namespace legacy { struct Ctx { METHOD(bool, blocked, (const Fn &)) }; }
+int ctx(const legacy::Fn &f) { return legacy::Ctx().blocked(f); }
+";
+    let function = "#pragma once\nnamespace legacy { struct Fn {}; }\n";
+    let files = [
+        ("dep/topic.h", TOPIC),
+        ("dep/fn.h", function),
+        ("util.h", UTIL),
+        ("other.h", OTHER),
+        ("c.cpp", message),
+    ];
+    let overruled = |ran: &Ran| get_u64(&ran.summary, "decided_by_digest_over_records");
+    let main = with_peek(MAIN);
+    let ran = run("overruled", &main, &files, STAY);
+    ran.split(("m.cpp", 6, 1), HELD.0, "legacy::proj::rx::peek()", &[STAY_PEEK]);
+    assert_eq!(overruled(&ran), Some(1), "{}", ran.said);
+
+    let ran = run("overruled-declared", &main, &files, &format!("{STAY}{STAY_PEEK}\n"));
+    assert_eq!((ran.published().len(), overruled(&ran)), (4, Some(1)), "{}", ran.said);
 }
 
 /// The user is a template that nothing instantiates, and its call depends on a parameter.
