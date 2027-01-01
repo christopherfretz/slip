@@ -8,6 +8,7 @@ use super::unwritten::Holding;
 use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
+use crate::migrate_run::judge::JUDGED_AGAIN;
 use crate::migrate_run::one_pass::{NOT_WRITTEN, Share};
 use crate::migrate_run::readings::Wanted;
 use crate::migrate_run::second::{
@@ -3346,6 +3347,14 @@ fn words(list: &Value) -> String {
     }
     if list.get(WHY).is_some() {
         let _ = writeln!(out, "why the search stopped: {}", word(list, WHY));
+    }
+    if let Some(again) = list.get(JUDGED_AGAIN) {
+        let [readers, attempts, without] =
+            ["readers", "attempts", "without_a_verdict_after"].map(|key| word(again, key));
+        let _ = writeln!(
+            out,
+            "judged again, as the source had other digests than the map's: {readers} reader(s), {attempts} more attempt(s), {without} without a verdict after them"
+        );
     }
     for line in worse::lines(list) {
         let _ = writeln!(out, "{line}");

@@ -149,6 +149,7 @@ impl Tree {
             rename_request: false,
             outcome_digest: false,
             spelling_query: slip_cli::args::SpellingQuery::Off,
+            evidence: None,
             image: self.image(),
             symbols: None,
             limit: 64,
