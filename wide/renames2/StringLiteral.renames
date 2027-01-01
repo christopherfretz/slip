@@ -1,0 +1,1 @@
+rename clang::StringLiteral StringLiteral_clang class

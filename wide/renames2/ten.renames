@@ -1,0 +1,11 @@
+# The ten classes that llvm has too, in one run (WP-1098).
+rename clang::StringLiteral StringLiteral_clang class
+rename clang::Type Type_clang class
+rename clang::ArrayType ArrayType_clang class
+rename clang::FunctionType FunctionType_clang class
+rename clang::PointerType PointerType_clang class
+rename clang::VectorType VectorType_clang class
+rename clang::BinaryOperator BinaryOperator_clang class
+rename clang::UnaryOperator UnaryOperator_clang class
+rename clang::ConstantExpr ConstantExpr_clang class
+rename clang::Value Value_clang class

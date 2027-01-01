@@ -1,0 +1,91 @@
+src/clang/include/clang/AST/RecursiveASTVisitor.h:704	clang::Type	refuse macro_body	160	case Type::CLASS:                                                            \
+src/clang/include/clang/AST/RecursiveASTVisitor.h:706	clang::Type	refuse macro_body	160	static_cast<CLASS##Type *>(const_cast<Type *>(T.getTypePtr())));
+src/clang/include/clang/AST/Type.h:2990	clang::Type	refuse macro_body	873	template <> inline const Class##Type *Type::getAs() const { \
+src/clang/include/clang/AST/Type.h:2993	clang::Type	refuse macro_body	873	template <> inline const Class##Type *Type::castAs() const { \
+src/clang/include/clang/AST/Type.h:8197	clang::Type	refuse macro_body	873	inline bool Type::is##Id##Type() const { \
+src/clang/include/clang/AST/Type.h:8238	clang::Type	refuse macro_body	873	inline bool Type::is##Id##Type() const { \
+src/clang/include/clang/AST/TypeLoc.h:111	clang::Type	refuse macro_body	812	Class = Type::Class,
+src/clang/include/clang/AST/TypeVisitor.h:72	clang::Type	refuse macro_body	13	#define TYPE(CLASS, PARENT) case Type::CLASS: DISPATCH(CLASS##Type);
+src/clang/include/clang/ASTMatchers/ASTMatchers.h:867	clang::Type	unresolved	116	internal::Matcher<typename internal::GetClade<T...>::Type>
+src/clang/include/clang/ASTMatchers/ASTMatchersInternal.h:1431	clang::Type	unresolved	116	using CladeType = typename GetClade<MatcherTypes...>::Type;
+src/clang/include/clang/ASTMatchers/ASTMatchersInternal.h:1493	clang::Type	unresolved	116	typename GetClade<T...>::Type, ToTypes>
+src/clang/include/clang/Tooling/Refactoring/RefactoringOptionVisitor.h:57	clang::Type	unresolved	8	struct IsValidOptionType : internal::HasHandle<T>::Type {};
+src/clang/lib/AST/ASTContext.cpp:1922	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/AST/ASTContext.cpp:1924	clang::Type	refuse macro_body	1	case Type::Class:                                                            \
+src/clang/lib/AST/ASTContext.cpp:3399	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+src/clang/lib/AST/ASTContext.cpp:3400	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/AST/ASTContext.cpp:3401	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/AST/ASTContext.cpp:3981	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+src/clang/lib/AST/ASTContext.cpp:8978	clang::Type	refuse macro_body	1	case Type::KIND:
+src/clang/lib/AST/ASTContext.cpp:8980	clang::Type	refuse macro_body	1	case Type::KIND:
+src/clang/lib/AST/ASTContext.cpp:8982	clang::Type	refuse macro_body	1	case Type::KIND:
+src/clang/lib/AST/ASTContext.cpp:11117	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/AST/ASTContext.cpp:11118	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+src/clang/lib/AST/ASTContext.cpp:11119	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/AST/ASTContext.cpp:13169	clang::Type	refuse macro_body	1	case Type::Class:                                                            \
+src/clang/lib/AST/ASTContext.cpp:13501	clang::Type	refuse macro_body	1	case Type::Class:                                                            \
+src/clang/lib/AST/ASTDiagnostic.cpp:180	clang::Type	refuse macro_body	1	case Type::Class: { \
+src/clang/lib/AST/ASTTypeTraits.cpp:144	clang::Type	refuse macro_body	1	case Type::Class: return ASTNodeKind(NKI_##Class##Type);
+src/clang/lib/AST/ExprConstant.cpp:7516	clang::Type	refuse macro_body	1	case Type::Class:                                                            \
+src/clang/lib/AST/ExprConstant.cpp:7520	clang::Type	refuse macro_body	1	case Type::Class:                                                            \
+src/clang/lib/AST/ExprConstant.cpp:7523	clang::Type	refuse macro_body	1	case Type::Class:                                                            \
+src/clang/lib/AST/ExprConstant.cpp:11799	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(ID, BASE) case Type::ID:
+src/clang/lib/AST/ExprConstant.cpp:11800	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(ID, BASE) case Type::ID:
+src/clang/lib/AST/ExprConstant.cpp:11801	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(ID, BASE) case Type::ID:
+src/clang/lib/AST/Interp/Integral.h:55	clang::Type	unresolved	1	using ReprT = typename Repr<Bits, Signed>::Type;
+src/clang/lib/AST/ItaniumMangle.cpp:3008	clang::Type	refuse macro_body	1	case Type::CLASS: \
+src/clang/lib/AST/ItaniumMangle.cpp:3012	clang::Type	refuse macro_body	1	case Type::CLASS: \
+src/clang/lib/AST/MicrosoftMangle.cpp:2517	clang::Type	refuse macro_body	1	case Type::CLASS: \
+src/clang/lib/AST/MicrosoftMangle.cpp:2521	clang::Type	refuse macro_body	1	case Type::CLASS: \
+src/clang/lib/AST/Type.cpp:480	clang::Type	refuse macro_body	1	case Type::Class: { \
+src/clang/lib/AST/Type.cpp:499	clang::Type	refuse macro_body	1	case Type::Class: { \
+src/clang/lib/AST/Type.cpp:528	clang::Type	refuse macro_body	1	case Type::Class: { \
+src/clang/lib/AST/Type.cpp:567	clang::Type	refuse macro_body	1	case Type::Class: { \
+src/clang/lib/AST/Type.cpp:4481	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class,Base) case Type::Class:
+src/clang/lib/AST/Type.cpp:4486	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class,Base) case Type::Class:
+src/clang/lib/AST/Type.cpp:4487	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class,Base) case Type::Class:
+src/clang/lib/AST/Type.cpp:4588	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class,Base) case Type::Class:
+src/clang/lib/AST/Type.cpp:4593	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class,Base) case Type::Class:
+src/clang/lib/AST/Type.cpp:4594	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class,Base) case Type::Class:
+src/clang/lib/AST/Type.cpp:4705	clang::Type	refuse macro_body	1	case Type::Class:                             \
+src/clang/lib/AST/TypePrinter.cpp:355	clang::Type	refuse macro_body	1	#define TYPE(CLASS, PARENT) case Type::CLASS: \
+src/clang/lib/AST/TypePrinter.cpp:381	clang::Type	refuse macro_body	1	#define TYPE(CLASS, PARENT) case Type::CLASS: \
+src/clang/lib/CodeGen/CGDebugInfo.cpp:3747	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/CodeGenFunction.cpp:259	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(name, parent) case Type::name:
+src/clang/lib/CodeGen/CodeGenFunction.cpp:260	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(name, parent) case Type::name:
+src/clang/lib/CodeGen/CodeGenFunction.cpp:261	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(name, parent) case Type::name:
+src/clang/lib/CodeGen/CodeGenFunction.cpp:2370	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/CodeGenTypes.cpp:386	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/CodeGenTypes.cpp:387	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/CodeGenTypes.cpp:388	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/ItaniumCXXABI.cpp:3838	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/ItaniumCXXABI.cpp:3839	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/ItaniumCXXABI.cpp:3840	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/ItaniumCXXABI.cpp:4112	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/ItaniumCXXABI.cpp:4113	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+src/clang/lib/CodeGen/ItaniumCXXABI.cpp:4114	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/Sema/SemaExpr.cpp:4384	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/Sema/SemaLookup.cpp:3074	clang::Type	refuse macro_body	1	#define DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/Sema/SemaLookup.cpp:3075	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+src/clang/lib/Sema/SemaLookup.cpp:3076	clang::Type	refuse macro_body	1	#define NON_CANONICAL_UNLESS_DEPENDENT_TYPE(Class, Base) case Type::Class:
+src/clang/lib/Sema/SemaTemplateDeduction.cpp:1767	clang::Type	refuse macro_body	1	case Type::Class: llvm_unreachable("deducing non-canonical type: " #Class);
+src/clang/lib/Sema/SemaTemplateDeduction.cpp:6648	clang::Type	refuse macro_body	1	#define NON_CANONICAL_TYPE(Class, Base) case Type::Class:
+src/clang/lib/Serialization/ASTReader.cpp:6682	clang::Type	refuse macro_body	1	case TYPE_##CODE_ID: return Type::CLASS_ID;
+src/clang/lib/Serialization/ASTWriter.cpp:158	clang::Type	refuse macro_body	1	case Type::CLASS_ID: return TYPE_##CODE_ID;
+src/clang/tools/libclang/CXType.cpp:91	clang::Type	refuse macro_body	1	#define TKCASE(K) case Type::K: return CXType_##K
+build/tools/clang/include/clang/AST/TypeNodes.inc:24	clang::ArrayType	refuse pasted	873	ABSTRACT_TYPE(Array, Type)
+build/tools/clang/include/clang/AST/TypeNodes.inc:50	clang::FunctionType	refuse pasted	873	ABSTRACT_TYPE(Function, Type)
+build/tools/clang/include/clang/AST/TypeNodes.inc:67	clang::PointerType	refuse pasted	873	TYPE(Pointer, Type)
+build/tools/clang/include/clang/AST/TypeNodes.inc:84	clang::VectorType	refuse pasted	873	TYPE(Vector, Type)
+src/clang/include/clang/AST/StmtVisitor.h:124	clang::BinaryOperator	refuse macro_body	81	RetTy VisitBin ## NAME(PTR(BinaryOperator) S, ParamTys... P) { \
+src/clang/include/clang/AST/StmtVisitor.h:125	clang::BinaryOperator	refuse macro_body	81	DISPATCH(BinaryOperator, BinaryOperator); \
+src/clang/lib/CodeGen/CGExprComplex.cpp:356	clang::BinaryOperator	refuse macro_body	1	ComplexPairTy VisitBin##OP(const BinaryOperator *E) {                        \
+src/clang/lib/CodeGen/CGExprScalar.cpp:856	clang::BinaryOperator	refuse macro_body	1	Value *VisitBin##OP(const BinaryOperator *E) {                               \
+src/clang/lib/CodeGen/CGExprScalar.cpp:883	clang::BinaryOperator	refuse macro_body	1	Value *VisitBin##CODE(const BinaryOperator *E) { \
+src/clang/include/clang/AST/StmtVisitor.h:158	clang::UnaryOperator	refuse macro_body	81	RetTy VisitUnary ## NAME(PTR(UnaryOperator) S, ParamTys... P) { \
+src/clang/include/clang/AST/StmtVisitor.h:159	clang::UnaryOperator	refuse macro_body	81	DISPATCH(UnaryOperator, UnaryOperator);    \
+src/clang/include/clang/Interpreter/Value.h:168	clang::Value	refuse macro_body	11	case Value::K_##name:                                                        \
+src/clang/include/clang/Sema/Sema.h:1652	clang::Value	unresolved	141	CurrentValue = I->Value;
+src/clang/include/clang/Sema/Sema.h:1658	clang::Value	unresolved	141	CurrentValue = Stack.back().Value;
+src/clang/include/clang/Tooling/Refactoring/RefactoringOptions.h:50	clang::Value	unresolved	8	return *OptionalRefactoringOption<T>::Value;
+src/clang/lib/Interpreter/Value.cpp:117	clang::Value	refuse macro_body	1	return Value::K_##name;
