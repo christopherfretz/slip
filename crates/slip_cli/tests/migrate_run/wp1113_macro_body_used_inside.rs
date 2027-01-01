@@ -26,6 +26,19 @@ int main() { return legacy::app::run() - 3; }
 const OUTSIDE: &str = "#include \"trace.h\"
 int main() { TRACE(3); return legacy::app::trace::Sink::get().n - 3; }
 ";
+const HOLDER: &str = "#pragma once
+namespace legacy { namespace app { namespace quotes { namespace internal { template <typename G> struct Holder { using Func = int; }; } } } }
+";
+const GETTER: &str = "#define DECL_GETTER(P) \\
+namespace internal { struct Get##P {}; } \\
+extern const ::legacy::app::quotes::internal::Holder< \\
+::legacy::app::quotes::internal::Get##P>::Func value##P
+";
+const GETTER_INSIDE: &str = "#include \"trace.h\"
+namespace legacy { namespace app { namespace quotes { DECL_GETTER(A); } } }
+const int legacy::app::quotes::valueA = 0;
+int main() { return legacy::app::quotes::valueA; }
+";
 const HANDLERS_INSIDE: &str = "#include \"trace.h\"
 namespace legacy { namespace app { namespace quotes { DEFINE_HANDLERS(A) } } }
 int main() { return legacy::app::quotes::handleA() - 1; }
@@ -76,7 +89,7 @@ fn judgments(summary: &Value) -> u64 {
 
 /// The program is published at the first judgment and everything moves. Its value is 0 before
 /// and after with each compiler. In the header only the namespace and the body change: each
-/// full old name in `body` is written rooted, and nothing else.
+/// full old name in `body` is written rooted, also one that was rooted, and nothing else.
 fn published(tag: &str, head: &str, body: &str, main: &str) {
     let tag = format!("wp1113-{tag}");
     let header = format!("{head}{body}");
@@ -91,7 +104,9 @@ fn published(tag: &str, head: &str, body: &str, main: &str) {
         lines.filter(|line| !line.starts_with("namespace ")).collect()
     };
     let old: Vec<_> = body.lines().filter(|line| line.contains("legacy::")).collect();
-    let new: Vec<_> = old.iter().map(|line| line.replace("legacy::", "::acme::")).collect();
+    let rooted =
+        |line: &&str| line.replace("::legacy::", "legacy::").replace("legacy::", "::acme::");
+    let new: Vec<_> = old.iter().map(rooted).collect();
     assert_eq!((lines('-'), lines('+')), (old, new.iter().map(String::as_str).collect()), "{tag}");
     same_value("c++23", &run.root, &run.summary, 0);
 }
@@ -108,6 +123,13 @@ fn wp1113_a_statement_used_inside_is_written() {
 #[test]
 fn wp1113_a_declaration_used_inside_is_written() {
     published("p6", QUOTES, HANDLERS, HANDLERS_INSIDE);
+}
+
+/// P7: two rooted names in a declaration. The last component of one is pasted and is not
+/// touched.
+#[test]
+fn wp1113_a_rooted_name_with_a_pasted_end_is_written() {
+    published("p7", HOLDER, GETTER, GETTER_INSIDE);
 }
 
 /// K1 and K2, as before: the name starts the body, or stands in the condition alone.
