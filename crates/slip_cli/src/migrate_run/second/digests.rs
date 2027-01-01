@@ -52,6 +52,13 @@ impl Kind {
         }
     }
 
+    /// Whether an item of the kind `name` is of a digest.
+    pub fn is_name(name: &str) -> bool {
+        let all =
+            [Self::Different, Self::Unknown, Self::Disagrees, Self::CheckFailed, Self::Unanswered];
+        all.iter().any(|kind| kind.name() == name)
+    }
+
     /// What a refusal of the cross-check is.
     pub fn of_check(differs: bool, failed: bool) -> Self {
         match (differs, failed) {
@@ -86,6 +93,9 @@ pub struct Digested {
     pub kind: Option<Kind>,
     /// Why the unit has no verdict, or what no row says.
     pub reason: String,
+    /// Each reason that [`Table::add`] counts the reader for: that of the unit, if it is
+    /// not known, then those of its rows.
+    pub reasons: Vec<String>,
     /// Its first live rows that are not equal, and the number of all.
     pub rows: Vec<OutcomeRow>,
     pub unequal: u64,
@@ -154,6 +164,7 @@ impl Digested {
             unit: said.unit,
             kind: None,
             reason: said.reason.clone(),
+            reasons: counted(said).map(ToOwned::to_owned).collect(),
             rows: rows.into_iter().take(SHOWN).cloned().collect(),
             unequal: said.live.unequal().unwrap_or(u64::MAX),
             texts: texts(said, tells_places).iter().cloned().map(Arc::new).collect(),
@@ -173,7 +184,8 @@ impl Digested {
     pub fn unknown(why: impl Into<String>) -> Self {
         let (unit, reason) = (UnitVerdict::Unknown, why.into());
         let (rows, texts) = (Vec::new(), TextRows::default());
-        Self { unit, kind: None, reason, rows, unequal: 0, texts }
+        let reasons = Some(reason.clone()).filter(|why| !why.is_empty()).into_iter().collect();
+        Self { unit, kind: None, reason, reasons, rows, unequal: 0, texts }
     }
 
     /// What the digest has against the reader if no other judge is asked; `None`:
@@ -197,6 +209,43 @@ impl Digested {
     /// are then the declarations that it names, and its text has them too.
     pub fn refused_move(&self) -> Option<&str> {
         refused_move(&self.reason)
+    }
+
+    /// The reasons for which something of the reader is not known, each once, as the summary
+    /// groups them (`spec/landed/migrate/WP-1084.md` §2). The first is that of the row in
+    /// [`Self::words`]. A refused move has no place in it: its declarations tell it.
+    pub fn causes(&self) -> Vec<String> {
+        if self.refused_move().is_some() {
+            let named = self.rows.iter().any(|row| !row.file.is_empty());
+            let cut = self.reason.rsplit_once(", at ").filter(|_| named);
+            return vec![cut.map_or(&*self.reason, |(what, _)| what).to_owned()];
+        }
+        let first = self.rows.first().and_then(|row| self.reason_of(row));
+        let others = self.reasons.iter().filter(|why| Some(*why) != first);
+        first.into_iter().chain(others).cloned().collect()
+    }
+
+    /// The reason of `row` as the summary has it, which can say more than the row.
+    fn reason_of(&self, row: &OutcomeRow) -> Option<&String> {
+        let is = |why: &&String| {
+            let more = why.strip_prefix(&*row.reason);
+            more.is_some_and(|more| more.is_empty() || more.starts_with(", `"))
+        };
+        self.reasons.iter().filter(|_| !row.reason.is_empty()).find(is)
+    }
+
+    /// The same as something not known for `cause` alone: with the rows that have it.
+    pub fn unknown_for(&self, cause: &str) -> Self {
+        let has = |row: &&OutcomeRow| self.reason_of(row).is_some_and(|why| why == cause);
+        let rows: Vec<_> = self.rows.iter().filter(has).cloned().collect();
+        let reason = if rows.is_empty() { cause.into() } else { String::new() };
+        Self { kind: Some(Kind::Unknown), reason, rows, ..self.clone() }
+    }
+
+    /// The first row that differs, by its kind and its entity; the reason if no row does.
+    pub fn difference(&self) -> String {
+        let first = self.rows.first().map(|row| format!("{} `{}`", kind_name(row.kind), row.name));
+        first.unwrap_or_else(|| self.reason.clone())
     }
 
     /// The verdict in words, with the first row or the reason.
@@ -329,13 +378,7 @@ impl Table {
     ) {
         let unit = said.map_or(UnitVerdict::Unknown, |said| said.unit);
         self.counts[records as usize][unit as usize] += 1;
-        let whole = match said {
-            Ok(said) if unit == UnitVerdict::Unknown && !said.reason.is_empty() => {
-                Some(said.reason.as_str())
-            }
-            Ok(_) => None,
-            Err(why) => Some(why),
-        };
+        let whole = said.map_or_else(Some, unit_reason);
         let refused = whole.and_then(refused_move);
         if let Some(reason) = refused {
             *self.refusals.entry(refusal_kind(reason).to_owned()).or_default() += 1;
@@ -343,9 +386,7 @@ impl Table {
         if let Ok(said) = said {
             self.not_live.count(said.not_live);
         }
-        // The rows of a refused move are what the refusal names, and its text has them.
-        let rows = said.ok().filter(|_| refused.is_none());
-        let rows = rows.map_or(&[][..], |said| &said.reasons);
+        let rows = said.ok().map_or(&[][..], row_reasons);
         for (why, n) in rows {
             let [rows, readers] = self.reasons.entry(why.clone()).or_default();
             *rows += n;
@@ -444,6 +485,23 @@ impl Table {
             format!("accepted by records, digest different: {} reader(s){first}", self.holes()),
         ]
     }
+}
+
+/// Why the whole unit is not known.
+fn unit_reason(said: &OutcomeDigest) -> Option<&str> {
+    let open = said.unit == UnitVerdict::Unknown && !said.reason.is_empty();
+    open.then_some(said.reason.as_str())
+}
+
+/// The reasons of its rows. Those of a refused move are what the refusal names, and its
+/// text has them.
+fn row_reasons(said: &OutcomeDigest) -> &[(String, u64)] {
+    if unit_reason(said).and_then(refused_move).is_some() { &[] } else { &said.reasons }
+}
+
+/// The reasons that the summary counts a reader for.
+fn counted(said: &OutcomeDigest) -> impl Iterator<Item = &str> {
+    unit_reason(said).into_iter().chain(row_reasons(said).iter().map(|(why, _)| why.as_str()))
 }
 
 /// What the front end says against the move of a source, if that is the `reason`.

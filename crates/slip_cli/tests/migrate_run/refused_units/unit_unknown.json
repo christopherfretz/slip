@@ -26,5 +26,6 @@
   "evidence": "EVIDENCE",
   "tried": [],
   "resolutions": [],
+  "step": "none, a gap of the tool (front end)",
   "report": "class: plan\nkind: unit_unknown\nplace: MAIN\nwitness: MAIN\nsaid: unit_unknown: unit legacy::Y under --from is declared in owned file m.cpp but is recorded as no member of any opening and not as outside one; its text could not be moved or kept (spec/migrate.md §2.2, kind 3)\nno step lifts a plan gap: it is a defect of the tool; report it with the unit's name and the item's place"
 }

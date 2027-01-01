@@ -239,6 +239,8 @@ fn wp1083_a_refusing_reader_that_is_lost_in_the_trial_leaves_it_unconfirmed() {
         assert_eq!(get_u64(readers(item), "count"), Some(0));
         assert_eq!(get_u64(get_field(item, "place").unwrap(), "line"), Some(line));
         assert!(rows(item, "resolutions").is_empty(), "{item:?}");
+        // WP-1084 §4.
+        assert_eq!(get_str(item, "step"), Some("none, a gap of the tool (no verdict)"));
     }
     // The control had a verdict: its reader refuted the first spelling.
     let [tried] = rows(call, "tried") else { panic!("{call:?}") };

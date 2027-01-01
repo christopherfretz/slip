@@ -124,10 +124,19 @@ fn wp652_the_one_pass_refuses_a_class_of_a_member_s_noexcept_specifier() {
     for &(form, functions) in MEMBERS {
         let source = taken(functions);
         let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
-        let mut expected =
-            vec!["Changed a.cpp:7", "DerivedChanged a.cpp:7", "denotes_other a.cpp:7"];
+        let mut expected = vec![
+            "Changed a.cpp:7",
+            "DerivedChanged a.cpp:7",
+            "denotes_other a.cpp:7",
+            "digest_different a.cpp:7",
+        ];
         if form == "class-of-the-namespace" {
             expected.insert(1, "Changed a.cpp:8");
+            *expected.last_mut().unwrap() = "digest_different a.cpp:8";
+        }
+        if form == "variable-lambda" {
+            // The variable and the call operator.
+            expected.insert(1, "DerivedChanged a.cpp:7");
         }
         for standard in CXX {
             let tag = format!("wp652-signature-{form}-one-pass-{standard}");
@@ -200,8 +209,13 @@ fn wp652_limit_a_class_that_a_friend_declares_first() {
 /// The same programs in one pass.
 #[test]
 fn wp652_limit_the_one_pass_refuses_a_class_that_a_friend_declares_first() {
-    let expected =
-        ["DerivedIndeterminate a.cpp:3", "Indeterminate a.cpp:7", "denotes_other a.cpp:7"];
+    let expected = [
+        "DerivedIndeterminate a.cpp:3",
+        "DerivedIndeterminate a.cpp:3",
+        "Indeterminate a.cpp:7",
+        "denotes_other a.cpp:7",
+        "digest_unknown a.cpp:7",
+    ];
     for (form, source) in befriended() {
         let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
         for standard in CXX {

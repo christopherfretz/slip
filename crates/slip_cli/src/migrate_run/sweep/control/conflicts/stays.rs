@@ -93,6 +93,7 @@ impl Judged<'_> {
                 ("evidence", Value::Str(evidence.to_string())),
                 ("tried", Value::Array(vec![])),
                 ("resolutions", Value::Array(vec![])),
+                no_step_of(row.gap()),
             ]);
             json_obj(fields)
         };

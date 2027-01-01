@@ -313,8 +313,11 @@ fn wp585_a_printed_argument_read_at_run_time_is_published_stated_limit() {
 #[test]
 fn wp585_length_of_the_literal_is_a_conflict_in_every_shape() {
     let (source, respelled) = wp585_program(&wp585_uses(&WP585_LENGTH), "main");
-    for standard in ["c++20", "c++23"] {
-        let root = test_root(&format!("wp585-length-{standard}"));
+    for (standard, digest) in [("c++20", true), ("c++23", true), ("c++20", false), ("c++23", false)]
+    {
+        // The compared code lists each call, the digest the reader with verify's records.
+        let judge = (!digest).then(one_pass::by_compiler);
+        let root = test_root(&format!("wp585-length-{standard}-{digest}"));
         let rounds = root.join("rounds");
         let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
         let files = [("m.cpp", &*source), ("dep/lookup.h", LOOKUP)];
@@ -322,9 +325,29 @@ fn wp585_length_of_the_literal_is_a_conflict_in_every_shape() {
         // The line of each call, and nothing else.
         let calls = source.lines().zip(1..).filter(|(line, _)| line.contains("(detail::"));
         let calls: BTreeSet<_> = calls.map(|(_, n)| format!("Changed m.cpp:{n}")).collect();
-        let causes = causes_of(&root, &ended);
-        assert_eq!(causes.len(), 24, "{standard}: {causes:?}");
-        assert_eq!(BTreeSet::from_iter(causes), calls, "{standard}");
+        if digest {
+            assert_eq!(ended.0, 1, "{standard}: {}", ended.1);
+            let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
+            let items = get_field(&list, "items").and_then(Value::as_array).unwrap();
+            let [item] = items else { panic!("{standard}: {list:?}") };
+            assert_eq!(get_str(item, "kind"), Some("digest_different"), "{standard}: {item:?}");
+            let records = get_field(item, "records").unwrap();
+            assert_eq!(get_u64(records, "count"), Some(24), "{standard}: {item:?}");
+            // The list has the first 20 of them.
+            let first = get_field(records, "first").and_then(Value::as_array).unwrap();
+            let first = first.iter().map(|record| {
+                let line = get_u64(get_field(record, "place").unwrap(), "line").unwrap();
+                format!("{} m.cpp:{line}", get_str(record, "kind").unwrap())
+            });
+            let first: BTreeSet<_> = first.collect();
+            assert_eq!((first.len(), first.is_subset(&calls)), (20, true), "{standard}: {first:?}");
+            assert!(!root.join("final.patch").exists(), "{standard}");
+        } else {
+            let causes = causes_of(&root, &ended);
+            assert_eq!(causes.len(), 24, "{standard}: {causes:?}");
+            assert_eq!(BTreeSet::from_iter(causes), calls, "{standard}");
+        }
+        drop(judge);
         let src = root.join("src");
         assert_eq!(wp585_result(&src, &source), 0, "{standard}: before");
         assert_eq!(wp585_result(&src, &respelled), 24, "{standard}: by hand");
@@ -527,7 +550,7 @@ fn wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read() {
 #[test]
 fn wp218_sizeof_a_stringized_argument_is_a_conflict() {
     assert_length_sensitive_argument(
-        ("wp218-str-sizeof", "Changed m.cpp:10"),
+        ("wp218-str-sizeof", ["Changed m.cpp:10", "digest_different m.cpp:10"]),
         "#define EXPECT(expr) ((expr) + int(sizeof(#expr)))\n",
     );
 }
@@ -535,7 +558,7 @@ fn wp218_sizeof_a_stringized_argument_is_a_conflict() {
 #[test]
 fn wp218_array_bound_deduced_from_a_stringized_argument_is_a_conflict() {
     assert_length_sensitive_argument(
-        ("wp218-str-deduction", "Changed m.cpp:11"),
+        ("wp218-str-deduction", ["Changed m.cpp:11", "digest_different m.cpp:9"]),
         "template <unsigned long N> int size_of(const char (&)[N]) { return int(N); }\n\
          #define EXPECT(expr) ((expr) + size_of(#expr))\n",
     );
@@ -544,7 +567,7 @@ fn wp218_array_bound_deduced_from_a_stringized_argument_is_a_conflict() {
 #[test]
 fn wp218_overload_selected_by_a_stringized_argument_is_a_conflict() {
     assert_length_sensitive_argument(
-        ("wp218-str-overload", "Changed m.cpp:12"),
+        ("wp218-str-overload", ["Changed m.cpp:12", "digest_different m.cpp:10"]),
         "int sel(const char (&)[15]) { return 15; }\n\
          template <unsigned long N> int sel(const char (&)[N]) { return 99; }\n\
          #define EXPECT(expr) ((expr) + sel(#expr))\n",
@@ -554,7 +577,7 @@ fn wp218_overload_selected_by_a_stringized_argument_is_a_conflict() {
 #[test]
 fn wp218_sizeof_a_nested_stringization_is_a_conflict() {
     assert_length_sensitive_argument(
-        ("wp218-str-nested-sizeof", "Changed m.cpp:12"),
+        ("wp218-str-nested-sizeof", ["Changed m.cpp:12", "digest_different m.cpp:12"]),
         "#define STR(x) #x\n#define XSTR(x) STR(x)\n\
          #define EXPECT(expr) ((expr) + int(sizeof(XSTR(expr))))\n",
     );
@@ -563,13 +586,13 @@ fn wp218_sizeof_a_nested_stringization_is_a_conflict() {
 /// The new name is longer, so an image with it returns another value. Kiln WP-5379
 /// proves runtime pointer decay at plan time and rejects these copies before the
 /// judge runs.
-fn assert_length_sensitive_argument((tag, cause): (&str, &str), prelude: &str) {
+fn assert_length_sensitive_argument((tag, expected): (&str, [&str; 2]), prelude: &str) {
     let source = format!(
         "{MOVE}{prelude}int main() {{ return EXPECT(detail::f(S{{}})) - 16 + marker_8; }}\n\
          namespace legacy {{ int unrelated() {{ return 0; }} }}\n",
     );
     let causes = wp343_refused(tag, &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)], &["m.cpp"]);
-    assert_eq!(causes, [cause], "{tag}");
+    assert_eq!(causes, expected, "{tag}");
 }
 
 const MIXED: &str = "struct Opaque;
@@ -682,5 +705,5 @@ fn wp218_a_refuted_overload_beside_a_stringized_argument_is_a_conflict() {
         ("other.cpp", &other),
     ];
     let causes = wp343_refused("wp218-stringized-refuted", &files, &["m.cpp", "other.cpp"]);
-    assert_eq!(causes, ["denotes_other m.cpp:6"]);
+    assert_eq!(causes, ["denotes_other m.cpp:6", "digest_different m.cpp:6"]);
 }
