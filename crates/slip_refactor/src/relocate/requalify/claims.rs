@@ -1758,12 +1758,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     for (k, group) in groups {
         let edits = |c: &&Claim| matches!(c.stance, Stance::Refuse { .. } | Stance::Replace { .. });
         let edited: Vec<_> = group.iter().filter(edits).map(|c| c.anchor).collect();
-        if !judge_offers.is_empty() && group.len() != 1 {
-            for claim in &group {
-                judge_offers.remove(&claim.anchor);
-            }
-        }
+        // WP-1132: a place that this unit reads more than once is one place with all its
+        // readings, and has an offer if each of them has.
+        let offer = (!judge_offers.is_empty() && group.len() != 1)
+            .then(|| group.iter().map(|c| judge_offers.remove(&c.anchor)).collect())
+            .and_then(Offer::of_readings);
         if let Some(c) = settle(group, &mut counters)? {
+            judge_offers.extend(offer.map(|offer| (c.anchor, offer)));
             // `settle` also refuses edits that differ.
             if builder.judged && matches!(c.stance, Stance::Refuse { .. }) {
                 let names = edited.into_iter().map(|anchor| spelled_name(ast, anchor));
@@ -1855,7 +1856,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         };
         let offer = judge_offers.remove(&c.anchor).filter(|_| {
             !taken
-                && ((tier == tiers::T0 && votes == 1) || tier == tiers::T1)
+                && (tier == tiers::T0 || tier == tiers::T1)
                 && !matches!(
                     &c.stance,
                     Stance::Refuse { reason: Why::Other(Reason::ShadowDeclined), .. }
@@ -2035,6 +2036,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 original,
                 start: offer.start,
                 candidates: offer.candidates,
+                also: offer.also,
             });
             if unanswered {
                 builder.note_last_claim(OFFERED_NOTE.to_vec());

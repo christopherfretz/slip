@@ -2,6 +2,7 @@
 //! refusal and pins until the reducer has a usable candidate.
 
 use std::cmp::Ordering;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -61,6 +62,18 @@ pub(super) struct Body {
     pub original: Stance,
     pub start: JudgeRung,
     pub candidates: Vec<Candidate>,
+    /// [`JudgeSite::also`].
+    pub also: Box<[ExpectedBinding]>,
+}
+
+impl Body {
+    /// What the reader binds at the place: one entity, or one for each that its readings
+    /// named (WP-1132).
+    fn bindings(&self) -> impl Iterator<Item = ExpectedBinding> + '_ {
+        // `decode` requires one common binding of the candidates.
+        let first = self.candidates.first().map(|c| c.expected);
+        first.into_iter().chain(self.also.iter().copied())
+    }
 }
 
 impl Hash for Body {
@@ -72,6 +85,9 @@ impl Hash for Body {
                 JudgeAction::Replace(text) => Some(text),
             };
             (*rung as u8, text, expected.key, expected.requirement.wire(), certified).hash(state);
+        }
+        for ExpectedBinding { key, requirement } in &self.also {
+            (key, requirement.wire()).hash(state);
         }
     }
 }
@@ -243,11 +259,12 @@ pub(super) struct Offer {
     pub original: Stance,
     pub start: JudgeRung,
     pub candidates: Vec<Candidate>,
+    pub also: Box<[ExpectedBinding]>,
 }
 
 impl From<Offer> for Body {
-    fn from(Offer { original, start, candidates, .. }: Offer) -> Self {
-        Self { original, start, candidates }
+    fn from(Offer { original, start, candidates, also, .. }: Offer) -> Self {
+        Self { original, start, candidates, also }
     }
 }
 
@@ -272,6 +289,10 @@ pub(crate) fn encode(sites: &[JudgeSite], next: &[NextRung]) -> Vec<u8> {
                 JudgeAction::Keep => e.u8(0),
                 JudgeAction::Replace(bytes) => e.u8(1).bytes(bytes),
             };
+        }
+        e.count(site.also.len());
+        for binding in &site.also {
+            e.digest(&binding.key).u8(binding.requirement.wire());
         }
     }
     e.count(next.len());
@@ -377,7 +398,21 @@ fn decode(
             }
             candidates.push(Candidate { rung, action, expected, certified });
         }
-        offers.push(Offer { site, original, start, candidates });
+        let first = candidates[0].expected;
+        let mut also = Vec::new();
+        for _ in 0..d.count().map_err(wire_error)? {
+            let key = d.digest().map_err(wire_error)?;
+            let requirement = Requirement::from_wire(d.u8().map_err(wire_error)?)
+                .ok_or("invalid judge candidate requirement")?;
+            if key == first.key || also.last().is_some_and(|b: &ExpectedBinding| b.key >= key) {
+                return Err("the bindings of a judge site are out of order".into());
+            }
+            if [first.requirement, requirement].contains(&Requirement::DefinitionCandidates) {
+                return Err("definition candidates are the one binding of a judge site".into());
+            }
+            also.push(ExpectedBinding { key, requirement });
+        }
+        offers.push(Offer { site, original, start, candidates, also: also.into() });
     }
     for _ in 0..d.count().map_err(wire_error)? {
         let site = read_site(&mut d, files)?;
@@ -667,9 +702,9 @@ pub(super) fn kept_spellings(
             let keys: BTreeSet<_> = choice
                 .joined
                 .readings
-                .values()
-                .filter(|c| matches!(c.expected.requirement, Requirement::Role(_)))
-                .map(|c| c.expected.key)
+                .bindings()
+                .filter(|(_, binding)| matches!(binding.requirement, Requirement::Role(_)))
+                .map(|(_, binding)| binding.key)
                 .collect();
             kept.extend(keys.into_iter().map(|key| (place, key)));
         }
@@ -762,7 +797,7 @@ pub(super) fn bind(
         if let Some((file, lo, hi)) = *range {
             // Many readers ask for one slot: a slot is noted once for each place.
             let keys: BTreeSet<_> =
-                choice.joined.readings.values().map(|c| c.expected.key).collect();
+                choice.joined.readings.bindings().map(|(_, binding)| binding.key).collect();
             overlay.spellings.extend(keys.into_iter().map(|key| Obligation { file, lo, hi, key }));
         }
     }
@@ -770,20 +805,20 @@ pub(super) fn bind(
     overlay.spellings.dedup();
     overlay.spellings.shrink_to_fit();
     let roles = work.iter().filter(|(.., range)| range.is_some());
-    let roles = roles.map(|(_, choice, _)| choice.joined.readings.len()).sum();
+    let roles = roles.map(|(_, choice, _)| choice.joined.readings.bindings().count()).sum();
     overlay.spelling_roles.reserve_exact(roles);
 
     let mut sites = Vec::with_capacity(work.len());
     let mut lists = ReaderLists::default();
     for (site, choice, range) in work {
         let mut indices = BTreeMap::new();
+        let mut also = BTreeSet::new();
         let mut readers = BTreeMap::new();
         let ordinary = range.map(|(file, lo, hi)| {
-            for (&observer, candidate) in choice.joined.readings.iter() {
-                let ob = Obligation { file, lo, hi, key: candidate.expected.key };
+            for (&observer, expected) in choice.joined.readings.bindings() {
+                let ob = Obligation { file, lo, hi, key: expected.key };
                 let index = overlay.spellings.binary_search(&ob).expect("candidate slot inserted");
-                let unconditional = candidate.expected.requirement
-                    != Requirement::DefinitionCandidates
+                let unconditional = expected.requirement != Requirement::DefinitionCandidates
                     && match choice.joined.action {
                         JudgeAction::Keep => place(set, site)
                             .is_some_and(|place| ordinary_kept.contains(&(place, ob.key))),
@@ -793,17 +828,20 @@ pub(super) fn bind(
                     index,
                     if unconditional { SlotUse::AlsoUnconditional } else { SlotUse::CandidateOnly },
                 );
-                readers.insert(observer, CandidateReading::Slot(index));
+                match readers.entry(observer) {
+                    Entry::Vacant(first) => _ = first.insert(CandidateReading::Slot(index)),
+                    Entry::Occupied(_) => _ = also.insert((observer, index)),
+                }
                 overlay.spelling_roles.push(SpellingRole {
                     spelling: index as u64,
                     observer,
-                    role: candidate.expected.requirement.wire(),
+                    role: expected.requirement.wire(),
                     pre_lo: u64::from(site.lo),
                     pre_hi: u64::from(site.hi),
                     candidate_only: !unconditional,
                 });
             }
-            OrdinarySlots { lo, hi, indices }
+            OrdinarySlots { lo, hi, indices, also }
         });
         // No reader states a key here (WP-793). There is no obligation then, and
         // no slot: nobody answers for the place, which says nothing of another one.
@@ -845,14 +883,14 @@ pub(super) struct Joined<'a> {
     pub readings: Taken<'a>,
 }
 
-/// The candidate that is taken of each reader, in the order of the readers' ids. An image
-/// has one for each reader of each place, so it names both and copies neither (WP-1050).
+/// What is taken of each reader, in the order of the readers' ids. An image has one for each
+/// reader of each place, so it names both and copies neither (WP-1050).
 #[derive(Clone, Debug)]
-pub(super) struct Taken<'a>(Box<[(&'a Digest, &'a Candidate)]>);
+pub(super) struct Taken<'a>(Box<[(&'a Digest, &'a Body)]>);
 
 impl<'a> Taken<'a> {
     /// `readings` are in the order of the ids, each once.
-    fn new(readings: Vec<(&'a Digest, &'a Candidate)>) -> Self {
+    fn new(readings: Vec<(&'a Digest, &'a Body)>) -> Self {
         debug_assert!(readings.is_sorted_by(|a, b| a.0 < b.0));
         Self(readings.into())
     }
@@ -865,28 +903,25 @@ impl<'a> Taken<'a> {
         self.0.is_empty()
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&'a Digest, &'a Candidate)> {
-        self.0.iter().copied()
+    /// Each reader with what it binds, one after the other.
+    pub fn bindings(&self) -> impl Iterator<Item = (&'a Digest, ExpectedBinding)> {
+        self.0.iter().flat_map(|&(reader, body)| body.bindings().map(move |b| (reader, b)))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &'a Digest> {
-        self.iter().map(|(reader, _)| reader)
-    }
-
-    pub fn values(&self) -> impl Iterator<Item = &'a Candidate> {
-        self.iter().map(|(_, candidate)| candidate)
+        self.0.iter().map(|&(reader, _)| reader)
     }
 
     #[cfg(test)]
     pub fn get(&self, reader: &Digest) -> Option<&'a Candidate> {
         let at = self.0.binary_search_by_key(&reader, |&(id, _)| id).ok()?;
-        Some(self.0[at].1)
+        self.0[at].1.candidates.first()
     }
 
     /// Takes back what was taken of `readers`.
     pub fn withhold(&mut self, readers: &BTreeSet<Digest>) {
         if self.keys().any(|id| readers.contains(id)) {
-            self.0 = self.iter().filter(|(id, _)| !readers.contains(id)).collect();
+            self.0 = self.0.iter().filter(|(id, _)| !readers.contains(id)).copied().collect();
         }
     }
 }
@@ -987,9 +1022,8 @@ impl Offers {
                 .pasted
                 .get(&site.file.path)
                 .is_some_and(|offsets| offsets.range(site.lo..site.hi).next().is_some());
-            // A path names one entity, so it is no cure where two readers bound two.
-            let mut keys =
-                readers.distinct().filter_map(|(_, o)| Some(o.candidates.first()?.expected.key));
+            // A path names one entity, so it is no cure where two readings bound two.
+            let mut keys = readers.distinct().flat_map(|(_, o)| o.bindings().map(|b| b.key));
             let first = keys.next();
             let agreed = keys.all(|key| Some(key) == first);
             // Equal offers propose the same. Only a paste asks who the reader is.
@@ -1154,13 +1188,10 @@ impl Offers {
             if !self.readers.contains_key(&site.file.path) {
                 continue;
             }
-            // decode requires a common expected binding across a reader's
-            // rungs, including when that reader did not suggest this text.
             let unkeyed = self.unkeyed.get(site);
             let readings = offers
                 .offered()
                 .filter(|(id, _)| !unkeyed.is_some_and(|readers| readers.contains_key(id)))
-                .filter_map(|(id, offer)| offer.candidates.first().map(|c| (id, c)))
                 .collect();
             let readings = Taken::new(readings);
             let joined = Joined { action, readings };
@@ -1296,6 +1327,7 @@ pub(super) mod tests {
                         candidate(JudgeRung::Full, text, full),
                         candidate(JudgeRung::Rooted, b"::to::x", JudgeCertificate::Plan),
                     ],
+                    also: vec![],
                 }],
                 &[],
             );
@@ -1511,9 +1543,96 @@ pub(super) mod tests {
             original,
             start,
             candidates: candidates.collect(),
+            also: vec![],
         };
         offers.add(&shard, Digest([id + 100; 32]), &encode(&[offer], &[])).unwrap();
         site
+    }
+
+    /// WP-1132 (`spec/landed/migrate/WP-1132.md`): what a reader binds at a place that it reads
+    /// more than once is read back as it was written, and each binding is asked for.
+    #[test]
+    fn wp1132_every_binding_of_a_reader_is_asked_for() {
+        use slip_digest::spelling::Role;
+        use slip_model::overlay::{Content, OverlayFile};
+        use slip_refactor::relocate::requalify::JudgeCandidate;
+        let (map, site) = one_claim(Stance::Keep);
+        let binding = |key, requirement| ExpectedBinding { key: Digest([key; 32]), requirement };
+        let role = |key| binding(key, Requirement::Role(Role::Type));
+        let offer = |first, also| JudgeSite {
+            file: FileRef::clone(&site.file),
+            lo: site.lo,
+            hi: site.hi,
+            original: Stance::Keep,
+            start: JudgeRung::Keep,
+            candidates: vec![JudgeCandidate {
+                rung: JudgeRung::Keep,
+                action: JudgeAction::Keep,
+                expected: first,
+                check: JudgeCertificate::Plan,
+            }],
+            also,
+        };
+        let mut offers = Offers::default();
+        let readers = [1, 2].map(|id| Digest([id; 32]));
+        for (reader, one) in readers
+            .into_iter()
+            .zip([offer(role(5), vec![role(3), role(7)]), offer(role(5), vec![])])
+        {
+            let shard = Shard { observer: reader, ..map.clone() };
+            offers.add(&shard, reader, &encode(&[one], &[])).unwrap();
+        }
+        let (mut files, mut pasted, mut next) = Default::default();
+        let mut refuses =
+            |one| decode(&encode(&[one], &[]), &mut files, &mut pasted, &mut next).is_err();
+        let set = |key| binding(key, Requirement::DefinitionCandidates);
+        for also in [vec![role(7), role(3)], vec![role(3), role(3)], vec![role(5)], vec![set(7)]] {
+            assert!(refuses(offer(role(5), also.clone())), "{also:?}");
+        }
+
+        let mut set = EditSet::from_json(
+            &slip_model::json::parse(include_bytes!(
+                "../../../slip_model/tests/golden/editset.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        set.files = vec![FileRef::clone(&site.file)];
+        set.edits.clear();
+        set.kept = vec![place(&set, &site).unwrap()];
+        let content = Content { size: site.file.size, content: site.file.content };
+        let (path, spans) = (site.file.path.clone(), vec![]);
+        let mut overlay = Overlay {
+            edits: Digest([0; 32]),
+            files: vec![OverlayFile { path, pre: content, post: content, spans }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let actions = BTreeMap::from([(site, JudgeAction::Keep)]);
+        let choices = offers.sweep_choices(&actions);
+        let bound = bind(&set, &mut overlay, &choices, &[]);
+        overlay.validate().unwrap();
+        let keys: Vec<_> = overlay.spellings.iter().map(|s| s.key).collect();
+        assert_eq!(keys, [3, 5, 7].map(|key| Digest([key; 32])));
+        let roles = overlay.spelling_roles.iter().map(|r| (r.spelling, r.observer));
+        let [both, one] = readers;
+        assert_eq!(roles.collect::<Vec<_>>(), [(0, both), (1, both), (1, one), (2, both)]);
+        // The place of the image and that of the published overlay ask for the same.
+        let published = slip_verify::run::migration::final_sites(&overlay).unwrap();
+        for sites in [&bound, &published] {
+            let [site] = &sites[..] else { panic!("one place") };
+            let (slots, readers) =
+                (site.ordinary.as_ref().unwrap(), site.readers.as_ref().unwrap());
+            let asked = |reader| {
+                let (_, reading) = readers.iter().find(|(id, _)| **id == reader).unwrap();
+                let CandidateReading::Slot(index) = *reading else { panic!("{reading:?}") };
+                slots.of(reader, index).collect::<BTreeSet<_>>()
+            };
+            assert_eq!(asked(both), [0, 1, 2].into());
+            assert_eq!(asked(one), [1].into());
+        }
     }
 
     /// The body that reader `id` offers.
@@ -1645,6 +1764,7 @@ pub(super) mod tests {
                 original: Stance::Refuse,
                 start: JudgeRung::Keep,
                 candidates: vec![keep.clone(), keep.clone()],
+                also: Box::default(),
             })
         };
         let (_, first) = one_claim(Stance::Refuse);
@@ -1719,6 +1839,7 @@ pub(super) mod tests {
                     certified: false,
                 },
             ],
+            also: Box::default(),
         };
         let mut offers = Offers::default();
         offers.by_site.insert(site.clone(), Readings::from([(Digest([3; 32]), keep.clone())]));
@@ -1828,6 +1949,7 @@ pub(super) mod tests {
                 start: JudgeRung::Keep,
                 original: Stance::Refuse,
                 candidates: vec![candidate.clone()],
+                also: Box::default(),
             };
             let of = readers.iter().map(|o| (o.id, offer.clone())).collect();
             offers.by_site.insert(site, of);
@@ -1959,6 +2081,7 @@ pub(super) mod tests {
             start: JudgeRung::Keep,
             original: Stance::Refuse,
             candidates: vec![candidate.clone(), candidate],
+            also: Box::default(),
         };
         let mut offers = Offers::default();
         offers.by_site.insert(site.clone(), ids.iter().map(|&id| (id, offer.clone())).collect());
@@ -1999,7 +2122,7 @@ pub(super) mod tests {
             let actions = BTreeMap::from([(site.clone(), JudgeAction::Keep)]);
             adopted.readers.insert(site.file.path.clone(), ids.clone());
             let asked = adopted.sweep_choices(&actions).remove(&site).unwrap().joined.readings;
-            let keys: Vec<_> = asked.iter().map(|(&id, c)| (id, c.expected.key)).collect();
+            let keys: Vec<_> = asked.bindings().map(|(&id, b)| (id, b.key)).collect();
             if retry {
                 assert_eq!(keys, ids.iter().map(|&id| (id, next)).collect::<Vec<_>>());
                 offers = adopted;
@@ -2064,6 +2187,7 @@ pub(super) mod tests {
                     certified: rung == Rooted,
                 })
                 .collect(),
+            also: Box::default(),
         };
         let offers = Readings::from([
             (a, offer(a, Reroot, &[(Reroot, b"n::x"), (Relative, b"to::x"), (Rooted, b"::to::x")])),
@@ -2241,6 +2365,7 @@ pub(super) mod tests {
                 lo: 1,
                 hi: 10,
                 indices: BTreeMap::from([(0, SlotUse::CandidateOnly)]),
+                also: BTreeSet::new(),
             }),
             readers: Some([(a, CandidateReading::Slot(0))].into_iter().collect()),
         };
@@ -2306,6 +2431,7 @@ pub(super) mod tests {
                     },
                     certified: true,
                 }],
+                also: Box::default(),
             };
             offers.by_site.insert(site, Readings::from([(reader, offer)]));
         }
@@ -2422,6 +2548,7 @@ pub(super) mod tests {
                             check: JudgeCertificate::Plan,
                         })
                         .collect(),
+                    also: vec![],
                 }],
                 &[],
             );

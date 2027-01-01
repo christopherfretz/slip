@@ -89,8 +89,12 @@ impl Refuted {
         let (Some(slots), Some(readings)) = (&candidate.ordinary, &candidate.readers) else {
             return;
         };
-        for (&id, reading) in readings {
-            let CandidateReading::Slot(index) = *reading else { continue };
+        let slot = |(&id, reading): (&Digest, &CandidateReading)| match *reading {
+            CandidateReading::Slot(index) => Some((id, index)),
+            _ => None,
+        };
+        let asked = readings.iter().filter_map(slot);
+        for (id, index) in asked.flat_map(|(id, at)| slots.of(id, at).map(move |at| (id, at))) {
             let Some(&key) = bindings.get(&(index as u64)).and_then(|found| found.get(&id)) else {
                 continue;
             };
@@ -422,6 +426,7 @@ mod tests {
                     lo: 1,
                     hi: 2,
                     indices: BTreeMap::from([(0, usage), (1, usage)]),
+                    also: BTreeSet::new(),
                 }),
                 readers: Some(
                     [(reader, CandidateReading::Slot(0)), (other, CandidateReading::Slot(1))]

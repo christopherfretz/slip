@@ -42,6 +42,10 @@ pub struct JudgeSite {
     /// P0's first physical rung, even if that rung has no usable candidate.
     pub start: JudgeRung,
     pub candidates: Vec<JudgeCandidate>,
+    /// What else this reader binds here, where it reads the place more than once and its
+    /// readings name different entities (WP-1132): strictly ascending by key, without the key
+    /// of the candidates, and never a set of candidates.
+    pub also: Vec<ExpectedBinding>,
 }
 
 /// The rooted spelling of a site whose claim renames the written qualifier, or
@@ -65,14 +69,57 @@ pub struct NextRung {
 pub(super) struct Offer {
     pub(super) start: JudgeRung,
     pub(super) candidates: Vec<JudgeCandidate>,
+    /// [`JudgeSite::also`].
+    pub(super) also: Vec<ExpectedBinding>,
     /// The claim is refused for a lookup without an answer
     /// ([`super::spell::lookup_unanswered`]).
     pub(super) unanswered: bool,
 }
 
 impl Offer {
+    /// The one offer of a reader for a place that it reads more than once (WP-1132), of the
+    /// offers that its readings have. `None` if a reading has none: nothing is known of it
+    /// then, and no other reading answers for it.
+    pub(super) fn of_readings(offers: Vec<Option<Self>>) -> Option<Self> {
+        let mut offers = offers.into_iter().collect::<Option<Vec<_>>>()?.into_iter();
+        let mut joined = offers.next()?;
+        for offer in offers {
+            joined.join(offer)?;
+        }
+        Some(joined)
+    }
+
+    /// Adds another reading of the same place. Readings of one entity supply each other's
+    /// forms. A path names one entity, so readings of different ones keep only the texts
+    /// that each of them offers.
+    fn join(&mut self, mut more: Self) -> Option<()> {
+        self.unanswered |= more.unanswered;
+        let (first, other) = (self.candidates[0].expected, more.candidates[0].expected);
+        // What a set of candidates becomes is read again for each movement, and a place has
+        // one answer then.
+        let set = |e: ExpectedBinding| e.requirement == Requirement::DefinitionCandidates;
+        if first != other && (set(first) || set(other)) {
+            return None;
+        }
+        if first.key == other.key && self.also.is_empty() {
+            for candidate in &mut more.candidates {
+                candidate.expected = first;
+            }
+            self.supplement(more);
+            return Some(());
+        }
+        if first.key != other.key
+            && let Err(at) = self.also.binary_search_by_key(&other.key, |binding| binding.key)
+        {
+            self.also.insert(at, other);
+        }
+        self.candidates.retain(|c| more.candidates.iter().any(|m| m.action == c.action));
+        self.start = self.candidates.first()?.rung;
+        Some(())
+    }
+
     /// Preserve any earlier forms (including a relative spelling) when
-    /// supplementing a refused plan. A reader has one binding per site.
+    /// supplementing a refused plan, for the same binding.
     pub(super) fn supplement(&mut self, more: Self) {
         let expected = self.candidates[0].expected;
         for candidate in more.candidates {
@@ -105,7 +152,7 @@ impl Offer {
         if let Some(text) = rooted.and_then(|replacement| replacement.bytes()) {
             candidates.push(candidate(JudgeRung::Rooted, text));
         }
-        Some(Self { start, candidates, unanswered: false })
+        Some(Self { start, candidates, also: Vec::new(), unanswered: false })
     }
 
     pub(super) fn from_edit(
@@ -131,7 +178,12 @@ impl Offer {
                 Some(JudgeCandidate { rung, action, expected, check })
             })
             .collect();
-        (!candidates.is_empty()).then_some(Self { start, candidates, unanswered: false })
+        (!candidates.is_empty()).then_some(Self {
+            start,
+            candidates,
+            also: Vec::new(),
+            unanswered: false,
+        })
     }
 
     pub(super) fn keep(
@@ -161,7 +213,7 @@ impl Offer {
                 },
             ))
             .collect();
-        Self { start: JudgeRung::Keep, candidates, unanswered: false }
+        Self { start: JudgeRung::Keep, candidates, also: Vec::new(), unanswered: false }
     }
 }
 
@@ -186,8 +238,12 @@ mod tests {
         };
         let rooted = write(JudgeRung::Rooted, b"::acme::f", expected);
         let full = write(JudgeRung::Full, b"acme::f", expected);
-        let mut offer =
-            Offer { start: rooted.rung, candidates: vec![rooted.clone()], unanswered: false };
+        let mut offer = Offer {
+            start: rooted.rung,
+            candidates: vec![rooted.clone()],
+            also: vec![],
+            unanswered: false,
+        };
         offer.supplement(Offer {
             start: JudgeRung::Reroot,
             candidates: vec![
@@ -195,9 +251,74 @@ mod tests {
                 write(JudgeRung::Relative, b"f", other_role),
                 full.clone(),
             ],
+            also: vec![],
             unanswered: false,
         });
         assert_eq!(offer.start, JudgeRung::Full);
         assert_eq!(offer.candidates, [full, rooted]);
+    }
+
+    /// WP-1132 (`spec/landed/migrate/WP-1132.md`).
+    #[test]
+    fn wp1132_the_readings_of_a_place_have_one_offer() {
+        let role = |key, role| ExpectedBinding {
+            key: Digest([key; 32]),
+            requirement: Requirement::Role(role),
+        };
+        let set = |key| ExpectedBinding {
+            key: Digest([key; 32]),
+            requirement: Requirement::DefinitionCandidates,
+        };
+        let offer = |expected, rungs: &[(JudgeRung, &str)]| {
+            let candidate = |&(rung, text): &(JudgeRung, &str)| JudgeCandidate {
+                rung,
+                action: if rung == JudgeRung::Keep {
+                    JudgeAction::Keep
+                } else {
+                    JudgeAction::Replace(text.as_bytes().to_vec())
+                },
+                expected,
+                check: JudgeCertificate::Post(PostReason::UnrootedFull),
+            };
+            let candidates = rungs.iter().map(candidate).collect();
+            Some(Offer { start: rungs[0].0, candidates, also: vec![], unanswered: false })
+        };
+        let of = |offers| {
+            let joined: Offer = Offer::of_readings(offers)?;
+            let first = joined.candidates[0].expected;
+            assert!(joined.candidates.iter().all(|c| c.expected == first));
+            let rungs: Vec<_> = joined.candidates.iter().map(|c| c.rung).collect();
+            assert!(rungs.is_sorted() && joined.start == rungs[0]);
+            Some((rungs, first, joined.also))
+        };
+        use JudgeRung::{Full, Keep, Rooted};
+        let [a, b, c] = [1, 2, 3].map(|key| role(key, Role::Type));
+        let (keep, rooted) = ((Keep, ""), (Rooted, "::to::x"));
+
+        // One entity: each reading supplies the other's forms.
+        let one = of(vec![offer(a, &[keep]), offer(a, &[(Full, "to::x"), rooted])]);
+        assert_eq!(one, Some((vec![Keep, Full, Rooted], a, vec![])));
+        let other_role = role(1, Role::Nns);
+        let one = of(vec![offer(a, &[keep]), offer(other_role, &[rooted])]);
+        assert_eq!(one, Some((vec![Keep, Rooted], a, vec![])));
+        // Different entities: only the text that each of them has, whatever their order.
+        for (x, y, z) in [(a, c, b), (c, b, a), (b, a, c)] {
+            let readings = [x, y, z, y].map(|e| offer(e, &[keep, rooted])).into();
+            let mut also = vec![y, z];
+            also.sort_by_key(|e| e.key);
+            assert_eq!(of(readings), Some((vec![Keep, Rooted], x, also)));
+        }
+        let different = of(vec![offer(a, &[keep, rooted]), offer(b, &[keep, (Rooted, "::to::y")])]);
+        assert_eq!(different, Some((vec![Keep], a, vec![b])));
+        assert_eq!(of(vec![offer(a, &[rooted]), offer(b, &[(Rooted, "::to::y")])]), None);
+        // A reading without an offer is unknown, whatever the others have.
+        assert_eq!(of(vec![offer(a, &[keep]), None]), None);
+        assert_eq!(of(vec![None, offer(a, &[keep])]), None);
+        // One set of candidates, and no other binding beside it.
+        assert!(of(vec![offer(set(1), &[keep]), offer(set(1), &[keep])]).is_some());
+        for other in [set(2), a, b] {
+            assert_eq!(of(vec![offer(set(1), &[keep]), offer(other, &[keep])]), None);
+            assert_eq!(of(vec![offer(other, &[keep]), offer(set(1), &[keep])]), None);
+        }
     }
 }

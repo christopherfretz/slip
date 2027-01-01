@@ -456,10 +456,12 @@ fn carry_obligations(
     // The next judge expects keys in T(k-1), the final judge in T(0).
     // Follow an existing reader through its exact Kiln range, retaining
     // the original key even when its namespace has since changed.
-    let mut original = BTreeMap::new();
+    // It has more than one where it reads the place more than once (WP-1132).
+    let mut original = BTreeMap::<_, Vec<_>>::new();
     for role in &prior.spelling_roles {
         let slot = prior.spellings[role.spelling as usize];
-        original.insert((slot.file, slot.lo, slot.hi, role.observer), (slot.key, *role));
+        let at = (slot.file, slot.lo, slot.hi, role.observer);
+        original.entry(at).or_default().push((slot.key, *role));
     }
     let mut roles = Vec::new();
     for source in [prior, next] {
@@ -486,7 +488,11 @@ fn carry_obligations(
                 ordinary = false;
                 if !earlier && let Some(i) = prior.find(path) {
                     let coord = (i as u64, role.pre_lo, role.pre_hi, role.observer);
-                    if let Some(&(key, old)) = original.get(&coord) {
+                    if let Some(held) = original.get(&coord) {
+                        let (key, old) = match held.as_slice() {
+                            [one] => *one,
+                            more => *more.iter().find(|(key, _)| *key == slot.key)?,
+                        };
                         slot.key = key;
                         role.pre_lo = old.pre_lo;
                         role.pre_hi = old.pre_hi;

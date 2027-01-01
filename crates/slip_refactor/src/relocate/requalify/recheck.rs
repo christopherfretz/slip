@@ -123,7 +123,8 @@ pub fn recheck_definitions(
                         spell::unplanned_key(unit, id, rule, rename, &named).ok_or(*failure)
                     }
                 }?;
-                if result.insert(at, key).is_some() {
+                // A place that the unit reads more than once has one answer (WP-1132).
+                if result.insert(at, key).is_some_and(|other| other != key) {
                     return Err(Failure::Unavailable);
                 }
             }

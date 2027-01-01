@@ -135,8 +135,12 @@ fn site(readers: &[(u8, SiteAnswer)]) -> CandidateSite {
 
 fn ordinary_site(readers: &[(u8, usize)], indices: &[(usize, SlotUse)]) -> CandidateSite {
     let mut site = site(&[]);
-    site.ordinary =
-        Some(OrdinarySlots { lo: 5, hi: 7, indices: indices.iter().copied().collect() });
+    site.ordinary = Some(OrdinarySlots {
+        lo: 5,
+        hi: 7,
+        indices: indices.iter().copied().collect(),
+        also: BTreeSet::new(),
+    });
     site.readers =
         Some(readers.iter().map(|&(id, index)| (d(id), CandidateReading::Slot(index))).collect());
     site
@@ -775,6 +779,63 @@ fn candidate_only_slots_use_each_readers_expected_key() {
     assert!(judged.observers.iter().all(|row| {
         row.tier == MigrationTier::Unverified && row.reasons.contains(&MigrationReason::Spelling)
     }));
+}
+
+/// WP-1132 (`spec/verify.md` §10.2): a reader that reads the place more than once, and there
+/// named two entities, has an answer for each. One refuted reading refutes the place, and one
+/// without an answer leaves it open.
+#[test]
+fn wp1132_every_reading_of_a_reader_has_to_confirm_a_place() {
+    let key = |key| Obligation { file: 0, lo: 5, hi: 7, key: d(key) };
+    let slots = [(0, SlotUse::CandidateOnly), (1, SlotUse::CandidateOnly)];
+    let mut both = ordinary_site(&[(1, 0), (2, 0)], &slots);
+    both.ordinary.as_mut().unwrap().also.insert((d(1), 1));
+    let second = |held: &[u64], failed: &[(u64, Option<Digest>)]| {
+        let mut report = report_with_spellings(false, false, vec![key(5), key(6)]);
+        add_parse(&mut report, 0, with_spellings(verified(1), 2, held, failed));
+        // The other reader has the first entity alone.
+        add_parse(&mut report, 1, with_spellings(verified(2), 2, &[0], &[(1, Some(d(5)))]));
+        report.migration_verdicts(input(std::slice::from_ref(&both))).unwrap().sites
+    };
+    assert_eq!(second(&[0, 1], &[]), [SiteAnswer::Confirmed]);
+    assert_eq!(second(&[0], &[(1, Some(d(7)))]), [SiteAnswer::Refuted]);
+    assert_eq!(second(&[1], &[(0, Some(d(7)))]), [SiteAnswer::Refuted]);
+    assert_eq!(second(&[0], &[]), [SiteAnswer::Unobserved]);
+    assert_eq!(second(&[1], &[]), [SiteAnswer::Unobserved]);
+}
+
+/// WP-1132: the published overlay has a row for each entity of such a reader.
+#[test]
+fn wp1132_the_final_sites_have_every_reading() {
+    let content = Content { size: 11, content: CONTENT };
+    let file = OverlayFile { path: FILE.to_vec(), pre: content, post: content, spans: vec![] };
+    let role = |spelling, observer| SpellingRole {
+        spelling,
+        observer: d(observer),
+        role: 1,
+        pre_lo: 5,
+        pre_hi: 7,
+        candidate_only: true,
+    };
+    let overlay = Overlay {
+        edits: d(0xaa),
+        files: vec![file],
+        spellings: vec![5, 6]
+            .into_iter()
+            .map(|k| Obligation { file: 0, lo: 5, hi: 7, key: d(k) })
+            .collect(),
+        heads: vec![],
+        spelling_roles: vec![role(0, 1), role(0, 2), role(1, 1)],
+        residue: vec![],
+    };
+    overlay.validate().unwrap();
+    let sites = slip_verify::run::migration::final_sites(&overlay).unwrap();
+    let [site] = &sites[..] else { panic!("one place: {sites:?}") };
+    let slots = site.ordinary.as_ref().unwrap();
+    assert_eq!(slots.also, [(d(1), 1)].into());
+    assert_eq!(slots.of(d(1), 0).collect::<Vec<_>>(), [0, 1]);
+    assert_eq!(slots.of(d(2), 0).collect::<Vec<_>>(), [0]);
+    assert_eq!(site.readers.as_ref().unwrap().len(), 2);
 }
 
 #[test]
