@@ -1309,11 +1309,12 @@ fn s6_verify_of_32_jobs_keeps_rule_2() {
 /// §6 "Estimate": a job that was killed is none of the 32, although its size is known.
 #[test]
 fn s6_verify_does_not_learn_from_a_killed_job() {
-    let behaviours = [&["sleep:20"; 31][..], &["alloc:120 5000", "ok"]].concat();
-    let r = verify_after_maps("verify-killed", &behaviours, 1, 100 * MIB);
+    let behaviours = [&["sleep:20"; 31][..], &["alloc:88 5000", "ok"]].concat();
+    let r = verify_after_maps("verify-killed", &behaviours, 1, 80 * MIB);
     let run = r.result.unwrap().run;
     assert_eq!((run.jobs[31].end, run.jobs[31].shard.is_some()), (End::KilledMemory, true));
-    assert!(run.jobs[31].peak_rss > 100 * MIB);
+    // Less than the 104 MiB of the constant: a ratio from it would lower the estimate.
+    assert!((80 * MIB..100 * MIB).contains(&run.jobs[31].peak_rss));
     assert_eq!(run.jobs[32].estimate, BY_RULE_2);
 }
 
