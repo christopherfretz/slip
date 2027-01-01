@@ -1278,16 +1278,17 @@ impl<'u, 'c> Classifier<'u, 'c> {
         outcome
     }
 
-    /// The name of a declaration that no qualifier leads and that stands outside `--from`
-    /// (WP-1075). It looks nothing up: it declares in the namespace where it is written. Its
-    /// entity can have a declaration under `--from` too if it has C language linkage
-    /// ([dcl.link]/7), and that one moves without this text. If that one stays, the name
-    /// goes on to the front end's certificate and its obligation in the overlay (WP-329).
+    /// The name of a declaration that stands outside `--from` (WP-1075). Without a qualifier
+    /// it looks nothing up: it declares in the namespace where it is written. With one it
+    /// finds the declaration of the namespace that it names, which does not move, so it gets
+    /// no path anyway (WP-1085). Its entity can have a declaration under `--from` too if it
+    /// has C language linkage ([dcl.link]/7), and that one moves without this text. If that
+    /// one stays, the name goes on to the front end's certificate and its obligation in the
+    /// overlay (WP-329).
     fn declares_outside(&self, terminal: WrittenRefId, cx: &mut WalkCx<'_, '_, '_, '_>) -> bool {
         let wr = &self.ast.written_refs;
         let r = wr.get(terminal);
         r.role == RefRole::Redecl
-            && r.qualifier.link() == QualLink::None
             && wr.declared(terminal).is_some_and(|d| {
                 self.ast.language_linkage(d) == LanguageLinkage::C
                     && !cx.ns_cache.under_from(self.ast, d)

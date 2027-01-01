@@ -93,6 +93,13 @@ impl Ran {
         all.map(|row| (get_str(row, "name").unwrap(), get_str(row, "rule").unwrap())).collect()
     }
 
+    /// The lines of the patch without those that it only shows: the names of the files
+    /// and every line that goes or comes.
+    fn changes(&self) -> String {
+        let changed = |line: &&str| line.starts_with(['-', '+']);
+        self.patch.split_inclusive('\n').filter(changed).collect()
+    }
+
     /// Published, and nothing stays.
     fn moves(&self) {
         assert_eq!(self.end(), (0, "refusal_free"), "{}", self.said);
@@ -207,6 +214,19 @@ fn wp1075_a_c_variable_that_is_only_declared_moves() {
         .replace("int main", "extern \"C\" { int raw_level_ = 0; }\nint main");
     let ran = run("level", &reader, &[("probe.h", &probe)], "");
     ran.moves();
+    // The block and the definition of the variable keep their text.
+    let expected = "--- m.cpp
++++ m.cpp
+-namespace legacy { namespace probe {
++namespace acme { namespace probe {
+-int main() { legacy::probe::Reader r; return r.read() - 3; }
++int main() { acme::probe::Reader r; return r.read() - 3; }
+--- probe.h
++++ probe.h
+-namespace legacy { namespace probe {
++namespace acme { namespace probe {
+";
+    assert_eq!(ran.changes(), expected);
 }
 
 /// The block is in an unnamed namespace. Before, the front end had no movement for the
@@ -223,6 +243,14 @@ int main() { return legacy::probe::run() - 3; }
     let ran = run("tick", main, &[], "");
     ran.moves();
     assert!(!ran.patch.contains("legacy::probe::raw_tick_"), "{}", ran.patch);
+    let expected = "--- m.cpp
++++ m.cpp
+-namespace legacy { namespace probe {
++namespace acme { namespace probe {
+-int main() { return legacy::probe::run() - 3; }
++int main() { return acme::probe::run() - 3; }
+";
+    assert_eq!(ran.changes(), expected);
 }
 
 /// Control: with C++ language linkage the namespace is in the symbol. The function stays
@@ -291,6 +319,16 @@ fn wp1075_a_c_declaration_at_global_scope_keeps_its_text() {
         assert_eq!(ran.end(), (0, "refusal_free"), "{tag}: {}", ran.said);
         assert!(!ran.patch.contains("p::raw_a_(int"), "{tag}: {}", ran.patch);
         assert_eq!(ran.stayers(), stays, "{tag}: {}", ran.patch);
+        // Only the sibling that stays splits the opening.
+        let split = "-int other_();\n+}} namespace legacy { namespace p { int other_(); }} \
+                     namespace acme { namespace p {\n";
+        let expected = format!(
+            "--- m.cpp\n+++ m.cpp\n-namespace legacy {{ namespace p {{\n\
+             +namespace acme {{ namespace p {{\n{}-{main}+{}",
+            if stays.is_empty() { "" } else { split },
+            main.replace("legacy", "acme")
+        );
+        assert_eq!(ran.changes(), expected, "{tag}");
     }
 }
 
@@ -325,5 +363,15 @@ fn wp1075_a_c_name_that_a_dependency_declares_too_moves_with_its_opening() {
             assert!(!ran.patch.contains(&format!("+{}", kept.trim_end())), "{tag}: {}", ran.patch);
         }
         assert!(!ran.patch.contains("+} namespace legacy"), "{tag}: {}", ran.patch);
+        let expected = "--- m.cpp
++++ m.cpp
+-namespace legacy {
++namespace acme {
+-using namespace legacy::n;
++using namespace acme::n;
+-int main() { return far() + legacy::own() + legacy::M{0}.v - two; }
++int main() { return far() + acme::own() + acme::M{0}.v - two; }
+";
+        assert_eq!(ran.changes(), expected, "{tag}");
     }
 }
