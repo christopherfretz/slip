@@ -3180,5 +3180,8 @@ mod wp1114_directive_unknown_entity;
 #[path = "migrate_run/wp1120_directive_namespace_by_its_readers.rs"]
 mod wp1120_directive_namespace_by_its_readers;
 
+#[path = "migrate_run/wp1121_verify_estimate.rs"]
+mod wp1121_verify_estimate;
+
 #[path = "migrate_run/wp1126_error_at_a_kept_name.rs"]
 mod wp1126_error_at_a_kept_name;
