@@ -641,7 +641,6 @@ mod tests {
 
         // WP-1119. Here and not in a test of its own: the identity accepted above is that of
         // the process, and the first lines need that none is.
-        drop(cache);
         wp1119_an_odd_parse_is_for_nobody_else(opts);
         wp1119_a_later_attempt_parses_the_source_itself(opts);
     }

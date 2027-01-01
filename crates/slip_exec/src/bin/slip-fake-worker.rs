@@ -225,6 +225,16 @@ fn wait_for_gate(gate: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Says in `file` which process has the job, then waits for `gate`.
+fn note(file: &str, gate: Option<String>) -> Result<(), String> {
+    let line = format!("{}\n", std::process::id());
+    let notes = std::fs::OpenOptions::new().create(true).append(true).open(file);
+    notes
+        .and_then(|mut notes| notes.write_all(line.as_bytes()))
+        .map_err(|e| format!("note: {file}: {e}"))?;
+    gate.map_or(Ok(()), |gate| wait_for_gate(std::path::Path::new(&gate)))
+}
+
 fn fake_verify_work(pre_cached: bool) -> slip_model::VerifyWork {
     slip_model::VerifyWork {
         frontend_runs: if pre_cached { 1 } else { 2 },
@@ -292,12 +302,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             Ok(ok_shard(job))
         }
         "note" => {
-            let file = std::fs::OpenOptions::new().create(true).append(true).open(value);
-            file.and_then(|mut f| f.write_all(format!("{}\n", std::process::id()).as_bytes()))
-                .map_err(|e| format!("note: {value}: {e}"))?;
-            if let Some(gate) = arg(2) {
-                wait_for_gate(std::path::Path::new(&gate))?;
-            }
+            note(value, arg(2))?;
             Ok(ok_shard(job))
         }
         "garbage" => {
