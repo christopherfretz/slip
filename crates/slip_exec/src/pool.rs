@@ -106,7 +106,27 @@ pub struct Options {
     /// Optional coordinator executable identity hint sent once to each new
     /// worker before its first job (WP-482, §5.2).
     pub image_identity: Option<ImageIdentity>,
+    /// Which shards are no answer, so that the job runs again (WP-1119).
+    pub again: Option<Again>,
 }
+
+/// A job whose shard `asks` for it runs again, each time in a process that has run no
+/// job, at most `most` times more. Nothing of such a shard is kept. The last one is the
+/// job's, whatever it says (`spec/landed/migrate/WP-1119.md`).
+#[derive(Debug, Clone, Copy)]
+pub struct Again {
+    /// What was not the same, for the log.
+    pub asks: fn(&Shard) -> Option<String>,
+    pub most: u64,
+}
+
+impl PartialEq for Again {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.asks, other.asks) && self.most == other.most
+    }
+}
+
+impl Eq for Again {}
 
 impl Options {
     /// `jobs` and `admission` with every other parameter at its default.
@@ -120,6 +140,7 @@ impl Options {
             tool_slip: String::new(),
             tool_kiln: String::new(),
             image_identity: None,
+            again: None,
         }
     }
 }
@@ -137,6 +158,18 @@ pub struct Summary {
     /// The final shard of each observer given to [`run`], in that order
     /// (plan order).
     pub outcomes: Vec<ObserverOutcome>,
+    /// The observers that ran again ([`Options::again`]), in that order.
+    pub again: Vec<RanAgain>,
+}
+
+/// An observer whose job ran again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RanAgain {
+    pub observer: Digest,
+    /// How often, after its first run.
+    pub times: u64,
+    /// Its last shard asks for it too.
+    pub still: bool,
 }
 
 /// What one observer's final shard says (WP-018).
@@ -380,6 +413,8 @@ enum Finish {
         cpu_ns: u64,
         peak_rss: u64,
         verify: Option<VerifyWork>,
+        /// Why its job is to run again, and the process that says so.
+        asks: Option<(String, u32)>,
     },
     /// The worker answered `Failed`.
     Failed(String),
@@ -394,6 +429,10 @@ struct JobState {
     /// The final shard's status and the first line of its message, once
     /// there is one.
     status: Option<(Status, String)>,
+    /// How often it ran again ([`Options::again`]).
+    again: u64,
+    /// The process of the last shard that asked for it.
+    asked_by: Option<u32>,
 }
 
 struct Coordinator<'a> {
@@ -791,7 +830,13 @@ impl Coordinator<'_> {
         };
         self.running += 1;
         self.workers_max = self.workers_max.max(self.running as u64);
-        let idle = self.workers.iter().position(Worker::idle);
+        let mut idle = self.workers.iter().position(Worker::idle);
+        if self.state[key].again > 0
+            && let Some(i) = idle.take()
+        {
+            // A new process, in the place of one that has run a job.
+            self.workers[i].input = None;
+        }
         let index = match idle {
             Some(i) => i,
             None => match self.spawn() {
@@ -819,6 +864,12 @@ impl Coordinator<'_> {
         };
         let w = &mut self.workers[index];
         attempt.first = w.served == 0;
+        if let (Some(before), now) = (self.state[key].asked_by, w.child.id()) {
+            let main = String::from_utf8_lossy(&observer.main.path);
+            self.progress.note(|| {
+                format!("{main} is judged in the new process {now}, after the process {before}")
+            });
+        }
         *w.log.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
         w.served += 1;
         if let Some(input) = &w.input {
@@ -980,12 +1031,18 @@ impl Coordinator<'_> {
                     return Ok(());
                 }
                 match self.check_shard(key, &shard) {
-                    Ok((status, message)) => {
+                    Ok((status, message, asks)) => {
+                        let w = &mut self.workers[i];
+                        let asks = asks.map(|why| (why, w.child.id()));
+                        if asks.is_some() {
+                            // Not reused: what it holds can be the reason.
+                            w.spent = true;
+                            w.input = None;
+                        }
                         let a = self.take_job(i);
-                        self.finish(
-                            a,
-                            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify },
-                        )?;
+                        let done =
+                            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify, asks };
+                        self.finish(a, done)?;
                     }
                     Err(why) => self.violation(i, &why),
                 }
@@ -1022,7 +1079,12 @@ impl Coordinator<'_> {
 
     /// The shard named by a `Done` is in the store, is a valid `SHRD` with
     /// that content id, for the job's observer, phase and round (§5.2).
-    fn check_shard(&self, key: JobKey, id: &Digest) -> Result<(Status, String), String> {
+    /// The last of the answer is why the job is to run again.
+    fn check_shard(
+        &self,
+        key: JobKey,
+        id: &Digest,
+    ) -> Result<(Status, String, Option<String>), String> {
         let observer = &self.observers[key].id;
         let bytes = match self.store.read_shard(&self.plan, self.phase, self.round, observer) {
             Ok(Some(b)) => b,
@@ -1033,7 +1095,8 @@ impl Coordinator<'_> {
         if shard.observer != *observer || shard.phase != self.phase || shard.round != self.round {
             return Err(format!("shard {id} is not for this observer, phase and round"));
         }
-        Ok((shard.outcome.status, first_line(&shard.outcome.message)))
+        let asks = self.options.again.and_then(|again| (again.asks)(&shard));
+        Ok((shard.outcome.status, first_line(&shard.outcome.message), asks))
     }
 
     /// A protocol violation (§5.2): treated as a crash of its job, if it
@@ -1189,15 +1252,14 @@ impl Coordinator<'_> {
         };
         // (requeue for a crash retry, message of a final failed shard)
         let (retry, failure) = match how {
-            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify } => {
+            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify, asks } => {
                 record.end = End::Completed;
                 record.shard = Some(shard);
                 record.verify = verify;
                 record.cpu_ns = cpu_ns;
                 record.peak_rss = a.peak.max(peak_rss);
-                self.state[key].status = Some((status, message));
                 self.store.remove_log(&self.plan, self.phase, self.round, &observer, a.number)?;
-                (false, None)
+                (self.ask_again(key, asks, (status, message)), None)
             }
             Finish::Failed(message) => {
                 let message = if message.is_empty() {
@@ -1252,6 +1314,33 @@ impl Coordinator<'_> {
         self.admission.finished(key, retry);
         drop(a.token);
         Ok(())
+    }
+
+    /// Whether job `key` runs again because its shard `asks` for it. If not, `said` is
+    /// what the job says.
+    fn ask_again(
+        &mut self,
+        key: JobKey,
+        asks: Option<(String, u32)>,
+        said: (Status, String),
+    ) -> bool {
+        let most = self.options.again.map_or(0, |again| again.most);
+        let state = &mut self.state[key];
+        state.asked_by = asks.as_ref().map(|(_, process)| *process);
+        let Some((why, _)) = asks.filter(|_| state.again < most) else {
+            state.status = Some(said);
+            return false;
+        };
+        state.again += 1;
+        state.attempt += 1;
+        let (k, main) = (state.again, String::from_utf8_lossy(&self.observers[key].main.path));
+        self.progress.note(|| {
+            format!(
+                "reader judged again: {main}, its pre-image digests were not the map's \
+                 ({why}; attempt {k})"
+            )
+        });
+        true
     }
 
     /// A crashed attempt: retried once, then failed. Returns
@@ -1373,11 +1462,18 @@ impl Coordinator<'_> {
                 None => unreachable!("pool: a finished run left an observer without a shard"),
             }
         }
+        let again = self.state.iter().zip(self.observers).filter(|(s, _)| s.again > 0);
+        let again = again.map(|(s, o)| RanAgain {
+            observer: o.id,
+            times: s.again,
+            still: s.asked_by.is_some(),
+        });
+        let again = again.collect();
         let mut ends = [0u64; 5];
         for j in &run.jobs {
             ends[j.end as usize] += 1;
         }
-        Ok(Summary { run, run_path, statuses, ends, outcomes })
+        Ok(Summary { run, run_path, statuses, ends, outcomes, again })
     }
 
     /// The run did not finish (cancelled or an error): kills the workers,

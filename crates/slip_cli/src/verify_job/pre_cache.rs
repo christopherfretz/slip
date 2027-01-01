@@ -128,7 +128,9 @@ pub(super) fn run(
     walk: impl Fn(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> WalkResult + Sync,
 ) -> Result<Result<PreParse, String>, String> {
     let Request { options: opts, ladder, sides } = request;
-    let entry = crate::survey_key::accepted_image().and_then(|tool| {
+    // An attempt after one whose digests were not the map's parses the source itself.
+    let again = super::map_digests::before(params.evidence.as_deref(), observer.id) > 0;
+    let entry = crate::survey_key::accepted_image().filter(|_| !again).and_then(|tool| {
         let cache = store.verify_pre()?;
         let id = key(observer, pre, tool, params.declared.rules_id(), opts, ladder)?;
         Some((cache, id))
@@ -182,7 +184,9 @@ pub(super) fn run(
             super::show_path(path)
         )));
     }
-    if let (Some((cache, id)), Some(snapshot)) = (entry, bytes) {
+    // A parse that R2 refuses is for nobody else either (WP-1119).
+    let whole = super::map_digests::differ(pre.shard.digests.as_ref(), &parsed.0.digests).is_none();
+    if let (Some((cache, id)), Some(snapshot)) = (entry, bytes.filter(|_| whole)) {
         // A full disk or a read-only store loses the optimisation alone.
         work.snapshot_bytes = cache.publish(&id, snapshot).unwrap_or_default();
     }
@@ -275,6 +279,7 @@ mod tests {
                 rename_request: false,
                 outcome_digest: false,
                 spelling_query: crate::args::SpellingQuery::Off,
+                evidence: None,
                 symbols: None,
                 limit: 64,
                 locate: 16,
@@ -335,6 +340,7 @@ mod tests {
                             nominees: Vec::new(),
                             string_qualified: 0,
                             sites: crate::verify_sites::PreSites::default(),
+                            odd: None,
                         },
                         comparison,
                         None,

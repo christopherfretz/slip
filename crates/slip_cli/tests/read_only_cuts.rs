@@ -185,6 +185,7 @@ impl Tree {
             rename_request: false,
             outcome_digest: false,
             spelling_query: slip_cli::args::SpellingQuery::Off,
+            evidence: None,
             symbols: None,
             limit: 64,
             locate: 16,
