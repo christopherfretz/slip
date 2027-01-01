@@ -4019,6 +4019,57 @@ mod tests {
         (job, image, header)
     }
 
+    /// WP-1099, `spec/landed/exec/WP-1090.md`: a job never judges its reader with the roles of
+    /// another one.
+    #[test]
+    fn wp1099_an_image_with_the_roles_of_another_reader_is_refused() {
+        use crate::image::read_overlay_for;
+        use slip_exec::store::Object;
+        use slip_model::overlay::{Obligation, SpellingRole};
+
+        let (dir, store) = test_store("wp1099-roles");
+        let dir = dir.canonicalized().unwrap();
+        let (job, image, _) = stopped_overlay(&dir, &store);
+        let (own, other) = (job.observer.id, Digest([7; 32]));
+        let mut overlay = image.overlay_of().unwrap().1.clone();
+        // `int` of `a.cpp`, which both readers read.
+        overlay.spellings = vec![Obligation { file: 0, lo: 17, hi: 20, key: Digest([3; 32]) }];
+        let role = |observer| SpellingRole {
+            spelling: 0,
+            observer,
+            role: 1,
+            pre_lo: 0,
+            pre_hi: 3,
+            candidate_only: false,
+        };
+        overlay.spelling_roles = vec![role(own), role(other)];
+        overlay.spelling_roles.sort_unstable_by_key(|row| row.observer);
+        overlay.validate().unwrap();
+        let id = store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap();
+        let declared_id = store.publish_declared(&Declared::none().to_bytes()).unwrap();
+        let verified = |reader| {
+            let params = Params {
+                closed_world: false,
+                skipped_includes: SkippedIncludes::default(),
+                pre: 1,
+                declared: Declared::none(),
+                declared_id,
+                image: read_overlay_for(&store, &id, reader).unwrap(),
+                moved: None,
+                rename_request: false,
+                outcome_digest: false,
+                spelling_query: SpellingQuery::Off,
+                symbols: None,
+                limit: 64,
+                locate: 16,
+            };
+            verify(&store, &job, &params).map(|shard| shard.observer)
+        };
+        let why = format!("the image has the roles of another reader than {own}");
+        assert_eq!(verified(other), Err(why));
+        assert_eq!(verified(own), Ok(own));
+    }
+
     // WP-465, spec/verify.md §5.1. The edit introduces an include, so the
     // first parse sees the header on disk. Both versions stop the parser
     // after a diagnostic with a written site, but only the overlay's sites

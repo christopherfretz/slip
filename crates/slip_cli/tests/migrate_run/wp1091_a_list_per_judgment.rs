@@ -149,7 +149,7 @@ fn wp1091_a_judgment_leaves_its_list() {
     assert!(words.contains("the list of judgment 1, after which the search went on\n"), "{words}");
 
     let last = ran.list("conflicts.json");
-    for name in ["of_judgment", "search"] {
+    for name in ["of_judgment", "trial", "search"] {
         assert_eq!(last.get(name), None, "{last:?}");
     }
     assert!(!text(&root, "conflicts.txt").contains("of judgment"), "{last:?}");
@@ -160,7 +160,7 @@ fn wp1091_a_judgment_leaves_its_list() {
     };
     assert_eq!(but_tried(&judged), but_tried(&last));
     // The header counts the same readers, by the same judge.
-    let header = |list| without(list, &["items", "of_judgment", "search", "why_stopped"]);
+    let header = |list| without(list, &["items", "of_judgment", "trial", "search", "why_stopped"]);
     assert_eq!(header(&judged), header(&last));
     assert_eq!(text(&root, STEPS[0]), "rename legacy::pick pick_legacy function\n");
     assert!(root.join("rounds").join(STEPS[1]).exists());
@@ -286,29 +286,34 @@ fn wp1091_a_run_removes_the_lists_of_the_one_before() {
 /// whole, and there is no final list.
 #[test]
 fn wp1091_a_stopped_run_leaves_the_list_of_its_last_judgment() {
-    use std::os::unix::process::ExitStatusExt as _;
-
     // Each reader of the header is judged again, one after the other.
     const READERS: usize = 150;
     let root = test_root("wp1091-stopped");
-    let src = root.join("src");
-    fs::create_dir_all(&src).unwrap();
-    let inline = AMBIGUOUS.replace("int k() {", "inline int k() {");
-    let inline = inline.replace("int g() {", "inline int g() {");
-    fs::write(src.join("h.h"), format!("#pragma once\n{inline}")).unwrap();
-    let units: Vec<_> = (0..READERS).map(|n| format!("u{n}.cpp")).collect();
-    for (n, unit) in units.iter().enumerate() {
-        let body = format!("#include \"h.h\"\nint of_{n}() {{ return g() + {n}; }}\n");
-        fs::write(src.join(unit), body).unwrap();
+    stopped(&root, AMBIGUOUS, READERS, &["--judge-rounds", "3"], 1);
+
+    assert_eq!(of_judgments(&root), first(1));
+    let judged = list(&root, "conflicts.judgment-1.json");
+    assert_eq!(get_u64(&judged, "of_judgment"), Some(1), "{judged:?}");
+    let counts = get_field(&judged, "readers").unwrap();
+    assert_eq!(get_u64(counts, "total"), Some(READERS as u64), "{judged:?}");
+    assert!(!items(&judged).is_empty(), "{judged:?}");
+    for name in LISTS.iter().chain(&STEPS) {
+        assert!(!root.join("rounds").join(name).exists(), "{name}");
     }
-    let names: Vec<_> = units.iter().map(|unit| &**unit).collect();
-    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &names, "c++23");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// The command of a run over the `units` of `root/src`, with a rounds directory.
+fn slip(root: &Path, units: &[&str], options: &[&str]) -> Command {
+    let src = root.join("src");
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), units, "c++23");
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     args.extend(os(ONE_PASS));
-    args.extend(os(&["--judge-rounds", "3", "--quiet"]));
+    args.extend(os(options));
+    args.extend(os(&["--quiet"]));
     for (flag, path) in [
         ("--db", cdb),
-        ("--owned", src.clone()),
+        ("--owned", src),
         ("--store", root.join("store")),
         ("--patch", root.join("final.patch")),
         ("--rounds-dir", root.join("rounds")),
@@ -317,9 +322,28 @@ fn wp1091_a_stopped_run_leaves_the_list_of_its_last_judgment() {
     }
     let mut slip: Command = proc::program(slip_bin());
     slip.args(&args).env("SLIP_HARNESS", "1").stdout(Stdio::null()).stderr(Stdio::null());
-    let mut slip = slip.spawn().unwrap();
+    slip
+}
+
+/// `SIGTERM` to a run over `readers` units that include `header`, once the list of judgment
+/// `number` is there.
+fn stopped(root: &Path, header: &str, readers: usize, options: &[&str], number: u64) {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let inline = header.replace("int k() {", "inline int k() {");
+    let inline = inline.replace("int g() {", "inline int g() {");
+    fs::write(src.join("h.h"), format!("#pragma once\n{inline}")).unwrap();
+    let units: Vec<_> = (0..readers).map(|n| format!("u{n}.cpp")).collect();
+    for (n, unit) in units.iter().enumerate() {
+        let body = format!("#include \"h.h\"\nint of_{n}() {{ return g() + {n}; }}\n");
+        fs::write(src.join(unit), body).unwrap();
+    }
+    let names: Vec<_> = units.iter().map(|unit| &**unit).collect();
+    let mut slip = slip(root, &names, options).spawn().unwrap();
     // It has its name when it is whole.
-    let there = root.join("rounds/conflicts.judgment-1.json");
+    let there = root.join(format!("rounds/conflicts.judgment-{number}.json"));
     let since = Instant::now();
     let mut ended = None;
     while !there.exists() && ended.is_none() && since.elapsed() < Duration::from_mins(5) {
@@ -332,15 +356,174 @@ fn wp1091_a_stopped_run_leaves_the_list_of_its_last_judgment() {
     let status = slip.wait().unwrap();
     assert!(killed, "the run ended before it was stopped: {ended:?}");
     assert_eq!(status.signal(), Some(15), "{status:?}");
+}
 
-    assert_eq!(of_judgments(&root), first(1));
-    let judged = list(&root, "conflicts.judgment-1.json");
-    assert_eq!(get_u64(&judged, "of_judgment"), Some(1), "{judged:?}");
-    let counts = get_field(&judged, "readers").unwrap();
-    assert_eq!(get_u64(counts, "total"), Some(READERS as u64), "{judged:?}");
-    assert!(!items(&judged).is_empty(), "{judged:?}");
-    for name in LISTS.iter().chain(&STEPS) {
-        assert!(!root.join("rounds").join(name).exists(), "{name}");
+/// WP-1099 (1): the search tries a batch in the second judgment, and throws it away. So the
+/// highest list is not that of the image that the search keeps. It names a reader that the end
+/// accepts, and has no item of the final list. Those are the items of the first.
+#[test]
+fn wp1099_the_highest_list_can_be_of_a_trial_that_is_thrown_away() {
+    use super::reread_definitions::{STAY, repairs, run_files};
+
+    let root = test_root("wp1099-trial");
+    let ended = run_files(&root, &repairs(4), STAY, 1, &["--judge-rounds", "2"]);
+    assert_eq!(ended.code, Some(1));
+    let out = root.join("out");
+    assert_eq!(of_judgments(&out), first(2));
+    let [one, two] = [1, 2].map(|k| list(&out, &format!("conflicts.judgment-{k}.json")));
+    let last = list(&out, LISTS[0]);
+    assert_eq!(
+        [&one, &two].map(|list| list.get("trial")),
+        [false, true].map(Value::Bool).each_ref().map(Some)
+    );
+    let ids = |list: &Value| items(list).iter().map(|i| id(i).to_owned()).collect::<Vec<_>>();
+    eprintln!(
+        "ONE {:?} {:?}\nTWO {:?} {:?}\nLAST {:?} {:?}",
+        ids(&one),
+        mains(&one),
+        ids(&two),
+        mains(&two),
+        ids(&last),
+        mains(&last)
+    );
+    assert_eq!(ids(&one), ids(&last));
+    assert!(ids(&two).iter().all(|id| !ids(&last).contains(id)), "{two:?}");
+    let named = |list: &Value| mains(list).concat().join(" ");
+    assert!(named(&two).contains("c.cpp") && !named(&last).contains("c.cpp"), "{two:?}");
+}
+
+/// WP-1099 (2): the given steps file has the name of a list of a judgment. The start of the run
+/// does not remove it, no judgment writes over it, and neither does a publication remove it.
+/// That judgment has no list, and the log says so. The others have theirs.
+#[test]
+fn wp1099_a_given_steps_file_is_not_written_over() {
+    const ALL_MOVE: &str = "# my steps\n";
+    const ONE_STAYS: &str = "# my steps\nstay legacy::pick\n";
+    for (name, steps, left) in [
+        // The run publishes.
+        ("conflicts.judgment-1.json", ONE_STAYS, None),
+        ("conflicts.judgment-1.json", ALL_MOVE, Some(2)),
+        ("conflicts.judgment-2.txt", ALL_MOVE, Some(1)),
+        // No judgment has the number.
+        ("conflicts.judgment-41.json", ALL_MOVE, None),
+    ] {
+        let publishes = steps == ONE_STAYS;
+        let root = test_root("wp1099-given");
+        let (src, rounds) = (root.join("src"), root.join("rounds"));
+        fs::create_dir_all(src.join("dep")).unwrap();
+        fs::create_dir(&rounds).unwrap();
+        for (name, text) in [("m.cpp", &*main_of(AMBIGUOUS, " + b()", 9)), PICK, TAKEN] {
+            fs::write(src.join(name), text).unwrap();
+        }
+        let given = rounds.join(name);
+        fs::write(&given, steps).unwrap();
+        let options = ["--judge-rounds", "3", "--policy", given.to_str().unwrap()];
+        let status = slip(&root, &["m.cpp", "b.cpp"], &options).status().unwrap();
+        assert_eq!(status.code(), Some(i32::from(!publishes)), "{name}");
+        assert_eq!(root.join("final.patch").exists(), publishes, "{name}");
+
+        assert_eq!(fs::read_to_string(&given).unwrap(), steps, "{name}");
+        let mut files = match left {
+            Some(number) => {
+                let other = format!("conflicts.judgment-{number}.");
+                first(2).into_iter().filter(|name| name.starts_with(&other)).collect()
+            }
+            None if publishes => Vec::new(),
+            None => first(2),
+        };
+        files.push(name.to_owned());
+        files.sort_unstable();
+        assert_eq!(of_judgments(&root), files, "{name}");
+        let log = text(&root, "run.log");
+        let said = log.lines().filter(|line| line.contains(": not written, ")).count();
+        assert_eq!(said, usize::from(!name.contains("41")), "{log}");
+        let said = format!(": not written, {} is the given steps file", given.display());
+        assert_eq!(log.contains(&said), !name.contains("41"), "{log}");
     }
-    assert!(!root.join("final.patch").exists());
+}
+
+/// WP-1099 (4): a plan that looks past a collision judges, and writes no list of a judgment.
+/// The run has its `conflicts.json` by then.
+#[test]
+fn wp1099_a_plan_that_looks_past_writes_no_list() {
+    let b = "namespace acme { struct S { int z; }; }
+namespace legacy { struct S { int a; }; }
+int b() { legacy::S s{2}; return s.a; }
+";
+    let main = format!("{FINE}int b();\nint main() {{ return g() + b() - 9; }}\n");
+    let root = test_root("wp1099-look-past");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("b.cpp"), b).unwrap();
+    fs::write(src.join("m.cpp"), main).unwrap();
+    let options = ["--judge-rounds", "3", "--look-past", "2"];
+    let status = slip(&root, &["m.cpp", "b.cpp"], &options).status().unwrap();
+    assert_eq!(status.code(), Some(1));
+    let log = text(&root, "run.log");
+    assert!(log.contains("[judgment 2]"), "{log}");
+    assert_eq!(of_judgments(&root), first(1), "{log}");
+}
+
+/// WP-1099 (5): the readers of an image are all accepted, one of them for its texts over rows of
+/// the records, and an opening that is not written refuses the image. The list of the judgment
+/// counts that reader as the final list does.
+#[test]
+fn wp1099_a_reader_accepted_for_its_texts_is_counted_in_an_image_that_is_refused() {
+    let spelled = "#define STR(x) (sizeof(x) ? #x : \"\")
+inline void report(const char *) {}
+#define SHARED part::shared
+namespace legacy::part::shared { class Info { public: int v() const { return 1; } }; }
+namespace legacy::part::shared { struct Own { int n; }; }
+namespace legacy {
+struct U { int n; };
+using namespace SHARED;
+int own(const Info *i) { return i ? i->v() : Own{0}.n; }
+int says() { report(STR(legacy::U)); return 0; }
+}
+int c() { return legacy::own(nullptr) + legacy::says(); }
+";
+    let user = "namespace legacy { void f(); }
+int c();
+int main() { legacy::f(); return c(); }
+";
+    let root = test_root("wp1099-in-core");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    for (name, text) in
+        [("m.cpp", user), ("b.cpp", openings_not_written::TWO_OPENINGS), ("c.cpp", spelled)]
+    {
+        fs::write(src.join(name), text).unwrap();
+    }
+    let options = ["--judge-rounds", "3"];
+    let status = slip(&root, &["m.cpp", "b.cpp", "c.cpp"], &options).status().unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(of_judgments(&root), first(1));
+    for name in ["conflicts.judgment-1.json", LISTS[0]] {
+        let list = list(&root, name);
+        let [item] = items(&list) else { panic!("{list:?}") };
+        assert_eq!(what(item)[1], "opening_not_written", "{list:?}");
+        let refused = get_u64(get_field(&list, "readers").unwrap(), "refused");
+        let over = get_u64(&list, "decided_by_digest_over_records");
+        assert_eq!((refused, over), (Some(0), Some(1)), "{name}: {list:?}");
+    }
+}
+
+/// WP-1099 (6): each pass of `--passes` has a search of its own. The first one here has four
+/// judgments. The run is stopped in the second pass, after one more: the lists of the first
+/// pass are there, and the numbers went on.
+#[test]
+fn wp1099_the_numbers_go_on_through_the_passes() {
+    // What no reader accepts stays, and the next pass tries it again.
+    let header = format!(
+        "{AMBIGUOUS}namespace acme {{ inline int pick(char) {{ return 1; }} }}
+namespace legacy {{ inline int pick(unsigned char) {{ return 2; }} }}
+inline int b() {{ char c = 0; return legacy::pick(c); }}
+"
+    );
+    let root = test_root("wp1099-passes");
+    let options = ["--judge-rounds", "5", "--back-out", "--passes", "2"];
+    stopped(&root, &header, 60, &options, 5);
+    let log = text(&root, "run.log");
+    assert_eq!(of_judgments(&root), first(5), "{log}");
+    assert_eq!(get_u64(&list(&root, "conflicts.judgment-5.json"), "of_judgment"), Some(5));
 }
