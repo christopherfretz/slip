@@ -407,6 +407,36 @@ fn wp945_a_row_at_the_place_of_a_found_name_is_its_evidence() {
     assert!(rows.iter().all(|row| row.class != Class::Binding), "{rows:?}");
 }
 
+/// WP-1122. An item names what is left at its own place. It offers another run only if the
+/// search ended for its limit: one that made readers worse ends so with a larger limit too.
+#[test]
+fn wp1122_another_run_is_offered_only_where_the_limit_ended_the_search() {
+    let mut m = nothing();
+    row_at(&mut m, 9, "diagnostic", None);
+    for (lo, goes_on, text, first) in [
+        (7, true, "not tried: `::f`", Some("rerun")),
+        (7, false, "not tried: `::f`", None),
+        (8, true, "tried: no spelling at this place", None),
+    ] {
+        let at = BTreeMap::from([(site(b"/s/a", lo, lo + 1), vec![b"::f".to_vec()])]);
+        let untried = late::Untried { at, judges: 1, goes_on };
+        let item = of(&m, &Physical::default(), |judged| {
+            let (refused, root) = (judged.refused.clone(), Root::default());
+            let judged =
+                Judged { untried: &untried, refused, root, spaces: OnceCell::new(), ..*judged };
+            let causes = judged.causes(&[], Default::default()).unwrap();
+            let (list, ..) = judged.list(&causes, &BTreeSet::new()).unwrap();
+            list.get("items").and_then(Value::as_array).unwrap()[0].clone()
+        });
+        let steps = item.get("resolutions").and_then(Value::as_array).unwrap();
+        let step = |step: &Value| step.get("step").and_then(Value::as_str).map(str::to_owned);
+        assert_eq!(steps.first().and_then(step).as_deref(), first, "{item:?}");
+        let report = item.get("report").and_then(Value::as_str).unwrap();
+        assert_eq!(report.lines().last(), Some(text), "{report}");
+        assert_eq!(left(&item).is_empty(), lo == 8, "{item:?}");
+    }
+}
+
 /// What the plan does not list is read-only in a file that the run does not own.
 #[test]
 fn wp945_an_entity_of_a_read_only_file_is_not_said_to_be_owned() {
