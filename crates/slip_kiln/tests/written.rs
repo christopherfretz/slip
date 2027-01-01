@@ -26,7 +26,8 @@ use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
-    DeclName, DeclNameKind, Role, decl_names, dependent_names, origin, recorded, row, written_refs,
+    DeclName, DeclNameKind, Role, decl_names, declaring_class_friends, dependent_names, origin,
+    recorded, row, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -1632,6 +1633,31 @@ fn recorded_friend_elaborated_reference() {
     with_unit("unreach-friend", src, |u| {
         let got = refs_at(u, src, "friend struct S2", "S2");
         assert_eq!(got, [(Role::Elaborated, DeclKind::CXXRecord)]);
+    });
+}
+
+/// WP-1101: the friends that would declare their class had nothing declared it
+/// before. Of the first mention itself the table has no entry, so it is not given.
+#[test]
+fn wp1101_declaring_class_friends() {
+    let src = "\
+namespace o { class V; }
+inline namespace i { class W; }
+class A; class B;
+using o::V;
+struct T { class M; friend class A; friend class ::B; friend B; friend class New; int f(class A *);
+  struct U { friend class M; friend class V; friend class W; }; };
+template <class X> struct P { friend class B; };
+";
+    with_unit("wp1101-friends", src, |u| {
+        let mut got: Vec<(usize, usize)> = written_refs(u)
+            .iter()
+            .filter(|r| declaring_class_friends(u).contains(&(r.name.lo().raw(), r.name.hi().raw())))
+            .map(|r| bytes(u, r.name))
+            .collect();
+        got.sort_unstable();
+        let pattern = at(src, "P { friend class B", "B");
+        assert_eq!(got, [at(src, "friend class A", "A"), pattern]);
     });
 }
 
