@@ -165,13 +165,13 @@ fn clash(ran: &Ran, other: (&str, u64, u64)) {
     }
 }
 
-/// 1. The library's unit has no owned file and no edit, and it is in the database.
+/// Program 1. The library's unit has no owned file and no edit, and it is in the database.
 #[test]
 fn wp1129_a_class_that_a_unit_of_the_database_defines_is_an_item() {
     clash(&run("defined", &[("library.cc", LIBRARY)], &[], ""), ("library.cc", 1, 24));
 }
 
-/// 2. The remedy: one unit that includes the library's header. A declaration is enough.
+/// Program 2. The remedy: one unit that includes the library's header. A declaration is enough.
 #[test]
 fn wp1129_a_unit_that_only_includes_the_header_of_the_library_is_enough() {
     let units = [("uses.cc", "#include \"library.h\"\n")];
@@ -179,7 +179,7 @@ fn wp1129_a_unit_that_only_includes_the_header_of_the_library_is_enough() {
     clash(&ran, ("library.h", 2, 24));
 }
 
-/// 3. The first step of the item. The line of the steps file is checked and edits nothing:
+/// Program 3. The first step of the item. The line of the steps file is checked and edits nothing:
 /// `slip rename` makes the edit, with the command that the item has.
 #[test]
 fn wp1129_the_rename_of_the_moving_class_ends_the_clash() {
@@ -201,10 +201,10 @@ fn wp1129_the_rename_of_the_moving_class_ends_the_clash() {
     renamed.same_program(&["m.cpp", "library.cc"]);
 }
 
-/// 4. No unit of the database declares the other class, so nothing tells of it. The image is
-/// published, and with the library it does not link: Clang's linker says `duplicate symbol:
-/// neu::Node::print() const`, and that of GCC `multiple definition of
-/// 'neu::Node::print() const'`. With members defined in the class it would link.
+/// Program 4. No unit of the database declares the other class, so nothing tells of it. The
+/// image is published, and with the library it does not link. Clang's linker says `duplicate
+/// symbol: neu::Node::print() const`, and that of GCC says `multiple definition of
+/// 'neu::Node::print() const'`.
 #[test]
 fn limit_wp1129_a_class_that_no_unit_of_the_database_declares_is_not_seen() {
     let ran = run("outside", &[], &[("library.cc", LIBRARY)], "");
@@ -217,7 +217,7 @@ fn limit_wp1129_a_class_that_no_unit_of_the_database_declares_is_not_seen() {
     }
 }
 
-/// 5. Control: overloads are two functions after the move too.
+/// Program 5. Control: overloads are two functions after the move too.
 #[test]
 fn wp1129_an_overload_of_the_destination_is_no_clash() {
     let res = "#pragma once\nnamespace legacy { int print(int); }\n";
@@ -234,7 +234,7 @@ fn wp1129_an_overload_of_the_destination_is_no_clash() {
     assert_eq!(items(&list).iter().map(|i| what(i)[1]).collect::<Vec<_>>(), ["ownership_merge"]);
 }
 
-/// 6. Control: a class of an unnamed namespace is another one in every unit.
+/// Program 6. Control: a class of an unnamed namespace is another one in every unit.
 #[test]
 fn wp1129_a_class_of_an_unnamed_namespace_is_no_clash() {
     let units = [("unnamed.cc", "namespace neu { namespace { struct Node {}; } }\n")];
@@ -243,7 +243,7 @@ fn wp1129_a_class_of_an_unnamed_namespace_is_no_clash() {
     ran.same_program(&["m.cpp", "unnamed.cc"]);
 }
 
-/// 7. What a unit that does not parse declares is not known. It is an item of its own and
+/// Program 7. What a unit that does not parse declares is not known. It is an item of its own and
 /// nothing is published, at any number of judgments. The clash is listed once it parses.
 #[test]
 fn wp1129_a_unit_that_does_not_parse_holds_the_image_back() {
