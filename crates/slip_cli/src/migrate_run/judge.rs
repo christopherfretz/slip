@@ -483,7 +483,9 @@ impl Basis<'_> {
             let tokens = commands::token_pool(run.jobs);
             let mut options = commands::pool_options(run, tokens.jobs(), err);
             options.image_identity = crate::survey_key::cached_coordinator_image_identity();
-            let worker = commands::worker_command(run)?;
+            let mut worker = commands::worker_command(run)?;
+            // Every judgment of a run is made with ladders ([`Self::compare`]).
+            worker.args.push("--judged-map".into());
             progress::begin("plain map", self.selected.len(), "units");
             let summary = pool::run_with(
                 self.store,
