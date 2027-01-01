@@ -146,14 +146,14 @@ fn using_declaration(ctx: &mut Ctx<'_, '_, '_>, d: &DeclName) {
         if !complete {
             ctx.subjects.flag(f, subject_flags::UNSUPPORTED);
         }
-        ctx.claims.replace(&ctx.sites, d.name, &[f], Written::Literal);
+        ctx.claims.replace_declared(&ctx.sites, d.name, &[f], Written::Literal);
         shadow_followers(ctx, &named, Some(f));
     } else {
         // No key: no follower. The name is claimed for what it names.
         let subjects: Vec<KeyId> =
             named.iter().filter(|n| n.subject).filter_map(|n| n.id).collect();
         if named.iter().all(|n| n.subject) {
-            ctx.claims.replace(&ctx.sites, d.name, &subjects, Written::Literal);
+            ctx.claims.replace_declared(&ctx.sites, d.name, &subjects, Written::Literal);
         } else {
             ctx.claims.refuse(&ctx.sites, d.name, &subjects, Reason::MixedSet);
         }

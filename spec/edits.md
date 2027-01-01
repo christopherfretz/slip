@@ -234,7 +234,7 @@ The **tier** of a token the parser saw
 |---|---|---|
 | 0 | written in a file, outside every macro argument | editable |
 | 1 | written in a file, inside one argument of one macro invocation, and reached the parser by parameter substitution (the same argument may also be an operand of `#` or `##`: see below) | editable; every substitution is a vote (§4.3) |
-| 2 | written in the replacement list of a macro definition | refused (`macro_body`) |
+| 2 | written in the replacement list of a macro definition | a reference: editable when every expansion is proved to mean the subject (§9.3, WP-1103), else refused (`macro_body`); a declaration's own name: refused (`macro_body`) |
 | 3 | made by `##` or `#`, or by a builtin macro | refused (`pasted`) |
 | X | not one token of one of the above: a name whose tokens come from different expansions, or from a buffer that is not a file (command-line definitions, predefines) | refused (`crossing`, `not_a_file`) |
 
@@ -284,8 +284,11 @@ its obligation by every expansion's reference (`verify.md` §10.2). The
 interim directive-line refusal below (§2.3 `directive`) does not apply
 to it (its bytes are on a `#define` line by construction); apply refuses
 an edit that writes a line break into a directive (§7.1). Whether a
-producer edits a replacement list is its own decision (the requalifier
-does not yet: `macro_body`).
+producer edits a replacement list is its own decision. The migration and
+the native rename (WP-1103) do, for a reference, under one proof: the front
+end's record of what became of the token in every expansion
+(`spec/landed/migrate/WP-373.md` §3, `spec/landed/edits/WP-1103.md` §2).
+Without the proof the site is refused (`macro_body`, `pasted`).
 
 A token is tier 1 only if every expansion between its bytes and the parser
 is the substitution of a parameter by an argument. An argument that is
@@ -3636,7 +3639,8 @@ replacement is:
 | A constructor or a destructor named by a typedef or an alias of the class: `using Alias::Alias;`, `p->~Alias()` | the using-declaration's qualifier; the entry of role `type` at the token | none: the alias keeps its name (`keep` when it is spelled like the old one) |
 | A dependent name in a template pattern | §9.4 | literal |
 | A name in a macro argument (tier 1). Each substitution votes | as its row | as its row |
-| A name in a macro body, pasted, or crossing (tiers 2, 3, X) | `slip_kiln::sites` | none: `refuse` |
+| A reference in a macro's body (tier 2, WP-1103), when every copy of the token that the parser received in this observer is a reference to a subject, and none was pasted, invoked, read by a directive or only stringized. Each `#define` is one site. A name there that denotes no subject is a `keep` | `slip_kiln::sites::body_token`, the front end's preprocessing record | as its row; unproved: none, `refuse` (`macro_body`, or `pasted`) with a note `cause <name>` for each cause |
+| A declaration's own name in a macro's body (an explicit specialisation or instantiation, an out-of-line redeclaration and a befriended function included); a name pasted, or crossing (tiers 3, X) | `slip_kiln::sites` | none: `refuse` |
 | A name of a subject in a role not served for its target kind (below) | the written-reference table, every remaining role | none: `refuse(unsupported_role)` + `note` report naming the role |
 
 | An enumeration (WP-1065), wherever it is named: a type specifier, a cast, a template argument, `sizeof`, a qualifier (`E::A`), an elaborated type (`enum E x;`), `using enum E;`; its declarations, opaque ones too, are literal as in the first row | roles `type`, `nns`, `elaborated`, `redecl`, `using-decl` | spelled |
@@ -3845,8 +3849,8 @@ Read precisely (`docs/wp/WP-073.md`, `docs/wp/WP-139.md`):
 - **No holder is exempt.** A row-2 `replace` adds nothing to `changed`
   (above), wherever its name lies: in a function, a class, an alias
   template's pattern or a requires-clause the front end encloses by the
-  translation unit, or in a macro body (where `slip_kiln::sites` turns
-  the `replace` into a `refuse`).
+  translation unit, or in a macro body (where the `replace` needs the
+  proof of §9.3, and is a `refuse` without it).
 - **A dependent using-declarator** (`using T::f;`) is not claimed by
   row 2: what it names is §9.2's (the mixed follower of its
   instantiations), and its name stays `unresolved`.
@@ -4492,7 +4496,7 @@ shard directory exists (§8).
 |---|---|
 | Running a transform written in C++: the host, the subject over Kiln, the map task with a script | M3 (`api.md`, `docs/wp/WP-080.md` to `WP-096.md`). The formats and steps of this file already carry what it produces |
 | Created and removed files; inserted declarations; `created` and `removed`; exposing insertions in `api.md` | later versions of `api.md` (insertion claims in `SHRD`/`EDTS`/reduce/apply/overlay landed in WP-174) |
-| Edits in macro bodies; accepting a changed stringised argument; coverage by byte range | M4 (`spec/macros.md`, KR4) |
+| Edits in macro bodies (landed: the migration's, WP-373; the rename's, WP-1103); accepting a changed stringised argument; coverage by byte range | M4 (`spec/macros.md`, KR4) |
 | Requalifying a name that would resolve differently; spelling candidates | M4 |
 | Repair rounds | M4 |
 | Rename of types, fields, enumerators, namespaces, concepts, parameters and locals | after Kiln's written-reference stages 3 to 5 |

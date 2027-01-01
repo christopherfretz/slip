@@ -284,21 +284,19 @@ fn wp998_v7_a_macro_argument() {
     );
 }
 
-/// V8 and what else a macro's body writes: the opening, a reference, a name
-/// it pastes. Each refuses, nothing is written.
+/// V8 and what else a macro's body writes: a reference is renamed there
+/// (WP-1103); the opening and a name it pastes refuse, and nothing is written.
 #[test]
 fn wp998_v8_a_macro_body() {
+    let text = "#include \"f.h\"\n#define WIDTH legacy::@::width()\n\
+                int main() { return WIDTH - 3; }\n";
+    renamed("v8-reference", &[F, ("src/a.cpp", text)], &[]);
     for (name, main, line) in [
         (
             "v8-opening",
             "#define OPEN namespace format {\n#define CLOSE }\n\
              namespace legacy { OPEN int z() { return 0; } CLOSE }\n\
              int main() { return legacy::format::z() + legacy::format::width() - 3; }\n",
-            "refusal site_refused macro_body: ",
-        ),
-        (
-            "v8-reference",
-            "#define WIDTH legacy::format::width()\nint main() { return WIDTH - 3; }\n",
             "refusal site_refused macro_body: ",
         ),
         (

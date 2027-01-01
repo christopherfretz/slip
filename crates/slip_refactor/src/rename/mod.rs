@@ -17,11 +17,13 @@
 //! 4. The claims: every declaration named like the old name
 //!    ([`decls::claim`]), every written reference whose referent is
 //!    ([`refs::claim`]), and every dependent name ([`dependent::claim_all`]).
+//!    Those in a macro's body are then proved or refused ([`bodies`]).
 //! 5. The answer to the request's `free_in`, when it has one
 //!    ([`free_in::answer`]), with or without a subject.
 //! 6. The section: derivations joined into claims (§4.3), files indexed,
 //!    `Edits::normalise`.
 
+mod bodies;
 mod claims;
 mod decls;
 mod dependent;
@@ -161,6 +163,7 @@ pub(crate) fn run(
     decls::claim(&mut ctx);
     refs::claim(&mut ctx, &hits);
     dependent::claim_all(&mut ctx);
+    ctx.claims.prove_bodies(unit);
 
     let free_in = free_in::answer(&ctx);
     let Ctx { subjects, claims, changed, .. } = ctx;
