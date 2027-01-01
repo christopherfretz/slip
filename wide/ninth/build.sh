@@ -35,15 +35,21 @@ e = next(e for e in json.load(open(sys.argv[1])) if e['file'].endswith(sys.argv[
 print('cd %s && %s -fsyntax-only %s' % (e['directory'], e['command'].split(' -o ')[0], e['file']))
 P
 bash "$W/emitter.sh" > "$W/emitter.log" 2>&1; say "the generator's source that reads a moved header, as it is: exit $?; $(grep -m1 -oE 'error: .*' "$W/emitter.log")"
-if grep -q "clang::RISCV" "$W/emitter.log"; then  # only where the move took the name away
+if grep -q "error:" "$W/emitter.log"; then  # only where the move took the name away
   sed -i 's/^using namespace clang::RISCV;/using namespace llvm::RISCV;/' "$ROOT/$E"
-  say "RISCVVEmitter.cpp, line 31 edited by hand:$(git -C "$ROOT" diff --shortstat)"
+  bash "$W/emitter.sh" > "$W/emitter-edited.log" 2>&1; say "the same with that line edited: exit $?; $(grep -m1 -oE 'error: .*' "$W/emitter-edited.log")"
+  # Two more generators write the old namespace into files (not seen by the run, and not needed for this build, which keeps the files).
+  T="$ROOT/src/clang/utils/TableGen"
+  sed -i 's/OS << "namespace clang {/OS << "namespace llvm {/; s/"} \/\/ end namespace clang\\n"/"} \/\/ end namespace llvm\\n"/; s/"  clang::Attr \*CreatedAttr/"  llvm::Attr *CreatedAttr/' "$T/ClangAttrEmitter.cpp"
+  sed -i 's/OS << "using namespace clang;/OS << "using namespace llvm;/' "$T/ClangOpenCLBuiltinEmitter.cpp"
+  git -C "$ROOT" diff > "$W/after-the-move.patch"; say "edited by hand after the move:$(git -C "$ROOT" diff --shortstat)"
 fi
 touch "$ROOT"/src/clang/include/clang/Support/RISCVVIntrinsicUtils.h "$ROOT"/src/clang/lib/Support/RISCVVIntrinsicUtils.cpp
 tm_build make -C "$B" -k --output-sync=target clang-tblgen > "$W/tblgen.log" 2>&1; say "clang-tblgen: exit $?; $(grep -m1 -oE 'error: .*' "$W/tblgen.log")"
 git -C "$ROOT" ls-files build | sed "s|^|$ROOT/|" | xargs -d '\n' touch
 changed() { say "generated files that differ from the patch: $(git -C "$ROOT" diff --name-only -- build | wc -l)"; }
 changed
+python3 -I "$here/regen.py" "$ROOT" "$W/regen" 8 > "$W/regen.md" 2>&1; say "the generators against the tree: $(head -1 "$W/regen.md")"
 
 date +%s > "$W/began"
 if [ "$#" -gt 0 ]; then
