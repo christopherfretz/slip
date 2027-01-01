@@ -551,3 +551,17 @@ fn limit_wp1092_an_unlisted_function_of_two_files_is_two_items() {
         assert_eq!(get_u64(readers(item), "count"), Some(1), "{text}");
     }
 }
+
+#[test]
+fn zz_a_member_of_a_class_of_two_files_is_one_item() {
+    let of = |t: &str| {
+        format!(
+            "namespace legacy {{ struct C {{ int len() {{ return (int)sizeof(__PRETTY_FUNCTION__); }} }};\n\
+             int {t}() {{ return C().len(); }} }}\n"
+        )
+    };
+    let (a, b) = (of("a"), of("b"));
+    let (_, list, text) = listed("zz-member", "c++17", &[MAIN, ("a.cpp", &a), ("b.cpp", &b)]);
+    let [item] = items(&list) else { panic!("{text}") };
+    assert_eq!(get_u64(readers(item), "count"), Some(2), "{text}");
+}
