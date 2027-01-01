@@ -128,7 +128,9 @@ pub(super) fn run(
     walk: impl Fn(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> WalkResult + Sync,
 ) -> Result<Result<PreParse, String>, String> {
     let Request { options: opts, ladder, sides } = request;
-    let entry = crate::survey_key::accepted_image().and_then(|tool| {
+    // An attempt after one whose digests were not the map's parses the source itself.
+    let again = super::map_digests::before(params.evidence.as_deref(), observer.id) > 0;
+    let entry = crate::survey_key::accepted_image().filter(|_| !again).and_then(|tool| {
         let cache = store.verify_pre()?;
         let id = key(observer, pre, tool, params.declared.rules_id(), opts, ladder)?;
         Some((cache, id))
@@ -182,7 +184,9 @@ pub(super) fn run(
             super::show_path(path)
         )));
     }
-    if let (Some((cache, id)), Some(snapshot)) = (entry, bytes) {
+    // A parse that R2 refuses is for nobody else either (WP-1119).
+    let whole = super::map_digests::differ(pre.shard.digests.as_ref(), &parsed.0.digests).is_none();
+    if let (Some((cache, id)), Some(snapshot)) = (entry, bytes.filter(|_| whole)) {
         // A full disk or a read-only store loses the optimisation alone.
         work.snapshot_bytes = cache.publish(&id, snapshot).unwrap_or_default();
     }
@@ -275,6 +279,7 @@ mod tests {
                 rename_request: false,
                 outcome_digest: false,
                 spelling_query: crate::args::SpellingQuery::Off,
+                evidence: None,
                 symbols: None,
                 limit: 64,
                 locate: 16,
@@ -305,6 +310,30 @@ mod tests {
         }
 
         fn check_recording(&self, opts: ParseOptions<'_>, ladder: bool, expect_hit: bool) {
+            let digests = self.pre.shard.digests.as_ref().unwrap();
+            let work = self.walked(opts, ladder, digests);
+            assert_eq!(work.pre_cached, expect_hit);
+            if expect_hit || self.store.verify_pre().is_none() {
+                assert_eq!(work.snapshot_bytes, 0);
+            } else {
+                let entry = self
+                    .store
+                    .verify_pre()
+                    .unwrap()
+                    .read(&self.recording_id(opts, ladder))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(work.snapshot_bytes, entry.len() as u64 + 32);
+            }
+        }
+
+        // One run whose walk says that the source has `digests`.
+        fn walked(
+            &self,
+            opts: ParseOptions<'_>,
+            ladder: bool,
+            digests: &slip_model::digests::Digests,
+        ) -> slip_model::VerifyWork {
             let mut work = slip_model::VerifyWork::default();
             let before = slip_kiln::observer_frontend_runs();
             let result = run(
@@ -327,7 +356,7 @@ mod tests {
                     Some(Ok((
                         super::super::PreImage {
                             body_answers: std::collections::BTreeMap::new(),
-                            digests: self.pre.shard.digests.clone().unwrap(),
+                            digests: digests.clone(),
                             directives: super::super::Directives::new(),
                             aliases: super::super::Aliases::new(),
                             keys: Vec::new(),
@@ -335,6 +364,7 @@ mod tests {
                             nominees: Vec::new(),
                             string_qualified: 0,
                             sites: crate::verify_sites::PreSites::default(),
+                            odd: None,
                         },
                         comparison,
                         None,
@@ -343,20 +373,9 @@ mod tests {
             )
             .unwrap();
             assert!(result.is_ok());
-            assert_eq!(work.pre_cached, expect_hit);
-            if expect_hit || self.store.verify_pre().is_none() {
-                assert_eq!(work.snapshot_bytes, 0);
-            } else {
-                let entry = self
-                    .store
-                    .verify_pre()
-                    .unwrap()
-                    .read(&self.recording_id(opts, ladder))
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(work.snapshot_bytes, entry.len() as u64 + 32);
-            }
-            assert_eq!(slip_kiln::observer_frontend_runs() - before, u64::from(!expect_hit));
+            let parses = slip_kiln::observer_frontend_runs() - before;
+            assert_eq!(parses, u64::from(!work.pre_cached));
+            work
         }
     }
 
@@ -619,5 +638,43 @@ mod tests {
         f.check_recording(ladder, true, false);
         f.check_recording(ladder, true, true);
         f.check_run(record, true);
+
+        // WP-1119. Here and not in a test of its own: the identity accepted above is that of
+        // the process, and the first lines need that none is.
+        wp1119_an_odd_parse_is_for_nobody_else(opts);
+        wp1119_a_later_attempt_parses_the_source_itself(opts);
+    }
+
+    /// `spec/landed/migrate/WP-1119.md` §1: no parse that R2 refuses is put in the cache.
+    fn wp1119_an_odd_parse_is_for_nobody_else(opts: ParseOptions<'_>) {
+        let f = Fixture::new("pre-odd");
+        f.store.enable_verify_pre().unwrap();
+        let mut odd = f.pre.shard.digests.clone().unwrap();
+        odd.groups[0].digest.0[0] ^= 1;
+        let work = f.walked(opts, false, &odd);
+        assert_eq!((work.pre_cached, work.snapshot_bytes), (false, 0));
+        assert!(f.store.verify_pre().unwrap().read(&f.id(opts)).unwrap().is_none());
+        // So the next judgment parses the source too, and keeps what has the map's digests.
+        f.check_run(opts, false);
+        f.check_run(opts, true);
+    }
+
+    /// The same section: an attempt after one that differed does not read the cache.
+    fn wp1119_a_later_attempt_parses_the_source_itself(opts: ParseOptions<'_>) {
+        let mut f = Fixture::new("pre-again");
+        f.store.enable_verify_pre().unwrap();
+        f.check_run(opts, false);
+        f.check_run(opts, true);
+        let dir = f.store.root().join("evidence");
+        fs::create_dir(&dir).unwrap();
+        f.params.evidence = Some(dir.clone());
+        // The first attempt of a judgment reads it, also where another reader had an odd one.
+        let of = |reader: Digest| dir.join(format!("source-digest.{reader}.1.txt"));
+        fs::write(of(Digest([3; 32])), "").unwrap();
+        f.check_run(opts, true);
+        fs::write(of(f.observer.id), "").unwrap();
+        let digests = f.pre.shard.digests.clone().unwrap();
+        let work = f.walked(opts, false, &digests);
+        assert_eq!((work.pre_cached, work.snapshot_bytes), (false, 0));
     }
 }
