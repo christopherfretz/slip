@@ -1,5 +1,6 @@
 //! D-1 migration verdicts over an existing verify report (§10.2 and §10.5).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -119,10 +120,9 @@ pub fn final_sites(overlay: &Overlay) -> Option<Vec<CandidateSite>> {
             return None;
         }
         // A reader that reads the place more than once has a row for each entity.
-        if readers.contains_key(&role.observer) {
-            slots.also.insert((role.observer, index));
-        } else {
-            readers.insert(role.observer, CandidateReading::Slot(index));
+        match readers.entry(role.observer) {
+            Entry::Vacant(first) => _ = first.insert(CandidateReading::Slot(index)),
+            Entry::Occupied(_) => _ = slots.also.insert((role.observer, index)),
         }
         let usage =
             if role.candidate_only { SlotUse::CandidateOnly } else { SlotUse::AlsoUnconditional };

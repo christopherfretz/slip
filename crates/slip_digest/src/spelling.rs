@@ -2137,11 +2137,11 @@ mod tests {
             let keys: Vec<Digest> = match wanted {
                 Wanted::Entities(names) => {
                     let mut keys = Keys::new(input);
-                    let named = |name: &&str| {
+                    let entity = |name: &&str| {
                         let decls = &input.ast.decls;
                         decls.ids().find(|&d| crate::display_name(input.ast, d) == **name).unwrap()
                     };
-                    names.iter().map(|name| keys.key_id(named(name)).unwrap()).collect()
+                    names.iter().map(|name| keys.key_id(entity(name)).unwrap()).collect()
                 }
                 Wanted::SetOf(nth) => {
                     let refs = unit.ast().written_refs.iter();

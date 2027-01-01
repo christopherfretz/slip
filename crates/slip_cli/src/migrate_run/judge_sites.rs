@@ -342,6 +342,27 @@ fn wire_error(error: slip_model::wire::Error) -> String {
     format!("migration judge offers: {error}")
 }
 
+/// [`JudgeSite::also`], beside the binding `first` of the candidates.
+fn read_also(
+    d: &mut Decoder<'_>,
+    first: ExpectedBinding,
+) -> Result<Box<[ExpectedBinding]>, String> {
+    let mut also = Vec::new();
+    for _ in 0..d.count().map_err(wire_error)? {
+        let key = d.digest().map_err(wire_error)?;
+        let requirement = Requirement::from_wire(d.u8().map_err(wire_error)?)
+            .ok_or("invalid judge candidate requirement")?;
+        if key == first.key || also.last().is_some_and(|b: &ExpectedBinding| b.key >= key) {
+            return Err("the bindings of a judge site are out of order".into());
+        }
+        if [first.requirement, requirement].contains(&Requirement::DefinitionCandidates) {
+            return Err("definition candidates are the one binding of a judge site".into());
+        }
+        also.push(ExpectedBinding { key, requirement });
+    }
+    Ok(also.into())
+}
+
 fn decode(
     bytes: &[u8],
     files: &mut Files,
@@ -398,21 +419,8 @@ fn decode(
             }
             candidates.push(Candidate { rung, action, expected, certified });
         }
-        let first = candidates[0].expected;
-        let mut also = Vec::new();
-        for _ in 0..d.count().map_err(wire_error)? {
-            let key = d.digest().map_err(wire_error)?;
-            let requirement = Requirement::from_wire(d.u8().map_err(wire_error)?)
-                .ok_or("invalid judge candidate requirement")?;
-            if key == first.key || also.last().is_some_and(|b: &ExpectedBinding| b.key >= key) {
-                return Err("the bindings of a judge site are out of order".into());
-            }
-            if [first.requirement, requirement].contains(&Requirement::DefinitionCandidates) {
-                return Err("definition candidates are the one binding of a judge site".into());
-            }
-            also.push(ExpectedBinding { key, requirement });
-        }
-        offers.push(Offer { site, original, start, candidates, also: also.into() });
+        let also = read_also(&mut d, candidates[0].expected)?;
+        offers.push(Offer { site, original, start, candidates, also });
     }
     for _ in 0..d.count().map_err(wire_error)? {
         let site = read_site(&mut d, files)?;

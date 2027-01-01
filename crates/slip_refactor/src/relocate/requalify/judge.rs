@@ -261,6 +261,7 @@ mod tests {
     /// WP-1132 (`spec/landed/migrate/WP-1132.md`).
     #[test]
     fn wp1132_the_readings_of_a_place_have_one_offer() {
+        use JudgeRung::{Full, Keep, Rooted};
         let role = |key, role| ExpectedBinding {
             key: Digest([key; 32]),
             requirement: Requirement::Role(role),
@@ -272,7 +273,7 @@ mod tests {
         let offer = |expected, rungs: &[(JudgeRung, &str)]| {
             let candidate = |&(rung, text): &(JudgeRung, &str)| JudgeCandidate {
                 rung,
-                action: if rung == JudgeRung::Keep {
+                action: if rung == Keep {
                     JudgeAction::Keep
                 } else {
                     JudgeAction::Replace(text.as_bytes().to_vec())
@@ -291,7 +292,6 @@ mod tests {
             assert!(rungs.is_sorted() && joined.start == rungs[0]);
             Some((rungs, first, joined.also))
         };
-        use JudgeRung::{Full, Keep, Rooted};
         let [a, b, c] = [1, 2, 3].map(|key| role(key, Role::Type));
         let (keep, rooted) = ((Keep, ""), (Rooted, "::to::x"));
 

@@ -28,7 +28,8 @@ fn run(program: &str, judgments: u64) -> Ran {
         files.push(file.file_name().into_string().unwrap());
     }
     files.sort_unstable();
-    let units: Vec<_> = files.iter().filter(|f| f.ends_with(".cpp")).cloned().collect();
+    let unit = |f: &&String| Path::new(f).extension().is_some_and(|ext| ext == "cpp");
+    let units: Vec<_> = files.iter().filter(unit).cloned().collect();
     let names: Vec<&str> = units.iter().map(String::as_str).collect();
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &names, "c++20");
     let judgments = judgments.to_string();
