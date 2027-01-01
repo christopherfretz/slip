@@ -1,5 +1,5 @@
 //! WP-1047, `spec/landed/migrate/WP-1047.md`: a refused move names its declarations. The
-//! `gap_` tests pin the end of programs that the front end's move does not cover yet.
+//! `gap_` test pins the end of a program that does not publish yet.
 use super::*;
 
 /// What `dep/dep.h`, which is read-only, has in the namespace that moves.
@@ -7,7 +7,6 @@ const UNNAMED: &str = "namespace legacy {
 namespace { const int k = 3; inline int helper() { return k; } }
 struct R { int v; };
 }\n";
-const K: &str = "legacy::(anonymous namespace)::k";
 
 /// A program in `m.cpp`, which includes `headers`. Something is in the destination already.
 fn case(tag: &str, policy: &'static str, headers: &[(&'static str, &str)], main: &str) -> Case {
@@ -57,40 +56,38 @@ fn steps(item: &Value) -> Vec<&str> {
     steps.map(|step| get_str(step, "line").unwrap()).collect()
 }
 
-/// The front end cannot take the stays of the header. With `only` nothing is published,
-/// and the item is of the first declaration that it names. The compiler accepts the image.
-fn gap(tag: &str, header: &str, at: &str, main: &str) {
-    let case = case(tag, "", &[("dep/dep.h", header)], main);
-    let ended = without_a_compiler(tag, &case, &ONLY);
-    let item = ended.refused();
-    assert_eq!(what(item), ["proof", "digest_unknown"], "{item:?}");
-    assert_eq!(get_str(item, "label"), Some("gap"));
-    assert_eq!(place(&ended, item, "place"), at);
-    let [[name, "subject", "read_only"]] = entities(item)[..] else { panic!("{item:?}") };
-    // The plan lists it too, as what is local to the header.
-    assert!(keys(item)[0].is_some(), "{item:?}");
-    assert_eq!(
-        ended.reasons(),
-        [placed(&ended, &format!("StayInUnnamedNamespace: `{name}`"), &[at])]
-    );
-    assert!(name.starts_with("legacy::") && name.ends_with("(anonymous namespace)::k"), "{name}");
-    assert_eq!((readers(item), steps(item)), (1, vec![]));
-    let clang = |_: &Path| clang().path.display().to_string();
-    let ended = run_by(tag, &case, clang, &FIRST);
-    ended.published();
-    assert_eq!(ended.count("decided_by_digest"), Some(0), "{}", ended.out);
+/// The stays of the header are in an unnamed namespace, and the digest of the one reader is
+/// equal (WP-1080). `m.cpp` is published as `image`, after the lines that [`case`] writes.
+fn equal_beside_stays(tag: &str, header: &str, main: &str, image: &str) {
+    let ended = equal(tag, header, main);
+    let before = "#include \"dep/dep.h\"\nnamespace acme { struct There {}; }\n";
+    assert_eq!(ended.image("m.cpp"), format!("{before}{image}"));
+    assert_eq!(ended.image("dep/dep.h"), header);
+}
+
+/// An alias in `legacy` and one of the same name in `acme`: the front end refuses the move
+/// of the first one.
+fn aliases(name: &str, there: &str) -> [String; 2] {
+    let third = format!("namespace {there} {{ inline int g() {{ return 3; }} }}\n");
+    [
+        format!("#pragma once\n{third}namespace acme {{ namespace {name} = {there}; }}\n"),
+        format!("#pragma once\nnamespace legacy {{ namespace {name} = {there}; }}\n"),
+    ]
 }
 
 /// §2: the reason of a refused move has paths in it, and the id of its item has the reason
 /// without the root. So the item has one id in two checkouts.
 #[test]
 fn wp1057_an_item_of_a_refused_move_has_one_id_in_two_checkouts() {
-    let main = "namespace legacy { inline int f() { return 3; } }
-int main() { return legacy::f() - 3 + legacy::R{0}.v; }\n";
-    let case = case("checkout", "", &[("dep/dep.h", UNNAMED)], main);
+    let [there, here] = aliases("t", "third");
+    let headers = [("dep/there.h", &*there), ("here.h", &*here)];
+    let main = "namespace legacy { inline int f() { return t::g(); } }
+int main() { return legacy::f() - 3; }\n";
+    let case = case("checkout", "", &headers, main);
     let [(one, a), (two, b)] = ["checkout-1", "checkout-2"].map(|tag| {
         let ended = without_a_compiler(tag, &case, &ONLY);
-        assert_eq!(what(ended.refused()), ["proof", "digest_unknown"], "{}", ended.out);
+        let expected = ["collision/declaration", "digest_unknown"];
+        assert_eq!(what(ended.refused()), expected, "{}", ended.out);
         let root = ended.ran.root.display().to_string();
         let [reason] = &ended.reasons()[..] else { panic!("{:?}", ended.reasons()) };
         assert!(reason.contains(&root), "{reason}");
@@ -102,10 +99,12 @@ int main() { return legacy::f() - 3 + legacy::R{0}.v; }\n";
 
 /// Program d: the reader uses nothing of the unnamed namespace.
 #[test]
-fn gap_a_read_only_unnamed_namespace_has_no_digest() {
+fn wp1047_a_read_only_unnamed_namespace_is_a_stay() {
     let main = "namespace legacy { inline int f() { return 3; } }
 int main() { return legacy::f() - 3 + legacy::R{0}.v; }\n";
-    gap("unused", UNNAMED, "dep/dep.h:2", main);
+    let image = "namespace acme { inline int f() { return 3; } }
+int main() { return acme::f() - 3 + legacy::R{0}.v; }\n";
+    equal_beside_stays("unused", UNNAMED, main, image);
 }
 
 /// What `dep/dep.h` has in program c: the unnamed namespace is in a named one.
@@ -116,10 +115,11 @@ inline int w() { return helper(); }
 } }\n";
 
 /// The digest of the one reader is equal, and the image returns what the source does.
-fn equal(tag: &str, header: &str, main: &str) {
+fn equal(tag: &str, header: &str, main: &str) -> Ended {
     let case = case(tag, "", &[("dep/dep.h", header)], main);
     let ended = equal_without_a_compiler(tag, &case);
     assert!(ended.reasons().is_empty(), "{:?}", ended.reasons());
+    ended
 }
 
 /// Program c: the unnamed namespace is in one that stays whole. The stay is that one.
@@ -148,10 +148,12 @@ int main() { return legacy::f() * 0; }\n";
 
 /// Where a part of the namespace moves, it is no stay, and the unnamed one is as in d.
 #[test]
-fn gap_an_unnamed_namespace_in_one_that_moves_in_part_has_no_digest() {
+fn wp1047_an_unnamed_namespace_in_one_that_moves_in_part_is_a_stay() {
     let main = "namespace legacy { namespace whole { inline int f() { return 3; } } }
 int main() { return legacy::whole::f() - 3; }\n";
-    gap("part", WHOLE, "dep/dep.h:3", main);
+    let image = "namespace acme { namespace whole { inline int f() { return 3; } } }
+int main() { return acme::whole::f() - 3; }\n";
+    equal_beside_stays("part", WHOLE, main, image);
 }
 
 /// Program a: a function that moves uses a member of the unnamed namespace by its bare
@@ -185,14 +187,19 @@ int main() { return legacy::f() - 7; }\n";
 /// One item for each declaration, with the readers that it blocks.
 #[test]
 fn wp1047_each_declaration_has_an_item_with_its_readers() {
-    let two = "namespace legacy {\n\nnamespace { inline int two() { return 2; } }\n}\n";
-    let reader = |header: &str, f: &str| {
-        format!("#include \"dep/{header}.h\"\nnamespace legacy {{ int {f}() {{ return 3; }} }}\n")
+    let [[there, here], [there_two, here_two]] = [aliases("t", "third"), aliases("two", "second")];
+    let reader = |include: &str, call: &str, f: &str| {
+        format!("{include}namespace legacy {{ int {f}() {{ return {call}::g(); }} }}\n")
     };
-    let [a, b, c] = [("dep", "a"), ("dep", "b"), ("two", "c")].map(|(h, f)| reader(h, f));
+    let one = "#include \"dep/there.h\"\n#include \"here.h\"\n";
+    let two = "#include \"dep/two.h\"\n#include \"two.h\"\n";
+    let [a, b, c] = [(one, "t", "a"), (one, "t", "b"), (two, "two", "c")]
+        .map(|(include, call, f)| reader(include, call, f));
     let files = [
-        ("dep/dep.h", UNNAMED),
-        ("dep/two.h", two),
+        ("dep/there.h", &*there),
+        ("here.h", &*here),
+        ("dep/two.h", &*there_two),
+        ("two.h", &*here_two),
         ("a.cpp", &*a),
         ("b.cpp", &*b),
         ("m.cpp", &*c),
@@ -204,8 +211,7 @@ fn wp1047_each_declaration_has_an_item_with_its_readers() {
         .into_iter()
         .map(|item| (readers(item), place(&ended, item, "place"), entities(item)[0][0]))
         .collect();
-    let second = "legacy::(anonymous namespace)::two()";
-    assert_eq!(told, [(2, "dep/dep.h:2".into(), K), (1, "dep/two.h:3".into(), second)]);
+    assert_eq!(told, [(2, "here.h:2".into(), "legacy::t"), (1, "two.h:2".into(), "legacy::two")]);
 }
 
 /// The front end keeps a move from two declarations that do not agree, and the image is a

@@ -85,6 +85,8 @@ mod uncovered;
 mod verdict;
 mod watched;
 
+pub use overlay::one_reader::{OneReader, ReadError};
+
 use common::{JResult, Result, read_hex, read_record, read_str, read_uv};
 
 /// An error converting the JSON rendering (§10) to a value: the JSON path

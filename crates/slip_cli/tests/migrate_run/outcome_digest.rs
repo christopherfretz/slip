@@ -23,8 +23,9 @@ int main() { legacy::S s{0}; return legacy::g() - 7 + s.v; }\n";
 const UNNAMED_MEMBER: &str =
     "namespace legacy { struct S { union { int i; char c; } u; }; inline int g() { return 7; } }
 int main() { legacy::S s{{0}}; return legacy::g() - 7 + s.u.i; }\n";
-/// An object at namespace scope does not give its type a linkage name.
-const UNNAMED_CLASS: &str = "static union { int i; char c; } u;
+/// The front end keys the unnamed type by `u`. It does not where the type is the first to
+/// declare a class, `Q` (WP-1078).
+const UNNAMED_CLASS: &str = "static union { struct Q *p; int i; } u;
 namespace legacy { inline int g() { return 7; } }
 int main() { return legacy::g() - 7 + u.i; }\n";
 
@@ -113,6 +114,11 @@ impl Ended {
             panic!("{}: {:?}", self.ran.at, self.conflicts)
         };
         item
+    }
+
+    /// A file of the published tree ([`Ended::published`] writes it).
+    fn image(&self, file: &str) -> String {
+        fs::read_to_string(self.ran.root.join("image").join(file)).unwrap()
     }
 
     fn reasons(&self) -> Vec<&str> {
@@ -226,19 +232,24 @@ int main() { return legacy::f('a') + legacy::f(0) + legacy::f(0L) - 7; }\n";
     );
 }
 
-/// The front end cannot leave a member of an unnamed namespace behind. The reader's
-/// digest is `unknown` with the front end's name for that, and the compiler is asked.
+/// A member of an unnamed namespace can stay too. The front end had no digest for the reader
+/// before its WP-6975, and the compiler was asked.
 #[test]
-fn wp956_a_stay_in_an_unnamed_namespace_is_unknown() {
+fn wp956_a_stay_in_an_unnamed_namespace_is_a_stay_of_the_digest() {
     let main = "namespace legacy {
 namespace { int stay() { return 3; } }
 inline int g() { return 4; }
 }
 int main() { return legacy::stay() + legacy::g() - 7; }\n";
+    let image = "namespace acme {
+} namespace legacy { namespace { int stay() { return 3; } } } namespace acme {
+inline int g() { return 4; }
+}
+int main() { return legacy::stay() + acme::g() - 7; }\n";
     let policy = "stay legacy::(anonymous namespace)::stay()\n";
     let case = Case::with_policy("wp956-unnamed-stay", policy, &[("m.cpp", main)]);
-    let why = "StayInUnnamedNamespace: `legacy::(anonymous namespace)::stay()`";
-    unknown_for("unnamed-stay", &case, why, "m.cpp:2");
+    let ended = equal_without_a_compiler("unnamed-stay", &case);
+    assert_eq!(ended.image("m.cpp"), image);
 }
 
 /// WP-958 §1. A namespace can merge into one that already has members.
@@ -262,17 +273,6 @@ fn placed_in(src: &str, words: &str, places: &[&str]) -> String {
     let places: Vec<_> = places.iter().map(|at| format!("{src}{at}")).collect();
     let at = places.join(" and ");
     format!("source: the front end refuses the move of the plan: {words}, at {at}")
-}
-
-/// The front end refuses the map of the reader with `error` at `place`. The records accept the
-/// reader, and the compiler has the last word as without the digest.
-fn unknown_for(tag: &str, case: &Case, error: &str, place: &str) {
-    let clang = |_: &Path| clang().path.display().to_string();
-    let ended = run_by(tag, case, clang, &FIRST);
-    ended.published();
-    assert_eq!(ended.count("decided_by_digest"), Some(0), "{}", ended.out);
-    assert_eq!(ended.table("accepted", "unknown"), 1, "{}", ended.out);
-    assert_eq!(ended.reasons(), [placed(&ended, error, &[place])]);
 }
 
 /// The digest accepts the reader, with `first` and a compiler that fails if it runs.
@@ -727,3 +727,9 @@ mod wp1055;
 
 #[path = "outcome_digest/wp1061.rs"]
 mod wp1061;
+
+#[path = "outcome_digest/wp1078.rs"]
+mod wp1078;
+
+#[path = "outcome_digest/wp1080.rs"]
+mod wp1080;

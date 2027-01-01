@@ -211,12 +211,10 @@ fn wp396_only_wildcard_inline_segment_written() {
 }
 
 /// TU-local units outside the allow-list (an unnamed namespace in each of
-/// two translation units, an internal-linkage function) stay. The compiler judges the
-/// images: the outcome digest decides nothing while a unit stays in an unnamed
-/// namespace.
+/// two translation units, an internal-linkage function) stay.
 #[test]
 fn wp396_only_tu_local_units_stay() {
-    let stays = verified_by("only-tu-local-units-stay", &["--judged-control"]);
+    let stays = verified_by("only-tu-local-units-stay", one_pass::ONE_PASS);
     assert_eq!(
         stays,
         [

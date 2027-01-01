@@ -233,6 +233,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     }
     let files = params.declared.files();
     let observer = &job.observer;
+    if !params.image.has_roles_of(observer.id) {
+        // The verdict would not say that it was made with them.
+        return Err(format!("the image has the roles of another reader than {}", observer.id));
+    }
 
     // Step 0: the pre shard.
     let mut pre = read_pre(store, job, params.pre)?;

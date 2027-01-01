@@ -167,6 +167,23 @@ fn two_sources_of_one_header_have_one_unit() {
     }
 }
 
+/// The unnamed namespace is written in the included header, whose `namespace {` no edit
+/// touches. The opening around the `#include` moves its member. Before WP-1077 the control
+/// listed the member as kept, and the digest refused this image.
+#[test]
+fn a_header_inside_an_opening_that_moves_moves_with_its_unnamed_namespace() {
+    let main = "namespace legacy {\n#include \"part.h\"\nint g() { return f(); }\n}\n\
+                int main() { return legacy::g() - 1; }\n";
+    let part = "namespace {\nint f() { return 1; }\n}\n";
+    for standard in STANDARDS {
+        let ran = run("inside", standard, "", main, &[("part.h", part)]);
+        ran.is_published(standard, &["m.cpp"], standard);
+        let text = |file: &str| fs::read_to_string(ran.root.join("src").join(file)).unwrap();
+        assert_eq!(text("m.cpp"), main.replace("legacy", "acme"), "{standard}");
+        assert_eq!(text("part.h"), part, "{standard}");
+    }
+}
+
 /// One unit whose copies end on two sides, of a header that is included in both openings.
 /// Until WP-1074 the fold failed. Now each copy goes with the opening around it, also if
 /// the header's unit is not local to a translation unit.

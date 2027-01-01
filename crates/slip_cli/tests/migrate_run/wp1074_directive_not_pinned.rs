@@ -3,7 +3,7 @@
 //! directive. The plan used to refuse the opening (`unkeyed_unit`), as nothing proved in
 //! advance what the call finds after the move. Now the opening is written with the
 //! directive in its text, and the digest of the image judges the call.
-use super::conflict_list::{at, items, what};
+use super::conflict_list::{at, entities, items, records, what};
 use super::conflict_resolutions::file;
 use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
@@ -126,8 +126,9 @@ namespace acme { inline int max(int a, int) { return a + 100; } }
 
 /// After the move the call finds a function of the destination before it gets to what the
 /// directive brings, and the program would return 98. The digest of that image is
-/// different, and one judged pass publishes nothing. Verify sees the other function too,
-/// so the items of the list are its rows, with the class that has to stay.
+/// different, and one judged pass publishes nothing. The list has one item, that of the
+/// digest, with the class that has to stay. Verify sees the other function too: the call and
+/// its holder are findings in that item (WP-1084).
 #[test]
 fn wp1074_a_call_that_the_destination_catches_is_a_conflict() {
     let gauge = GAUGE.replacen("#include", "#include \"dep/there.h\"\n#include", 1);
@@ -139,12 +140,18 @@ fn wp1074_a_call_that_the_destination_catches_is_a_conflict() {
         run_to_end(&root, "1", MAIN, "", &files, (&options, "c++23"), |_| {});
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{said}");
     let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
-    let [call, holder] = items(&list) else { panic!("{list:?}") };
-    assert_eq!(what(call), ["proof", "denotes_other", "gap", "refused"]);
-    assert_eq!(what(holder), ["proof", "Changed", "gap", "refused"]);
+    let [item] = items(&list) else { panic!("{list:?}") };
+    assert_eq!(what(item), ["proof", "digest_different", "gap", "refused"]);
+    // The first row that differs is `std::max`, which the image does not call.
+    assert_eq!(at(item).0, "stl_algobase.h", "{item:?}");
+    assert_eq!(entities(item), [["legacy::meter::Gauge", "subject", "moves"]]);
+    let [holder, call] = records(item) else { panic!("{item:?}") };
+    assert_eq!(
+        [call, holder].map(|of| get_str(of, "kind")),
+        [Some("denotes_other"), Some("Changed")]
+    );
     assert_eq!([at(call), at(holder)], [("gauge.cpp", 6, 36), ("gauge.cpp", 6, 39)]);
-    let found = rows(call, "entities").iter().map(|of| get_str(of, "name"));
-    assert_eq!(found.collect::<Vec<_>>()[0], Some("acme::max(int, int)"));
+    assert_eq!(get_str(call, "entity"), Some("acme::max(int, int)"));
     let refused = get_field(get_field(&summary, "digest_table").unwrap(), "refused").unwrap();
     assert_eq!(get_u64(refused, "different"), Some(1), "{summary:?}");
     assert!(!root.join("final.patch").exists(), "{said}");
@@ -245,8 +252,10 @@ int main() { return legacy::M{1}.m + legacy::in::S::f() + legacy::N{3}.n - 5; }
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
-/// The run ends with `conflicts` and the items `listed`: class, kind and place. It writes
-/// no patch, and the program returns 0.
+/// The run ends with `conflicts` and the items `listed`: class, kind and place. An item of the
+/// digest has what verify's records find in its readers, and each finding is a line `records:`
+/// after it, with its kind and place (WP-1084). The run writes no patch, and the program
+/// returns 0.
 fn refused_as(tag: &str, main: &str, files: Files<'_>, steps: &str, listed: &[&str]) {
     let root = test_root(&format!("wp1074-held-{tag}"));
     let rounds = root.join("rounds");
@@ -255,14 +264,19 @@ fn refused_as(tag: &str, main: &str, files: Files<'_>, steps: &str, listed: &[&s
         run_to_end(&root, ROUNDS, main, steps, files, (&options, "c++23"), |_| {});
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
     let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
-    let item = |item: &Value| {
-        let place = match get_field(item, "place") {
-            Some(Value::Null) => "-".into(),
-            _ => format!("{}:{}", at(item).0, at(item).1),
-        };
-        format!("{} {} {place}", what(item)[0], what(item)[1])
+    let place = |of: &Value| match get_field(of, "place") {
+        Some(Value::Null) => "-".into(),
+        _ => format!("{}:{}", at(of).0, at(of).1),
     };
-    assert_eq!(items(&list).iter().map(item).collect::<Vec<_>>(), listed, "{tag}: {list:?}");
+    let lines = items(&list).iter().flat_map(|item| {
+        let record =
+            |of: &Value| format!("records: {} {}", get_str(of, "kind").unwrap(), place(of));
+        let mut found: Vec<_> = records(item).iter().map(record).collect();
+        found.sort_unstable();
+        let [class, kind, ..] = what(item);
+        [vec![format!("{class} {kind} {}", place(item))], found].concat()
+    });
+    assert_eq!(lines.collect::<Vec<_>>(), listed, "{tag}: {list:?}");
     assert!(!root.join("final.patch").exists(), "{tag}: {said}");
     same_value("c++23", &root, &summary, 0);
 }
@@ -333,7 +347,11 @@ int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? legacy::unrelated(
             library,
             &[],
             "stay legacy::impl::f\n",
-            &["proof DerivedChanged m.cpp:5", "proof Changed m.cpp:5"],
+            &[
+                "proof digest_different m.cpp:5",
+                "records: Changed m.cpp:5",
+                "records: DerivedChanged m.cpp:5",
+            ],
         ),
         (
             "assertion",
@@ -416,6 +434,23 @@ namespace legacy { static_assert(sizeof(int) >= 2, \"\"); struct Move { int w; }
     ];
     let main = "legacy::Keep{1}.v + legacy::Move{2}.w - 3";
     written_as("assertions", x, main, (STAY_KEEP, 1), 1, &lines);
+}
+
+/// `spec/harness.md` and `spec/migrate.md` §2.2, Collision: `unnamed_splits` is the number
+/// of the units with copies on both sides. Here two assertions have one copy on each side.
+#[test]
+fn wp1074_two_units_on_two_sides_count_as_two() {
+    let x = "#pragma once
+namespace legacy { static_assert(sizeof(char) == 1, \"\"); static_assert(sizeof(int) >= 2, \"\"); struct Keep { int v; }; }
+namespace legacy { static_assert(sizeof(char) == 1, \"\"); static_assert(sizeof(int) >= 2, \"\"); struct Move { int w; }; }
+";
+    let lines = [
+        "+int main() { return legacy::Keep{1}.v + acme::Move{2}.w - 3; }",
+        "+namespace acme { static_assert(sizeof(char) == 1, \"\"); \
+         static_assert(sizeof(int) >= 2, \"\"); struct Move { int w; }; }",
+    ];
+    let main = "legacy::Keep{1}.v + legacy::Move{2}.w - 3";
+    written_as("two-assertions", x, main, (STAY_KEEP, 1), 2, &lines);
 }
 
 /// The copies are in two files. The readers of the copy that stays have a stale row and
@@ -665,7 +700,8 @@ fn wp1074_a_call_that_the_moved_directive_changes_is_an_item() {
     };
     let dependent = "template <class T> int get(T t) const { return rate(t); }";
     let in_macro = "int get() const { return CALL; }";
-    let added = "proof Added x.h:5";
+    let differs = "proof digest_different x.h:5";
+    let [added, changed] = ["records: Added x.h:5", "records: Changed x.h:5"];
     let cases: [([&str; 5], &[&str]); 4] = [
         (
             ["macro-t", "USE_TOOLS", dependent, "rate(1)", "get(1)"],
@@ -677,11 +713,11 @@ fn wp1074_a_call_that_the_moved_directive_changes_is_an_item() {
         ),
         (
             ["text-t", "using namespace tools;", dependent, "rate(1)", "get(1)"],
-            &[added, "proof Changed x.h:5", "proof DerivedChanged x.h:5"],
+            &[differs, added, changed, "records: DerivedChanged x.h:5"],
         ),
         (
             ["text-c", "using namespace tools;", in_macro, "CALL", "get()"],
-            &[added, "proof Changed x.h:5"],
+            &[differs, added, changed],
         ),
     ];
     for ([tag, directive, get, call, by], listed) in cases {
