@@ -133,6 +133,17 @@ fn wp1128_alias_beside_its_class() {
     published("alias", ALIAS_MAIN, &[INT, ALIAS], &uses, &[("m.cpp", &["neu::Int"])]);
 }
 
+/// The reader that verify accepts is counted once: over the records, and nowhere else.
+#[test]
+fn wp1128_a_reader_accepted_over_a_name_is_in_one_count() {
+    end("alias-count", ALIAS_MAIN, &[INT, ALIAS], "only", |ended| {
+        let of = ["by_records", "by_digest", "by_digest_over_records"];
+        let counts = of.map(|by| get_u64(&ended.summary, &format!("decided_{by}")));
+        assert_eq!(counts, [Some(0), Some(0), Some(1)], "{}: {}", ended.tag, ended.out);
+        assert_eq!(get_u64(&ended.summary, "not_decided"), Some(0), "{}", ended.tag);
+    });
+}
+
 /// With another judge the name refuses its reader as before.
 #[test]
 fn wp1128_another_judge_refuses_the_alias_beside_its_class() {

@@ -1790,6 +1790,20 @@ fn wp1128_an_equal_digest_settles_a_name_that_finds_another_entity() {
         m.rows.place(OTHER, RowId { reader: READER, kind, place });
     };
     refused("a split unit", true, &|of| of.more_of = split, "more against it than rows");
+    // Two declarations of one name, and a spelling, are no such name.
+    let bars = |class| {
+        let change = |of: &mut Refused| {
+            of.only = true;
+            of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
+            of.over = second::tests::over(READER, UnitVerdict::Equal, None);
+        };
+        let row = Row::new(None, class, "a cause");
+        with_refused(change, |judged, _| judged.by_proof(READER, &[row]).unwrap().is_err())
+    };
+    assert!(!bars(Class::Binding));
+    for class in [Class::Declaration, Class::Spelling, Class::Unattributed] {
+        assert!(bars(class), "{}", class.name());
+    }
     // Without a finding the name alone is what refuses the reader, and it is told.
     let alone = finds(true, &|of| of.findings.retain(|f| f.kind == FindingKind::Indeterminate));
     assert_eq!(alone, Ok(vec!["denotes_other neu::f".to_owned()]));

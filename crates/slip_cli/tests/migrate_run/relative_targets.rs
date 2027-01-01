@@ -299,8 +299,8 @@ fn wp1045_a_use_behind_the_block_is_no_item_of_the_directive() {
 
 /// WP-1045: with the directives at file scope the use stays `f`, so `b.cpp` refuses the new name
 /// alone, and the last image does not parse at the second directive. That refusal makes its item.
-/// `b.cpp` refuses the first directive for its records alone: a directive has no binding answer
-/// (section 2 of the spec), so nothing says `not_confirmed` of it.
+/// In that image the use in `b.cpp` finds `f(long)` as it did. Its digest is equal, so neither the
+/// name nor the records of its directives are an item (WP-1128).
 #[test]
 fn wp1045_a_directive_at_file_scope_is_an_item_by_its_own_refusal() {
     let u = format!(
@@ -315,14 +315,8 @@ fn wp1045_a_directive_at_file_scope_is_an_item_by_its_own_refusal() {
         .map(|item| (at(item).1, what(item)[1], short(readers(item)), rows(item, "tried").len()))
         .collect();
     let reader = |name: &str| vec![name.to_string()];
-    let expected = [
-        (4, "sema_no_member", reader("m.cpp"), 3),
-        (6, "denotes_other", reader("b.cpp"), 1),
-        (3, "using_directive", reader("b.cpp"), 1),
-    ];
-    assert_eq!(found, expected, "{list:?}");
-    let first = &rows(&items(&list)[2], "tried")[0];
-    assert_eq!(strings(first, "refuted_by"), ["Added", "Removed"], "{first:?}");
+    assert_eq!(found, [(4, "sema_no_member", reader("m.cpp"), 3)], "{list:?}");
+    assert_eq!(get_u64(&list, "decided_by_digest_over_records"), Some(1), "{list:?}");
 }
 
 /// `b.cpp` finds a name of the part that stays through the directive, so the new name alone is

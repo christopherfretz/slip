@@ -109,9 +109,9 @@ impl Projection {
         // where they refuse one its digest has to accept it. The key of a namespace of which
         // only a part moves, or that is there already, is no answer to that (WP-1045).
         let directive = |at: &Site| judged && super::control::directive(context.table, at);
-        // WP-1128: where the digest judges, it also answers what a name finds.
         let digest = judged && second::digest_judges(basis.args.outcome_digest);
         let unfound = report.migration_refuted_without_binding();
+        let by_digest = |site: &_| digest.then(|| by_digest(site, (&found, &unfound), &verdict));
         let mut settled = BTreeMap::new();
         for ((at, candidate), answer) in slots.iter().zip(sites).zip(&checked.sites) {
             let mut answer = *answer;
@@ -126,10 +126,7 @@ impl Projection {
             if answer == SiteAnswer::Refuted && !directive(at) {
                 let mut readers = BTreeSet::new();
                 refuted.observe(at, candidate, &found, &base_readers, &self.ladders, &mut readers);
-                let refuting = by_digest(candidate, (&found, &unfound), &verdict);
-                if let Some(refuting) = refuting.filter(|_| digest) {
-                    // It is for these readers alone: the end of the search accepts each over
-                    // the name, and tells it (`conflicts/overrule.rs`).
+                if let Some(refuting) = by_digest(candidate).flatten() {
                     settled.insert(at.clone(), refuting);
                 } else {
                     blame.binding(at.clone(), self.ladders.sites[at].number() != 0);
@@ -172,8 +169,8 @@ impl Projection {
         // evidence even when every candidate reader agrees. An unfit
         // C-linkage keep still does not identify a broken choice.
         let observers = basis.plan.observers.len();
-        let open =
-            |n: usize| slots.get(n).is_some_and(|at| directive(at) || settled.contains_key(at));
+        let settles = |at: &Site| directive(at) || settled.contains_key(at);
+        let open = |n: usize| slots.get(n).is_some_and(settles);
         let whole = whole(checked, &verdict, slots.len(), observers, open);
         let clean = blame.can_accept() && verdict.accepts() && whole && settled.is_empty();
         let but_for = blame.only_readers().filter(|_| whole).map(|mut readers| {
@@ -198,7 +195,9 @@ impl Projection {
 }
 
 /// WP-1128: the readers that find another entity at `site`, if the outcome digest speaks for
-/// each of them, so that the place is refuted for nobody. `None` also where a reader refutes
+/// each of them: where the digest judges, it also answers what a name finds. The place is
+/// refuted for these alone then, and the end of the search accepts each over the name and
+/// tells it (`conflicts/overrule.rs`). `None` also where a reader refutes
 /// it and no record says what it finds: `found` has what each finds at a slot, and `unfound`
 /// the slots at which one finds nothing.
 fn by_digest(
@@ -206,7 +205,7 @@ fn by_digest(
     (found, unfound): (&BTreeMap<u64, BTreeMap<Digest, Digest>>, &BTreeSet<u64>),
     verdict: &publication::Verdict,
 ) -> Option<BTreeSet<Digest>> {
-    let mut readings = site.readers.iter().flat_map(|readers| readers.values());
+    let mut readings = site.readers.iter().flat_map(CandidateReaders::values);
     let slots: Vec<_> =
         site.ordinary.iter().flat_map(|s| s.indices.keys()).map(|&n| n as u64).collect();
     let refuting = slots.iter().filter_map(|n| found.get(n)).flat_map(BTreeMap::keys);

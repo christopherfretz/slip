@@ -23,7 +23,7 @@ impl Judged<'_> {
     /// The result has those that refuse it, and is empty where rows are only left
     /// undecided. `Err` has what else speaks against it. `rows` are all that the list has of
     /// it.
-    fn by_proof(
+    pub(super) fn by_proof(
         &self,
         reader: Digest,
         rows: &[Row],
