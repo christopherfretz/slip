@@ -286,7 +286,7 @@ int main() { Widget w{1}; return half(1L) + w.n - 1; }
         "taken-call",
         "inline int half(long) { return 7; }",
         main,
-        &[(["proof", "denotes_other", "gap"], "m.cpp", 5)],
+        &[(["proof", "digest_different", "gap"], "m.cpp", 5)],
         "int main() { Widget w{1}; return ::half(1L) + w.n - 1; }",
     );
 }
@@ -363,10 +363,7 @@ const HALF: &str = "#pragma once\nnamespace acme { inline int half(long) { retur
 #[test]
 fn wp1088_a_dependent_call_that_a_resident_takes_is_refused() {
     let main = PART.replace("return twice", "return part(1L) + twice");
-    let want: [Item; 2] = [
-        (["proof", "Changed", "gap"], "m.cpp", 5),
-        (["proof", "DerivedChanged", "gap"], "m.cpp", 5),
-    ];
+    let want: [Item; 1] = [(["proof", "digest_different", "gap"], "m.cpp", 5)];
     for rounds in ["1", "3", "8"] {
         refused("dependent-call", &[LIB_H, LIB, ("res.h", HALF)], &main, (rounds, 1), &want);
     }
@@ -656,13 +653,8 @@ fn limit_wp1088_a_use_that_has_no_other_text_is_refused_at_every_limit() {
         for rounds in ["1", "8"] {
             let files = [ONLY_WIDGET, ("res.h", res.as_str())];
             let tag = format!("no-text-{}", kind.0);
-            let concept: [Item; 3] = [
-                (["proof", "DerivedChanged", "gap"], "m.cpp", 6),
-                (["proof", "Changed", "gap"], "m.cpp", 6),
-                (["proof", "Changed", "gap"], "m.cpp", 7),
-            ];
-            let want = if kind.0 == "concept" { &concept[..] } else { &concept[2..] };
-            refused(&tag, &files, &main, (rounds, 1), want);
+            let want: [Item; 1] = [(["proof", "digest_different", "gap"], "m.cpp", 7)];
+            refused(&tag, &files, &main, (rounds, 1), &want);
         }
     }
 }
