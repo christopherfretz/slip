@@ -30,6 +30,9 @@ const REDEFINED: &str = "sema_redefinition h.h:4";
 /// The callee, and the template with the call.
 const CALL: &str = "template <class T> constexpr int f(T t) { return t + 1; }
 template <class T> int call(T t) { return legacy::f(t); }";
+/// The callee beside a template that takes a function.
+const CALLEES: &str = "template <class T> constexpr int f(T t) { return t + 1; }
+template <int (*F)(int)> struct Calls { static int once() { return F(1); } };";
 /// The line of the call in the image.
 const ROOTED: &str = "template <class T> int call(T t) { return ::acme::f(t); }";
 /// The same where the reader knows what the call has to find, or the run publishes.
@@ -70,6 +73,15 @@ struct Ran {
 
 impl Program<'_> {
     fn run(&self, steps: &str, std: &str) -> Ran {
+        self.run_by(one_pass_in, steps, std)
+    }
+
+    fn run_by(
+        &self,
+        options: impl FnOnce(&Path, &[&str]) -> Vec<String>,
+        steps: &str,
+        std: &str,
+    ) -> Ran {
         let declared = if steps.is_empty() { "" } else { "-stay" };
         let at = format!("unplanned-qualifier-{}{declared}-{}", self.name, &std[3..]);
         let root = test_root(&at);
@@ -79,7 +91,7 @@ impl Program<'_> {
             self.rest
         );
         let main = format!("#include \"h.h\"\nint main() {{ {} }}\n", self.main);
-        let options = one_pass_in(&root, &[]);
+        let options = options(&root, &[]);
         let options: Vec<_> = options.iter().map(String::as_str).collect();
         let files = [("dep/clash.h", clash.as_str()), ("h.h", header.as_str())];
         let ended = run_text(&root, "20", &main, steps, &files, (&options, std), |_| {});
@@ -179,6 +191,60 @@ fn a_collision_does_not_silence_a_qualified_dependent_call() {
             assert!(image.iter().any(|l| l == line), "{}: {image:?}", ran.at);
             assert_eq!(ran.candidates("legacy::f"), refused_with(spellings), "{}", ran.at);
         }
+    }
+}
+
+/// The same with template arguments, with the address of a function, and in a
+/// declaration. Of the name in a template argument the front end does not say who owns it.
+#[test]
+fn the_other_dependent_names_get_the_renamed_qualifier() {
+    let calls = [
+        ("arguments", "template <class T> int call(T t) { return legacy::f<T>(t); }"),
+        ("address", "template <class T> int call(T t) { return (&legacy::f<T>)(t); }"),
+        (
+            "returns",
+            "template <class T> auto call(T t) -> decltype(legacy::f(t)) { return t + 1; }",
+        ),
+        (
+            "throws",
+            "template <class T> int call(T t) noexcept(noexcept(legacy::f(t))) { return 2; }",
+        ),
+        ("argument", "template <class T> int call(T) { return Calls<&legacy::f<T>>::once(); }"),
+    ];
+    for std in STANDARDS {
+        for (name, call) in calls {
+            let rest = format!("{CALLEES}\n{call}");
+            let ran = Program { name, rest: &rest, ..COLLIDES }.run("", std);
+            ran.lists(&[REDEFINED]);
+            assert_eq!(ran.candidates("legacy::f"), refused_with(1), "{}", ran.at);
+            let (image, line) = (ran.judged(), call.replace("legacy::f", "::acme::f"));
+            assert!(image.contains(&line), "{}: {image:?}", ran.at);
+        }
+    }
+}
+
+/// With `template` before the name there is no candidate, so the call is a cause as before.
+#[test]
+fn limit_a_name_after_the_word_template_has_no_candidate() {
+    let call = "template <class T> int call(T t) { return legacy::template f<T>(t); }";
+    let rest = format!("{CALLEES}\n{call}");
+    for std in STANDARDS {
+        let ran = Program { name: "template", rest: &rest, ..COLLIDES }.run("", std);
+        ran.lists(&["sema_no_template_named h.h:7", REDEFINED]);
+        assert_eq!(ran.candidates("legacy::template"), refused_with(0), "{}", ran.at);
+    }
+}
+
+/// The candidate is the judged search's. The site ladders alone keep `call` where it was.
+#[test]
+fn the_site_ladders_move_what_they_moved() {
+    let kept = "} namespace legacy { template <class T> int call(T t) { return acme::f(t); } } \
+                namespace acme {";
+    for std in STANDARDS {
+        let ladders = |_: &Path, _: &[&str]| vec!["--site-ladders".to_owned()];
+        let ran = Program { name: "ladders", ..COLLIDES }.run_by(ladders, "", std);
+        assert_eq!(ran.movements(), BTreeMap::new(), "{}", ran.at);
+        ran.publishes(&[kept], 2, std);
     }
 }
 
