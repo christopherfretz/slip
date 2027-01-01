@@ -127,6 +127,7 @@ impl<'b> Engine<'_, 'b> {
         // It ends the run after the units before it.
         let mut ended = Ok(());
         for (n, unit) in units.iter().enumerate() {
+            progress::note(|| format!("projection {} of {}", n + 1, units.len()));
             let next = if self.apply(control, unit.deltas.iter()) {
                 match self.edited(None) {
                     Ok(Ok(edited)) => Waiting::Edited(Box::new(edited)),

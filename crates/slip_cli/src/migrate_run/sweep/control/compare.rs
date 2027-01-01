@@ -262,6 +262,10 @@ fn why_stopped(stop: protocol::Stop, forward: &str) -> &'static str {
         (Stop::BudgetExhausted, _) => {
             "the judgments that `--judge-rounds` allows are used up; with more the search goes on"
         }
+        (Stop::ReadersWorse, _) => {
+            "a round of steps made readers worse; the search ended on the image that more \
+             readers accept"
+        }
     }
 }
 
@@ -269,7 +273,7 @@ fn why_stopped(stop: protocol::Stop, forward: &str) -> &'static str {
 pub(in super::super::super) fn stopped(ladders: Option<&Value>) -> Vec<(String, Value)> {
     let control = ladders.and_then(|l| l.get("judged_control"));
     let field = |key: &str| Some((key.to_owned(), control?.get(key)?.clone()));
-    [conflicts::WHY, WITHOUT].into_iter().filter_map(field).collect()
+    [conflicts::WHY, WITHOUT, conflicts::worse::GOT_WORSE].into_iter().filter_map(field).collect()
 }
 
 impl Measured {

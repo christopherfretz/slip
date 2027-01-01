@@ -123,6 +123,11 @@ impl protocol::Driver for Engine<'_, '_> {
         self.refuted_texts(&trial.evidence, batch)
     }
 
+    /// With `--back-out` the search has to find the units at fault: what they name stays.
+    fn ends_when_worse(&self) -> bool {
+        !self.basis.args.back_out
+    }
+
     fn gate(&self, answer: &protocol::Judgment<Measured>) -> bool {
         answer.evidence.publishes
     }
@@ -346,6 +351,11 @@ pub(super) fn run(
         front_end,
         ..
     } = engine;
+    let worse =
+        searched.as_ref().ok().and_then(|result| conflicts::worse::Round::last(result, &steps));
+    if let Some(round) = &worse {
+        slip_exec::progress::note(|| round.note());
+    }
     if let Ok(result) = &searched {
         conflicts::lost(&mut tried, &turned, &steps, &result.generations);
         p.read_holds(basis.round, result, &movers);
@@ -459,6 +469,7 @@ pub(super) fn run(
                     let in_core = if by_digest { judged.in_core(line)? } else { Vec::new() };
                     judged.for_texts = &in_core;
                     let applied = judged.apply(lines, result.stop)?;
+                    let got_worse = worse.as_ref().map(|round| judged.got_worse(round));
                     if let conflicts::Applied::Refused(list, ..)
                     | conflicts::Applied::Wrong(list, ..) = &applied
                         && !looks_past
@@ -486,7 +497,8 @@ pub(super) fn run(
                             let accepted = |id| equal(id) || texts.contains(&id);
                             held.retain(|id| !accepted(Digest(*id)));
                             let end = (result.stop, result.forward_stop);
-                            let why = m.why_stopped(end, &held);
+                            let mut why = m.why_stopped(end, &held);
+                            why.extend(got_worse);
                             conflicts::say_why(&mut list.0, why.clone());
                             if let Value::Object(fields) = &mut trace {
                                 fields.extend(why);
@@ -502,7 +514,9 @@ pub(super) fn run(
                             let mut held = rejected.clone();
                             held.retain(|id| refused.contains(&Digest(*id)));
                             let end = (result.stop, result.forward_stop);
-                            conflicts::say_why(&mut list.0, m.why_stopped(end, &held));
+                            let mut said = m.why_stopped(end, &held);
+                            said.extend(got_worse);
+                            conflicts::say_why(&mut list.0, said);
                             p.list_alone(list, basis)?;
                             return Err(Failure::Input(why));
                         }

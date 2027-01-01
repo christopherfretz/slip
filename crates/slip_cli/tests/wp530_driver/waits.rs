@@ -9,7 +9,7 @@ use std::{fs, path::Path};
 /// own. As in `migrate_run/reread_definitions.rs`, `u<b>.h` is repaired for `a<b>.cpp`,
 /// and that makes `c<b>.cpp` wrong. So a batch has `good + bad` units, `bad` of them
 /// refuted.
-fn repairs(good: usize, bad: usize) -> Vec<(String, String)> {
+pub(super) fn repairs(good: usize, bad: usize) -> Vec<(String, String)> {
     let ambiguous = "#include \"common.h\"\nnamespace other { namespace acme { int q(); } }\n\
                      using namespace other;\n";
     let lines =
@@ -47,17 +47,17 @@ fn repairs(good: usize, bad: usize) -> Vec<(String, String)> {
 /// The step in which the pool reads the definition sets.
 const READ: &str = "definition sets, re-read";
 
-struct Ran {
-    ended: Ended,
+pub(super) struct Ran {
+    pub ended: Ended,
     /// The names of the run's steps, without their numbers.
-    steps: Vec<String>,
+    pub steps: Vec<String>,
     /// How many images each reading of the definition sets was for.
     readings: Vec<usize>,
     /// The units that waited, each with the size of its batch.
     waited: Vec<(usize, usize)>,
 }
 
-fn run(root: &Path, held: &str, more: &[&str]) -> Ran {
+pub(super) fn run(root: &Path, held: &str, more: &[&str]) -> Ran {
     let (ended, stderr) = run_driven(root, ("WP1048_HELD", held), more);
     let read = |name: &str| fs::read_to_string(root.join("out/rounds").join(name)).unwrap();
     let times = json::parse(read("run-times.json").as_bytes()).unwrap();
@@ -101,30 +101,24 @@ fn trials(root: &Path) -> Vec<[usize; 2]> {
 pub(super) fn check() {
     // With `--back-out` the report has the trials of the last search only, where what the
     // refuted units name stays.
-    for (good, bad, more, searched) in [
-        (1, 1, &[][..], [[2, 1], [1, 0]].as_slice()),
-        (2, 2, &[], &[[4, 2], [2, 0]]),
-        (7, 1, &[], &[[8, 1], [7, 0]]),
-        (2, 2, &["--back-out"], &[[2, 0]]),
-    ] {
+    // Without the option the search ends at the refuted batch (WP-1110, `worse.rs`).
+    for (good, bad, searched) in [(1, 1, [1, 0]), (2, 2, [2, 0]), (7, 1, [7, 0])] {
         let batch = good + bad;
-        let tag = format!("{batch} units, {bad} refuted, {more:?}");
+        let tag = format!("{batch} units, {bad} refuted");
         let root = program("wp1048-waits", &repairs(good, bad));
         let [held, open] = ["keep", "lose"].map(|how| {
-            let ran = run(&root, how, more);
-            assert_eq!(trials(&root), searched, "{tag} {how}");
+            let ran = run(&root, how, &["--back-out"]);
+            assert_eq!(trials(&root), [searched], "{tag} {how}");
             ran
         });
-        // One is a list and one is a patch, so that no comparison is of nothing.
+        // There is a patch, so that no comparison is of nothing.
         let [_, patch, _, list, ..] = &held.ended.files;
-        let published = !more.is_empty();
-        assert_eq!((patch.is_some(), list.is_some()), (published, !published), "{tag}");
-        assert_eq!(held.ended.code, Some(i32::from(!published)), "{tag}");
+        assert!(patch.is_some() && list.is_none(), "{tag}: {list:?}");
+        assert_eq!(held.ended.code, Some(0), "{tag}");
         assert!(open.ended == held.ended, "{tag}: {:#?}\n{:#?}", held.ended, open.ended);
 
-        // No unit waits for an answer that is held. The first image asks, and with
-        // `--back-out` that of the next plan.
-        assert_eq!((held.waited, held.readings), (vec![], vec![1; 1 + more.len()]), "{tag}");
+        // No unit waits for an answer that is held. The first image of each plan asks.
+        assert_eq!((held.waited, held.readings), (vec![], vec![1, 1]), "{tag}");
         // Else all of them wait, for one run of the pool.
         let all: Vec<_> = (0..batch).map(|n| (n, batch)).collect();
         assert_eq!(open.waited, all, "{tag}");
