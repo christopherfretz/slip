@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 03:03:40 -0500
+Subject: [PATCH 6/7] The purge and inlining modes are named through their
+ enumerations
+
+---
+ src/clang/lib/Frontend/CompilerInvocation.cpp | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/clang/lib/Frontend/CompilerInvocation.cpp b/src/clang/lib/Frontend/CompilerInvocation.cpp
+index 6dbf509..184abdd 100644
+--- a/src/clang/lib/Frontend/CompilerInvocation.cpp
++++ b/src/clang/lib/Frontend/CompilerInvocation.cpp
+@@ -999,7 +999,7 @@ static void GenerateAnalyzerArgs(const AnalyzerOptions &Opts,
+   if (Opts.AnalysisPurgeOpt != PurgeStmt) {
+     switch (Opts.AnalysisPurgeOpt) {
+ #define ANALYSIS_PURGE(NAME, CMDFLAG, DESC)                                    \
+-  case NAME:                                                                   \
++  case AnalysisPurgeMode::NAME:                                                \
+     GenerateArg(Consumer, OPT_analyzer_purge, CMDFLAG);                        \
+     break;
+ #include "clang/StaticAnalyzer/Core/Analyses.def"
+@@ -1011,7 +1011,7 @@ static void GenerateAnalyzerArgs(const AnalyzerOptions &Opts,
+   if (Opts.InliningMode != NoRedundancy) {
+     switch (Opts.InliningMode) {
+ #define ANALYSIS_INLINING_MODE(NAME, CMDFLAG, DESC)                            \
+-  case NAME:                                                                   \
++  case AnalysisInliningMode::NAME:                                             \
+     GenerateArg(Consumer, OPT_analyzer_inlining_mode, CMDFLAG);                \
+     break;
+ #include "clang/StaticAnalyzer/Core/Analyses.def"
+@@ -1098,7 +1098,7 @@ static bool ParseAnalyzerArgs(AnalyzerOptions &Opts, ArgList &Args,
+     StringRef Name = A->getValue();
+     AnalysisPurgeMode Value = llvm::StringSwitch<AnalysisPurgeMode>(Name)
+ #define ANALYSIS_PURGE(NAME, CMDFLAG, DESC) \
+-      .Case(CMDFLAG, NAME)
++      .Case(CMDFLAG, AnalysisPurgeMode::NAME)
+ #include "clang/StaticAnalyzer/Core/Analyses.def"
+       .Default(NumPurgeModes);
+     if (Value == NumPurgeModes) {
+@@ -1113,7 +1113,7 @@ static bool ParseAnalyzerArgs(AnalyzerOptions &Opts, ArgList &Args,
+     StringRef Name = A->getValue();
+     AnalysisInliningMode Value = llvm::StringSwitch<AnalysisInliningMode>(Name)
+ #define ANALYSIS_INLINING_MODE(NAME, CMDFLAG, DESC) \
+-      .Case(CMDFLAG, NAME)
++      .Case(CMDFLAG, AnalysisInliningMode::NAME)
+ #include "clang/StaticAnalyzer/Core/Analyses.def"
+       .Default(NumInliningModes);
+     if (Value == NumInliningModes) {

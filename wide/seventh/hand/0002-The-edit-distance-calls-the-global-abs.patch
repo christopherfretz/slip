@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 02:30:13 -0500
+Subject: [PATCH 2/5] The edit distance calls the global abs
+
+---
+ src/clang/lib/AST/CommentSema.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/clang/lib/AST/CommentSema.cpp b/src/clang/lib/AST/CommentSema.cpp
+index bc01baa..2844938 100644
+--- a/src/clang/lib/AST/CommentSema.cpp
++++ b/src/clang/lib/AST/CommentSema.cpp
+@@ -1015,7 +1015,7 @@ void SimpleTypoCorrector::addDecl(const NamedDecl *ND) {
+     return;
+ 
+   StringRef Name = II->getName();
+-  unsigned MinPossibleEditDistance = abs((int)Name.size() - (int)Typo.size());
++  unsigned MinPossibleEditDistance = ::abs((int)Name.size() - (int)Typo.size());
+   if (MinPossibleEditDistance > 0 &&
+       Typo.size() / MinPossibleEditDistance < 3)
+     return;

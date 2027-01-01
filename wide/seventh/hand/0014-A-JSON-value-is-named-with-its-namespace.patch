@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 10:55:28 -0500
+Subject: [PATCH 14/15] A JSON value is named with its namespace
+
+---
+ src/clang/tools/clang-scan-deps/ClangScanDeps.cpp | 4 ++--
+ src/clang/tools/libclang/CXExtractAPI.cpp         | 2 +-
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/clang/tools/clang-scan-deps/ClangScanDeps.cpp b/src/clang/tools/clang-scan-deps/ClangScanDeps.cpp
+index 41916b1..d9ab7a5 100644
+--- a/src/clang/tools/clang-scan-deps/ClangScanDeps.cpp
++++ b/src/clang/tools/clang-scan-deps/ClangScanDeps.cpp
+@@ -501,7 +501,7 @@ public:
+         {"translation-units", std::move(TUs)},
+     };
+ 
+-    OS << llvm::formatv("{0:2}\n", Value(std::move(Output)));
++    OS << llvm::formatv("{0:2}\n", llvm::json::Value(std::move(Output)));
+   }
+ 
+ private:
+@@ -629,7 +629,7 @@ public:
+     Object Output{
+         {"version", 1}, {"revision", 0}, {"rules", std::move(OutputRules)}};
+ 
+-    OS << llvm::formatv("{0:2}\n", Value(std::move(Output)));
++    OS << llvm::formatv("{0:2}\n", llvm::json::Value(std::move(Output)));
+   }
+ 
+   void addRules(P1689Rule &Rule) {
+diff --git a/src/clang/tools/libclang/CXExtractAPI.cpp b/src/clang/tools/libclang/CXExtractAPI.cpp
+index c35558e..79d5e1c 100644
+--- a/src/clang/tools/libclang/CXExtractAPI.cpp
++++ b/src/clang/tools/libclang/CXExtractAPI.cpp
+@@ -100,7 +100,7 @@ static void WalkupFromMostDerivedType(LibClangExtractAPIVisitor &Visitor,
+ static CXString GenerateCXStringFromSymbolGraphData(llvm::json::Object Obj) {
+   llvm::SmallString<0> BackingString;
+   llvm::raw_svector_ostream OS(BackingString);
+-  OS << llvm::formatv("{0}", Value(std::move(Obj)));
++  OS << llvm::formatv("{0}", llvm::json::Value(std::move(Obj)));
+   return cxstring::createDup(BackingString.str());
+ }
+ 
+-- 
+2.47.3
+
