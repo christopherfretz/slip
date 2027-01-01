@@ -30,6 +30,17 @@ int neu::Node::print() const { return 1; }
 const LIBRARY_H: &str = "#pragma once
 namespace neu { struct Node { int print() const; }; class Graph { Node n; }; }
 ";
+/// The program with a function in the place of the classes.
+const PRINT: [(&str, &str); 2] = [
+    ("res.h", "#pragma once\nnamespace legacy { int print(int); }\n"),
+    (
+        "m.cpp",
+        "#include \"res.h\"
+int legacy::print(int) { return 0; }
+int main() { return legacy::print(1); }
+",
+    ),
+];
 const RENAME: &str = "rename legacy::Node Node_legacy class";
 
 struct Ran {
@@ -220,16 +231,13 @@ fn limit_wp1129_a_class_that_no_unit_of_the_database_declares_is_not_seen() {
 /// Program 5. Control: overloads are two functions after the move too.
 #[test]
 fn wp1129_an_overload_of_the_destination_is_no_clash() {
-    let res = "#pragma once\nnamespace legacy { int print(int); }\n";
-    let main = "#include \"res.h\"\nint legacy::print(int) { return 0; }\n\
-                int main() { return legacy::print(1); }\n";
     let units = [("over.cc", "namespace neu { int print(long) { return 1; } }\n")];
-    let ran = run("overload", &units, &[("res.h", res), ("m.cpp", main)], "");
+    let ran = run("overload", &units, &PRINT, "");
     ran.published("namespace neu { int print(int); }");
     ran.same_program(&["m.cpp", "over.cc"]);
     // The same function is one.
     let units = [("over.cc", "namespace neu { int print(int) { return 1; } }\n")];
-    let ran = run("no-overload", &units, &[("res.h", res), ("m.cpp", main)], "");
+    let ran = run("no-overload", &units, &PRINT, "");
     let list = ran.list();
     assert_eq!(items(&list).iter().map(|i| what(i)[1]).collect::<Vec<_>>(), ["ownership_merge"]);
 }
@@ -241,6 +249,16 @@ fn wp1129_a_class_of_an_unnamed_namespace_is_no_clash() {
     let ran = run("unnamed", &units, &[], "");
     ran.published(MOVED);
     ran.same_program(&["m.cpp", "unnamed.cc"]);
+}
+
+/// Control: a function with internal linkage is another one in every unit, and its key alone
+/// does not tell that.
+#[test]
+fn wp1129_a_function_with_internal_linkage_is_no_clash() {
+    let text = "namespace neu { static int print(int) { return 1; } int other = print(1); }\n";
+    let ran = run("static", &[("static.cc", text)], &PRINT, "");
+    ran.published("namespace neu { int print(int); }");
+    ran.same_program(&["m.cpp", "static.cc"]);
 }
 
 /// Program 7. What a unit that does not parse declares is not known. It is an item of its own and
