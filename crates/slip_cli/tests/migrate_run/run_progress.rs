@@ -64,14 +64,20 @@ pub(super) fn aloud<T>(run: impl FnOnce() -> T) -> T {
 }
 
 /// A run, and the files that it leaves beside its result.
-struct Ran {
-    code: i32,
-    err: String,
-    log: String,
+pub(super) struct Ran {
+    pub(super) code: i32,
+    pub(super) err: String,
+    pub(super) log: String,
     times: Value,
 }
 
-fn run(root: &Path, main: &str, steps: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
+pub(super) fn run(
+    root: &Path,
+    main: &str,
+    steps: &str,
+    files: &[(&str, &str)],
+    more: &[&str],
+) -> Ran {
     let rounds = root.join("rounds").display().to_string();
     let engine =
         ["--judged-control", "--outcome-digest", "only", "--rounds-dir", &rounds, "-j", "2"];
@@ -189,7 +195,7 @@ fn wp1009_every_step_says_its_start_and_its_end() {
 }
 
 /// What a run gives, without the times in its summary.
-fn results(root: &Path) -> Vec<(String, Vec<u8>)> {
+pub(super) fn results(root: &Path) -> Vec<(String, Vec<u8>)> {
     let files = [
         "stdout",
         "exit",
