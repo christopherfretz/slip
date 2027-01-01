@@ -24,6 +24,9 @@ pub(super) struct Measured {
     pub misnamed: BTreeSet<Site>,
     /// Those that only a reader without a verdict leaves open ([`gate::Judged::unheard`]).
     pub unheard: BTreeSet<Site>,
+    /// The places whose name finds another entity in each reader of the set, where the digest
+    /// of all of them is equal and no other reader names the place (WP-1128).
+    pub settled: BTreeMap<Site, BTreeSet<Digest>>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
@@ -288,6 +291,7 @@ impl Measured {
             failures: BTreeSet::new(),
             misnamed: BTreeSet::new(),
             unheard: BTreeSet::new(),
+            settled: BTreeMap::new(),
             units: BTreeMap::new(),
             around: BTreeMap::new(),
             errors: BTreeMap::new(),
@@ -310,6 +314,12 @@ impl Measured {
             reach: slip_verify::run::EditReach::default(),
             front_end: front_end::Said::default(),
         }
+    }
+
+    /// Whether the image is refused for nothing but readers of settled names (WP-1128).
+    pub(super) fn only_settled(&self) -> bool {
+        let settles = |id: &Digest| self.settled.values().any(|readers| readers.contains(id));
+        self.but_for.as_ref().is_some_and(|readers| readers.iter().all(settles))
     }
 
     /// One step for the readers that asked for another spelling of its site.
@@ -466,6 +476,19 @@ fn unread(
     judge_sites::unread(unkeyed, choices, &open)
 }
 
+/// Those of `places`, each with the readers that the digest settles it for, at which no
+/// other reader asks for another spelling.
+fn settled(
+    mut places: BTreeMap<Site, BTreeSet<Digest>>,
+    requests: &Requests,
+) -> BTreeMap<Site, BTreeSet<Digest>> {
+    places.retain(|at, readers| {
+        let mut asked = requests.get(at).into_iter().flat_map(BTreeMap::keys);
+        asked.all(|&id| readers.contains(&Digest(id)))
+    });
+    places
+}
+
 impl Engine<'_, '_> {
     /// Judge the image with every reader, or with the one that is retried.
     pub(super) fn evaluate(
@@ -548,7 +571,9 @@ impl Engine<'_, '_> {
         let unverified = unverified
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
+        let settled = settled(std::mem::take(&mut judged.settled), &requests);
         let evidence = Measured {
+            settled,
             but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
             by_rows,
             overruled: readers.iter().filter(|(_, r)| r.overruled).map(|(&id, _)| id).collect(),

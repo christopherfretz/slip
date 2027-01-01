@@ -140,6 +140,14 @@ impl Judged<'_> {
         Ok((out, by_rule))
     }
 
+    /// Whether the digest accepts every refused reader of the image, and nothing else holds
+    /// the image back.
+    pub fn end_accepts(&self) -> Result<bool> {
+        let (over, by_rule) = self.overruled(true)?;
+        let texts = by_rule.readers();
+        Ok(self.refused().iter().all(|id| over.is(*id) || texts.contains(id)))
+    }
+
     /// The refused readers that are accepted for the texts in their digests, with the class
     /// of these (WP-984): without a line, or by `line`. Each by itself, so also in an image
     /// that another reader or something else holds back. With the rows of the records that

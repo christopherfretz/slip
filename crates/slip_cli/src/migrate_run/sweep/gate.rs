@@ -30,6 +30,8 @@ pub(super) struct Judged {
     pub base_readers: BTreeSet<Digest>,
     /// The readers which found another declaration at a refuted slot.
     pub bindings: BTreeMap<Site, BTreeSet<Digest>>,
+    /// The refuted slots that the digest settles, each with the readers that refute it (WP-1128).
+    pub settled: BTreeMap<Site, BTreeSet<Digest>>,
     /// The sites that every reader with a verdict confirms, or that only readers without
     /// one were asked for: nothing refutes them, and nothing confirms them (WP-1072).
     pub unheard: BTreeSet<Site>,
@@ -182,6 +184,7 @@ impl Projection {
             refuted,
             base_readers,
             bindings,
+            settled,
             unheard,
             undo,
             stop: None,

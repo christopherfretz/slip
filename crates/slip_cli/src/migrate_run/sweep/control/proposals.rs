@@ -128,7 +128,7 @@ impl Engine<'_, '_> {
         m.frame.restore(self.p);
         let ladders = &self.p.ladders;
         let mut wanted = Vec::new();
-        for at in &refuted(m) {
+        for at in self.asking(&refuted(m)) {
             let Some(l) = ladders.sites.get(at) else { continue };
             // One half of an atomic group never steps alone.
             if l.is_kept() || l.unit.is_some() || ladders.dropped.contains_key(at) {
@@ -161,7 +161,7 @@ impl Engine<'_, '_> {
             (!bound).then_some(l)
         };
         let mut out = Vec::new();
-        for at in &refuted {
+        for at in refuted.iter().filter(|at| !self.withheld.contains(at)) {
             let Some(second) = companion(table, at).filter(|at| !refuted.contains(at)) else {
                 continue;
             };
@@ -198,7 +198,8 @@ impl Engine<'_, '_> {
             if ladders.sites.get(at).is_none_or(|l| l.chosen() != new || l.unit.is_some()) {
                 continue;
             }
-            let asked = m.requests.values().filter_map(|readers| readers.get(&reader.0));
+            let asked = self.asking(m.requests.keys()).map(|at| &m.requests[at]);
+            let asked = asked.filter_map(|readers| readers.get(&reader.0));
             let rows: protocol::Readers = asked.flatten().copied().collect();
             let Some(lo) = start_of_directive(table, name) else { continue };
             let old = self.p.survey.directives.get(&(name.path.clone(), lo));
@@ -232,6 +233,44 @@ impl Engine<'_, '_> {
             units.push(Unit { deltas: BTreeSet::from([delta]), requesters, ..Unit::default() });
         }
         units
+    }
+
+    /// Those of `places` that the search may write another spelling at.
+    pub(super) fn asking<'s>(
+        &self,
+        places: impl IntoIterator<Item = &'s Site>,
+    ) -> impl Iterator<Item = &'s Site> {
+        places.into_iter().filter(|at| !self.withheld.contains(*at))
+    }
+
+    /// WP-1128: the next units where a name can be settled by the digest. The search ends on
+    /// an image that is refused for the readers of such names alone, if its end accepts it.
+    /// In another image these names keep their text while the other places step. If nothing
+    /// else steps and the end does not accept the image, they step as any refuted name.
+    pub(super) fn next_or_end(
+        &mut self,
+        c: &Control,
+        ledger: &protocol::Ledger,
+    ) -> Result<Vec<Unit>> {
+        let m = &c.judgment.evidence;
+        self.withheld.clear();
+        self.ends_accepted = false;
+        if !m.settled.is_empty() {
+            let accepts = self.end_accepts(c)?;
+            if !(accepts && m.only_settled()) {
+                self.withheld = m.settled.keys().cloned().collect();
+                let units = self.next_units(m, ledger)?;
+                if !units.is_empty() {
+                    return Ok(units);
+                }
+            }
+            if accepts {
+                self.ends_accepted = true;
+                return Ok(Vec::new());
+            }
+            self.withheld.clear();
+        }
+        self.next_units(m, ledger)
     }
 
     /// The texts of the front end come first (`front_end`).
