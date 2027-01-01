@@ -120,13 +120,16 @@ pub(super) fn unplaced(rows: &Undecided) -> Vec<JudgedRow> {
     rows.differing.iter().filter(|row| row.class == RowClass::Unknown).cloned().collect()
 }
 
+/// The name of a row, why it has no place, its kind and its key.
+type RowOrder<'a> = (&'a str, &'a str, &'static str, Digest);
+
 /// The rows without a known place in the readers of one image that the outcome digest
 /// accepts (`spec/landed/migrate/WP-1104.md`). The compiled comparison releases none.
 #[derive(Debug, Default)]
 pub(super) struct Unplaced<'a> {
     readers: usize,
     /// Each row once, with the main files of its readers.
-    rows: BTreeMap<(&'a str, &'a str, &'static str, Digest), (&'a JudgedRow, Vec<String>)>,
+    rows: BTreeMap<RowOrder<'a>, (&'a JudgedRow, Vec<String>)>,
 }
 
 impl<'a> Unplaced<'a> {

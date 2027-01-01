@@ -84,7 +84,7 @@ impl Form {
     }
 
     /// Nothing is published, and the digest is what refuses the reader.
-    fn refused_by_the_digest(&self, ended: &Ended) {
+    fn refused_by_the_digest(ended: &Ended) {
         let Ended { code, out, ran, conflicts } = ended;
         assert_eq!((*code, &*ran.patch), (1, ""), "{}: {out}", ran.at);
         let items = rows(conflicts.as_ref().unwrap(), "items");
@@ -104,7 +104,7 @@ impl Form {
                 let ended = self.run(right, &compiler, standard, &ONLY);
                 self.published(&ended, &compiler, standard);
                 let ended = self.run(wrong, &compiler, standard, &ONLY);
-                self.refused_by_the_digest(&ended);
+                Self::refused_by_the_digest(&ended);
             }
         }
     }
