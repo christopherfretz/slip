@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 08:23:53 -0500
+Subject: [PATCH 08/10] The names of the matcher macros are each on one line
+
+---
+ .../clang/ASTMatchers/ASTMatchersMacros.h     | 22 +++++++++----------
+ 1 file changed, 10 insertions(+), 12 deletions(-)
+
+diff --git a/src/clang/include/clang/ASTMatchers/ASTMatchersMacros.h b/src/clang/include/clang/ASTMatchers/ASTMatchersMacros.h
+index 592a389..5966f77 100644
+--- a/src/clang/include/clang/ASTMatchers/ASTMatchersMacros.h
++++ b/src/clang/include/clang/ASTMatchers/ASTMatchersMacros.h
+@@ -296,8 +296,8 @@
+       internal::matcher_##DefineMatcher##OverloadId##Matcher, ReturnTypesF,    \
+       ParamType> (&DefineMatcher##_Type##OverloadId)(ParamType const &Param);  \
+   template <typename NodeType, typename ParamT>                                \
+-  bool internal::                                                              \
+-      matcher_##DefineMatcher##OverloadId##Matcher<NodeType, ParamT>::matches( \
++  bool                                                                         \
++      internal::matcher_##DefineMatcher##OverloadId##Matcher<NodeType, ParamT>::matches( \
+           const NodeType &Node,                                                \
+           ::clang::ast_matchers::internal::ASTMatchFinder *Finder,             \
+           ::clang::ast_matchers::internal::BoundNodesTreeBuilder *Builder)     \
+@@ -351,8 +351,7 @@
+       ParamType1 const &Param1, ParamType2 const &Param2);                     \
+   template <typename NodeType, typename ParamT1, typename ParamT2>             \
+   bool internal::matcher_##DefineMatcher##OverloadId##Matcher<                 \
+-      NodeType, ParamT1, ParamT2>::                                            \
+-      matches(const NodeType &Node,                                            \
++      NodeType, ParamT1, ParamT2>::matches(const NodeType &Node,               \
+               ::clang::ast_matchers::internal::ASTMatchFinder *Finder,         \
+               ::clang::ast_matchers::internal::BoundNodesTreeBuilder *Builder) \
+           const
+@@ -367,8 +366,8 @@
+     static QualType (T::*value())() const { return &T::FunctionName; }         \
+   };                                                                           \
+   }                                                                            \
+-  extern const ::clang::ast_matchers::internal::                               \
+-      TypeTraversePolymorphicMatcher<                                          \
++  extern const                                                                 \
++      ::clang::ast_matchers::internal::TypeTraversePolymorphicMatcher<         \
+           QualType,                                                            \
+           ::clang::ast_matchers::internal::TypeMatcher##MatcherName##Getter,   \
+           ::clang::ast_matchers::internal::TypeTraverseMatcher,                \
+@@ -407,11 +406,10 @@
+     static TypeLoc (T::*value())() const { return &T::FunctionName##Loc; }     \
+   };                                                                           \
+   }                                                                            \
+-  extern const ::clang::ast_matchers::internal::                               \
+-      TypeTraversePolymorphicMatcher<                                          \
++  extern const                                                                 \
++      ::clang::ast_matchers::internal::TypeTraversePolymorphicMatcher<         \
+           TypeLoc,                                                             \
+-          ::clang::ast_matchers::internal::                                    \
+-              TypeLocMatcher##MatcherName##Getter,                             \
++          ::clang::ast_matchers::internal::TypeLocMatcher##MatcherName##Getter, \
+           ::clang::ast_matchers::internal::TypeLocTraverseMatcher,             \
+           ReturnTypesF>::Func MatcherName##Loc;                                \
+   AST_TYPE_TRAVERSE_MATCHER_DECL(MatcherName, FunctionName##Type, ReturnTypesF)
+@@ -550,8 +548,8 @@
+       std::shared_ptr<llvm::Regex>> (&DefineMatcher##_Type##OverloadId)(       \
+       llvm::StringRef Param);                                                  \
+   template <typename NodeType, typename ParamT>                                \
+-  bool internal::                                                              \
+-      matcher_##DefineMatcher##OverloadId##Matcher<NodeType, ParamT>::matches( \
++  bool                                                                         \
++      internal::matcher_##DefineMatcher##OverloadId##Matcher<NodeType, ParamT>::matches( \
+           const NodeType &Node,                                                \
+           ::clang::ast_matchers::internal::ASTMatchFinder *Finder,             \
+           ::clang::ast_matchers::internal::BoundNodesTreeBuilder *Builder)     \
+-- 
+2.47.3
+

@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Fri, 1 Jan 2027 08:23:53 -0500
+Subject: [PATCH 09/10] The edit distance of a name lookup calls the global abs
+
+---
+ src/clang/lib/Sema/SemaLookup.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/clang/lib/Sema/SemaLookup.cpp b/src/clang/lib/Sema/SemaLookup.cpp
+index 59fb781..3b080b9 100644
+--- a/src/clang/lib/Sema/SemaLookup.cpp
++++ b/src/clang/lib/Sema/SemaLookup.cpp
+@@ -4526,7 +4526,7 @@ void TypoCorrectionConsumer::addName(StringRef Name, NamedDecl *ND,
+   // Use a simple length-based heuristic to determine the minimum possible
+   // edit distance. If the minimum isn't good enough, bail out early.
+   StringRef TypoStr = Typo->getName();
+-  unsigned MinED = abs((int)Name.size() - (int)TypoStr.size());
++  unsigned MinED = ::abs((int)Name.size() - (int)TypoStr.size());
+   if (MinED && TypoStr.size() / MinED < 3)
+     return;
+ 
+-- 
+2.47.3
+
