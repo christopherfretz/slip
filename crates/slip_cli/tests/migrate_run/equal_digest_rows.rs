@@ -145,16 +145,24 @@ fn wp1127_a_clash_lists_no_row_of_an_accepted_reader() {
     }
 }
 
-/// §1, the digest does not speak for the reader: `--hold-unseen-rows` keeps each row.
+/// §1, the digest does not speak for the reader: `--hold-unseen-rows` keeps each row, also
+/// beside a clash.
 #[test]
 fn wp1127_a_held_row_is_listed() {
+    const ROWS: [[&str; 2]; 2] = [["proof", "Removed"], ["proof", "Added"]];
     let main = format!("{PART}{MAIN}");
-    let files = [("m.cpp", &*main), ("dep/part.h", PART_DEP)];
+    let alone = [("m.cpp", &*main), ("dep/part.h", PART_DEP)];
+    let cases = [
+        ("held", alone.to_vec(), ROWS.to_vec()),
+        ("held-clash", with_clash(&alone), [&ROWS[..], &[MERGE]].concat()),
+    ];
     for standard in STANDARDS {
-        let ran = run("held", ("1", standard), "", &files, &["--hold-unseen-rows"]);
-        let (list, text) = ran.refused(1);
-        assert_eq!(kinds(&list), [["proof", "Removed"], ["proof", "Added"]], "{text}");
-        ran.not_listed(0, 0);
+        for (name, files, wanted) in &cases {
+            let ran = run(name, ("1", standard), "", files, &["--hold-unseen-rows"]);
+            let (list, text) = ran.refused(1);
+            assert_eq!(kinds(&list), *wanted, "{text}");
+            ran.not_listed(0, 0);
+        }
     }
 }
 
