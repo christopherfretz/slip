@@ -1,7 +1,9 @@
 # KD4 — a using-directive statement that is added in a block makes the outcome digest another one
 
 A request from Slip to Kiln. **Not sent yet.** Found by WP-1076 at Slip's pin `546ef857e`, through
-`slip migrate run --judged-control --outcome-digest only`, gnu++23.
+`slip migrate run --judged-control --outcome-digest only`, gnu++23. **Still `different` at pin `b8bfcb5d3db7`**
+(2027-01-01, the program below with the plan changed for the run so that it writes the pair): the one item is
+`digest_different` for `main()`, one live row not equal, and the one record is `Changed` for `main()`.
 
 ## The program
 
