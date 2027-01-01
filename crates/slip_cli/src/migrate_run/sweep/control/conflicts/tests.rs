@@ -1491,11 +1491,6 @@ fn wp1127_the_rows_of_an_equal_digest_go_only_where_something_else_is_listed() {
             evidence: json_obj(vec![("why", Value::Str("missing".into()))]),
         });
     }
-    fn of_spelling(m: &mut Measured) {
-        let place = Some(Place::At(b"/src/t.h".to_vec(), 7));
-        m.rows.add(READER, OTHER, "diagnostic", Value::Null);
-        m.rows.place(OTHER, RowId { reader: READER, kind: ("diagnostic", None), place });
-    }
     let listed = |digest_judges, change: Change<'_>| {
         let made = |of: &mut Refused| {
             of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
@@ -1537,9 +1532,77 @@ fn wp1127_the_rows_of_an_equal_digest_go_only_where_something_else_is_listed() {
     // The digest does not speak for a reader against which verify has more.
     let more: Change<'_> = &|of| (of.by_rows, of.more_of) = (false, of_merge);
     assert_eq!(listed(true, more), says("Changed ownership", Some(0)));
+    let unlisted: Change<'_> = &|of| (of.more, of.more_of) = (1, of_merge);
+    assert_eq!(listed(true, unlisted), says("Changed ownership", Some(0)));
 }
 
 type Change<'a> = &'a dyn Fn(&mut Refused);
+
+/// An error in the image of the reader, which is a row that no digest overrules.
+fn of_spelling(m: &mut Measured) {
+    let place = Some(Place::At(b"/src/t.h".to_vec(), 7));
+    m.rows.add(READER, OTHER, "diagnostic", Value::Null);
+    m.rows.place(OTHER, RowId { reader: READER, kind: ("diagnostic", None), place });
+}
+
+/// `spec/landed/migrate/WP-1127.md` §1, §3. Two readers have one row, and the digest of both
+/// is equal. It speaks for the first, which an error bars, so the row of that one is not
+/// listed. It does not speak for the second, against which verify has more, so the row is an
+/// item all the same, and a line for it is not stale. Without the second reader it is.
+#[test]
+fn wp1127_a_line_for_a_row_that_another_reader_still_has_is_not_stale() {
+    const SECOND: Digest = Digest([0x21; 32]);
+    fn with_second(m: &mut Measured) {
+        of_spelling(m);
+        let (finding, image) = (open_finding(FindingKind::Changed, 2, 3), no_edits());
+        let row = rows::finding(&finding, &image);
+        m.rows.add(SECOND, row, "unverified", Value::Null);
+        m.rows.place(row, RowId::finding(SECOND, "unverified", &finding, &image));
+        m.rows.describe(SECOND, row, About::finding(0, &finding, &image));
+        m.verdict.unaccepted.insert(SECOND);
+        m.verdict.over.extend(
+            second::tests::over(SECOND, UnitVerdict::Equal, None).map(|over| (SECOND, over)),
+        );
+    }
+    let judged = |more_of: fn(&mut Measured), readers: &[Digest], line: Option<&WaiverStep>| {
+        let made = |of: &mut Refused| {
+            of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
+            of.over = second::tests::over(READER, UnitVerdict::Equal, None);
+            of.more_of = more_of;
+        };
+        with_refused(made, |judged, stop| {
+            let (refused, root) = (readers.iter().copied().collect(), Root::default());
+            let judged =
+                Judged { refused, root, digest_judges: true, spaces: OnceCell::new(), ..*judged };
+            let causes = judged.causes(&[], judged.overruled(true).unwrap()).unwrap();
+            let under = causes.under_equal.json();
+            assert_eq!(under.get("readers").and_then(Value::as_u64), Some(1));
+            let said = match judged.apply((line.map_or(&[], std::slice::from_ref), None), stop) {
+                Ok(Applied::Wrong(_, why, _)) => why,
+                Ok(Applied::Refused(..)) => String::new(),
+                other => panic!("another end: {:?}", other.map(|_| ())),
+            };
+            (causes.under_equal.ids, causes.items, said)
+        })
+    };
+    let (ids, items, _) = judged(with_second, &[READER, SECOND], None);
+    let item = items.iter().find(|item| item.row.kind == "Changed").expect("the row is an item");
+    assert_eq!(item.readers, BTreeSet::from([SECOND]));
+    // One row of both: the id is the same.
+    assert_eq!(ids, BTreeSet::from([item.id.clone()]));
+    let line = WaiverStep {
+        line: 1,
+        differs: false,
+        id: item.id.clone(),
+        evidence: item.evidence(),
+        reason: "looked at".into(),
+    };
+    let (.., said) = judged(with_second, &[READER, SECOND], Some(&line));
+    assert!(said.contains("not waivable: a row of the item differs"), "{said}");
+    let (ids, items, said) = judged(of_spelling, &[READER], Some(&line));
+    assert!(ids.contains(&line.id) && items.iter().all(|item| item.id != line.id));
+    assert!(said.contains("stale: the outcome digest of each reader of the row"), "{said}");
+}
 
 fn text_row(components: Components) -> Arc<OutcomeRow> {
     Arc::new(OutcomeRow {
