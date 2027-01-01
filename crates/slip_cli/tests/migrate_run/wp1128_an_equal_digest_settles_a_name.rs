@@ -71,6 +71,15 @@ impl Ended {
         all.map(|by| (main(by), rows(by, "rows").iter().filter_map(of).collect())).collect()
     }
 
+    /// How many readers each judge decides, in the summary and in the list.
+    fn counts(&self) -> [Vec<Option<u64>>; 2] {
+        let list = json::parse(file(&self.root, "conflicts.json").as_bytes()).unwrap();
+        let of = ["by_records", "by_digest", "by_digest_over_records"];
+        let of = of.map(|by| format!("decided_{by}")).into_iter().chain(["not_decided".into()]);
+        let of: Vec<_> = of.collect();
+        [&self.summary, &list].map(|from| of.iter().map(|by| get_u64(from, by)).collect())
+    }
+
     /// Class, kind and message of each item of the list.
     fn listed(&self) -> Vec<String> {
         let list = json::parse(file(&self.root, "conflicts.json").as_bytes()).unwrap();
@@ -107,6 +116,9 @@ fn refused(tag: &str, main: &str, files: Files<'_>, what: &str, told: &[(&str, &
         assert!(listed.iter().any(|item| item.starts_with(what)), "{tag}: {listed:?}");
         let told: Vec<_> = told.iter().map(|(main, name)| (*main, vec![*name])).collect();
         assert_eq!(ended.told(), told, "{tag}: {out}");
+        let [summary, list] = ended.counts();
+        assert_eq!(summary, list, "{tag}: {out}");
+        assert_eq!(list[2], Some(told.len() as u64), "{tag}: {out}");
     });
 }
 

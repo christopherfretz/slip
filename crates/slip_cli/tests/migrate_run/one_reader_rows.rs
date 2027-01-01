@@ -9,6 +9,7 @@
 //! the two readers have different sets there. A reader that is asked without its row, or by the
 //! row of the other one, gives no answer for its place, and the image is refused for that.
 use super::judged_runs::{JUDGED, Ran, run_to_end};
+use super::unplanned_reader::{apply, value_of};
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -78,15 +79,21 @@ fn wp1090_each_reader_of_one_worker_keeps_its_own_set() {
     }
 }
 
-/// The destination has a `zip` in a read-only header that `main` alone reads, so the set of
-/// `main` at the place is another one after the move. The sets at `zap` differ between the
-/// readers and stay as they are: with the rows of another reader that place is refused too.
-fn refused(main_is_first: bool) {
-    let dep = "#pragma once\nnamespace third { struct Far { int n; }; }\n\
-               namespace acme { inline int zip(third::Far) { return 9; } }\n";
+/// `dep.h` with a `zip` of the destination. `main` alone reads it, and `more.h` with a `zap` that
+/// moves.
+fn beside(zip: &str) -> [String; 2] {
     let more = "#pragma once\n#include \"dep/dep.h\"\n\
                 namespace legacy { inline int zap(third::Far) { return 9; } }\n";
-    let (code, ran) = judged("refused", main_is_first, [dep, more]);
+    let far = "#pragma once\nnamespace third { struct Far { int n; }; }\n";
+    [format!("{far}namespace acme {{ {zip} }}\n"), more.to_owned()]
+}
+
+/// The `zip` of the destination fits the call of `main` better, so the set of `main` at the
+/// place is another one after the move, and so is the function. The sets at `zap` differ between
+/// the readers and stay as they are: with the rows of another reader that place is refused too.
+fn refused(main_is_first: bool) {
+    let [dep, more] = beside("inline int zip(long) { return 9; }");
+    let (code, ran) = judged("refused", main_is_first, [&*dep, &*more]);
     assert_eq!(code, Some(1), "{}", ran.out);
     assert_eq!(ran.patch(), "", "{}", ran.out);
     assert_eq!(get_u64(&ran.summary, "decided_by_records"), Some(1), "{}", ran.out);
@@ -95,12 +102,13 @@ fn refused(main_is_first: bool) {
     let unpublished = get_field(control, "unpublished").unwrap();
     let [reader] = rows(unpublished, "readers") else { panic!("{}", ran.out) };
     assert_eq!(file(reader, "main"), "main.cpp", "{}", ran.out);
-    // The name is bound to another set, which its row says, and the comparison finds the same.
+    // The name is bound to another set, which its row says, and the comparison finds the same in
+    // the template and in its instance.
     let mut causes: Vec<_> =
         rows(reader, "rows").iter().map(|row| get_str(row, "reason").unwrap()).collect();
     // They are in the order of digests that have the files' paths in them.
     causes.sort_unstable();
-    assert_eq!(causes, ["binding", "finding"], "{}", ran.out);
+    assert_eq!(causes, ["binding", "finding", "finding"], "{}", ran.out);
     let places: Vec<_> = rows(unpublished, "slots").iter().map(|s| get_u64(s, "lo")).collect();
     let zip = OWN.find("legacy::zip(v)").map(|lo| lo as u64);
     assert_eq!(places, [zip], "a place that a reader has no answer for: {}", ran.out);
@@ -114,4 +122,27 @@ fn wp1090_the_second_reader_is_refused_by_its_own_row() {
 #[test]
 fn wp1090_the_first_reader_is_refused_by_its_own_row() {
     refused(true);
+}
+
+/// WP-1128: no call takes the `zip` of the destination. The set of `main` is another one, but
+/// each call finds the function that it found. The digest of `main` is equal and settles the
+/// name, and the other reader has nothing to settle. The program keeps its value.
+#[test]
+fn wp1128_a_set_with_one_more_function_that_no_call_takes_is_published() {
+    let [dep, more] = beside("inline int zip(third::Far) { return 9; }");
+    for main_is_first in [false, true] {
+        let (code, ran) = judged("published", main_is_first, [&*dep, &*more]);
+        assert_eq!(code, Some(0), "{}", ran.out);
+        let value = || value_of(&ran.root, "src", &["one.cpp", "main.cpp"], "c++17");
+        assert_eq!(value(), 0);
+        apply(&ran.root);
+        assert_eq!(value(), 0, "{}", ran.patch());
+        let counts = ["decided_by_records", "decided_by_digest_over_records"];
+        let counts = counts.map(|by| get_u64(&ran.summary, by));
+        assert_eq!(counts, [Some(1), Some(1)], "{}", ran.out);
+        let [told] = rows(&ran.summary, "overruled_records") else { panic!("{}", ran.out) };
+        assert_eq!(file(told, "reader"), "main.cpp", "{}", ran.out);
+        let kinds = rows(told, "rows").iter().map(|row| get_str(row, "kind").unwrap());
+        assert!(kinds.into_iter().any(|kind| kind == "denotes_other"), "{}", ran.out);
+    }
 }
