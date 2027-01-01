@@ -2948,3 +2948,26 @@ fn wp1078_splice_keeps_tokens_from_the_first_byte_after_line_splices() {
         assert!(!tokens.splice_keeps_tokens(file, lo, hi, b"):"), "`:`, a splice, `:`");
     });
 }
+
+/// The same where the backslash of the splice is the trigraph `??/` (WP-1095): the front end
+/// is told whether the unit reads trigraphs.
+#[test]
+fn wp1095_splice_keeps_tokens_after_a_line_splice_of_a_trigraph() {
+    let src =
+        "namespace n { int f(); }\nint g(bool c) { return ??/\nn::f() + (c?0:??/\nn::f()); }\n";
+    let src = Source {
+        std: "c++17".to_owned(),
+        args: vec!["-trigraphs".to_owned()],
+        ..Source::new(src, &[])
+    };
+    with_unit(&src, |u| {
+        let tokens = u.p.unit().tokens();
+        let ranges = u.toks.iter().filter_map(|t| file_range_or_why_in(&tokens, t.span).ok());
+        let names = ranges.filter(|r| &u.sm().text(r.file)[r.lo as usize..r.hi as usize] == "n");
+        let [_, first, second] = names.collect::<Vec<_>>()[..] else { panic!("three names `n`") };
+        let keeps = |r: FileRange| tokens.splice_keeps_tokens(r.file, r.lo, r.hi, b"::acme");
+        assert!(keeps(first), "after `return`");
+        assert!(!keeps(second), "`:`, a splice, `::acme`");
+    })
+    .unwrap();
+}
