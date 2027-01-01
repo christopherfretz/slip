@@ -124,6 +124,18 @@ pub(super) fn at(item: &Value) -> (&str, u64, u64) {
     place(get_field(item, "place").unwrap())
 }
 
+/// What an item of the digest has of verify's records: all of it.
+pub(super) fn records(item: &Value) -> &[Value] {
+    records_in(item)
+}
+
+/// The kinds of [`records`], sorted.
+pub(super) fn record_kinds(item: &Value) -> Vec<&str> {
+    let mut kinds: Vec<_> = records(item).iter().map(|r| get_str(r, "kind").unwrap()).collect();
+    kinds.sort_unstable();
+    kinds
+}
+
 pub(super) fn entities(item: &Value) -> Vec<[&str; 3]> {
     let listed = rows(item, "entities").iter();
     listed.map(|e| ["name", "role", "side"].map(|key| get_str(e, key).unwrap())).collect()
@@ -296,10 +308,16 @@ fn wp945_a_row_without_both_entities_is_a_gap() {
         let root = test_root(&format!("wp945-asks-{standard}"));
         let files = [("dep/x.h", dep), ("asks.h", asks)];
         let (list, _) = judged(&root, main, &files, (standard, "1"));
-        let [item, digest] = items(&list) else { panic!("{list:?}") };
+        // What the records find is in the item of the digest (WP-1084).
+        let [digest] = items(&list) else { panic!("{list:?}") };
+        let [record] = records(digest) else { panic!("{list:?}") };
+        assert_eq!((record_kinds(digest), at(record)), (vec!["DerivedChanged"], ("asks.h", 3, 43)));
+        assert_eq!(what(digest)[..2], ["proof", "digest_different"]);
+        let _judge = by_compiler();
+        let (list, _) = judged(&root, main, &files, (standard, "1"));
+        let [item] = items(&list) else { panic!("{list:?}") };
         assert_eq!(what(item), ["proof", "DerivedChanged", "gap", "refused"]);
         assert_eq!(at(item), ("asks.h", 3, 43));
-        assert_eq!(what(digest)[..2], ["proof", "digest_different"]);
         let [asks] = rows(item, "entities") else { panic!("{item:?}") };
         // The plan does not list the template, so nothing says where its instance is.
         assert_eq!(
@@ -401,6 +419,20 @@ fn listed(
     (list, fs::read_to_string(rounds.join("conflicts.txt")).unwrap())
 }
 
+/// The same where the digest does not judge, so that what the records find is an item. Where it
+/// does, that is in the items of the digest, `n` of them, and the binding of a name to an entity
+/// of the destination is first (WP-1084).
+fn found_by_records(name: &str, main: &str, files: &[(&str, &str)], n: usize) -> (Value, String) {
+    let (list, text) = listed(&test_root(&format!("{name}-digest")), main, files, "", &[]);
+    let of_digest = |item: &&Value| what(item)[1].starts_with("digest_");
+    let (digest, others): (Vec<_>, Vec<_>) = items(&list).iter().partition(of_digest);
+    assert_eq!(digest.len(), n, "{text}");
+    assert!(digest.iter().all(|item| !records(item).is_empty()), "{text}");
+    assert!(others.iter().all(|item| what(item)[0] == "collision/binding"), "{text}");
+    let _judge = by_compiler();
+    listed(&test_root(name), main, files, "", &[])
+}
+
 /// Each entity of the list, by its name, with its side and whether it is owned.
 fn sides(list: &Value) -> BTreeSet<(Option<&str>, &str, bool)> {
     let all = items(list).iter().flat_map(|item| rows(item, "entities"));
@@ -418,7 +450,7 @@ fn wp945_an_instance_is_on_the_side_of_its_template() {
              { return 2; } template<class T> int call(T t) { return old::pick(t); } }\n";
     let main = "#include \"t.h\"\nint m() { return old::call((char)1); }\n";
     let files = [("dep/neu.h", PICK), ("t.h", t)];
-    let (list, text) = listed(&test_root("wp945-instance"), main, &files, "", &[]);
+    let (list, text) = found_by_records("wp945-instance", main, &files, 1);
     assert_eq!(get_u64(&list, "owned"), get_u64(&list, "proposed"), "{text}");
     let sides = sides(&list);
     assert!(sides.iter().all(|(_, side, _)| *side != "stays"), "{list:?}");
@@ -436,7 +468,7 @@ fn wp945_a_using_declaration_is_on_the_side_of_what_it_names() {
              namespace old { inline int pick(unsigned char) { return 2; } }\n";
     let main = "#include \"t.h\"\nusing old::pick;\nint m() { char c = 0; return pick(c); }\n";
     let files = [("dep/neu.h", PICK), ("t.h", t)];
-    let (list, _) = listed(&test_root("wp945-using"), main, &files, "", &[]);
+    let (list, _) = found_by_records("wp945-using", main, &files, 1);
     let sides = sides(&list);
     assert!(sides.iter().all(|(_, side, _)| *side != "stays"), "{sides:?}");
     for wanted in [
@@ -488,7 +520,7 @@ fn wp945_a_using_directive_has_no_side() {
         ("b.cpp", "#include \"dep/near.h\"\n#include \"u.h\"\nint b() { return old::sub::h(); }\n"),
     ];
     let main = "#include \"u.h\"\nint m() { return old::sub::h(); }\n";
-    let (list, _) = listed(&test_root("wp945-directive"), main, &files, "", &[]);
+    let (list, _) = found_by_records("wp945-directive", main, &files, 1);
     let kinds: Vec<_> = items(&list).iter().map(|item| get_str(item, "kind").unwrap()).collect();
     assert_eq!(kinds, ["using_directive", "Changed"], "{list:?}");
     let mut all = items(&list).iter().flat_map(|item| rows(item, "entities"));
@@ -934,7 +966,7 @@ fn wp945_a_reason_of_the_run_with_a_file_local_key_is_no_item_of_its_own() {
     let main = "#include \"t.h\"\nint a() { char c = 0; return old::g(old::pick(c)); }\n";
     let other = format!("{g}int b() {{ return old::g(1); }}\n");
     let files = [("dep/neu.h", LONG_PICK), ("t.h", &*t), ("n.cpp", &*other)];
-    let (list, text) = listed(&test_root("wp945-local-run"), main, &files, "", &[]);
+    let (list, text) = found_by_records("wp945-local-run", main, &files, 1);
     let kinds: Vec<_> = items(&list).iter().map(|i| (what(i)[1], what(i)[2], at(i))).collect();
     let [pick, g] = [37, 30].map(|column| ("m.cpp", 2, column));
     assert_eq!(kinds, [("denotes_other", "conflict", pick), ("denotes_other", "gap", g)], "{text}");
@@ -954,7 +986,7 @@ fn wp945_a_file_local_entity_that_two_files_can_have_is_a_gap_without_a_side() {
     let other = "#include \"b.h\"\nint b() { return old::g(1) + old::g(1L); }\n";
     let main = "#include \"t.h\"\nint a() { char c = 0; return old::g(old::pick(c)); }\n";
     let files = [("dep/neu.h", LONG_PICK), ("t.h", &*t), ("b.h", &*b), ("n.cpp", other)];
-    let (list, text) = listed(&test_root("wp945-local-apart"), main, &files, "", &[]);
+    let (list, text) = found_by_records("wp945-local-apart", main, &files, 1);
     let mut all = items(&list).iter().filter(|item| at(item) == ("m.cpp", 2, 30));
     let g = all.next().unwrap_or_else(|| panic!("{text}"));
     assert_eq!(what(g), ["proof", "denotes_other", "gap", "refused"], "{text}");
@@ -991,8 +1023,8 @@ fn wp945_a_name_between_two_file_local_movers_is_a_gap() {
                  int b() { return old::g(1); }\n";
     let files = [("dep/neu.h", LONG_PICK), ("t.h", G_H), ("n.cpp", other)];
     for (tag, count) in [("alone", 2), ("twice", 3)] {
-        let root = test_root(&format!("wp945-local-{tag}"));
-        let (list, text) = listed(&root, main, &files[..count], "", &[]);
+        let name = format!("wp945-local-{tag}");
+        let (list, text) = found_by_records(&name, main, &files[..count], 1);
         let of = |label| {
             let mut all = items(&list).iter().filter(move |i| get_str(i, "label") == Some(label));
             let first = all.next().unwrap_or_else(|| panic!("no {label}: {text}"));

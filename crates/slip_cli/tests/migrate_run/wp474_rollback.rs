@@ -7,6 +7,16 @@ const USING: &str = "#pragma once\n#include \"n.h\"\nnamespace legacy {\ninline 
                     namespace client {\nusing legacy::f;\ninline int g() { return f(1L); }\n}\n";
 const MAIN: &str = "#include \"t.h\"\nint use_a() { return client::g() + acme::f(1L); }\n";
 
+/// The call of `g` finds the function of `acme`. The digest is different at its body, and
+/// verify's records of `t.h` have the using-declaration and what it brings.
+const CAPTURED: [&str; 5] = [
+    "Added t.h:7",
+    "Added t.h:7",
+    "Removed t.h:7",
+    "denotes_other t.h:8",
+    "digest_different t.h:8",
+];
+
 /// The causes for which the header `t.h` that `a.cpp` reads is not published.
 fn refused(tag: &str, files: &[(&str, &str)]) -> Vec<String> {
     wp343_refused(tag, files, &["a.cpp"])
@@ -50,7 +60,7 @@ fn run(tag: &str, files: &[(&str, &str)], options: &[&str], check: &str) -> (Str
 #[test]
 fn wp474_new_root_same_named_function_is_not_accepted() {
     let causes = refused("wp474-new-root", &[("n.h", EXISTING), ("t.h", USING), ("a.cpp", MAIN)]);
-    assert_eq!(causes, ["Added t.h:7", "Removed t.h:7", "denotes_other t.h:8"]);
+    assert_eq!(causes, CAPTURED);
 }
 
 /// Another opening of the same file could move alone. It is not published.
@@ -58,7 +68,7 @@ fn wp474_new_root_same_named_function_is_not_accepted() {
 fn wp474_independent_opening_in_the_same_file_is_not_published() {
     let t = format!("{USING}namespace legacy {{ inline int independent() {{ return 4; }} }}\n");
     let causes = refused("wp474-same-file", &[("n.h", EXISTING), ("t.h", &t), ("a.cpp", MAIN)]);
-    assert_eq!(causes, ["Added t.h:7", "Removed t.h:7", "denotes_other t.h:8"]);
+    assert_eq!(causes, CAPTURED);
 }
 
 #[test]
@@ -73,14 +83,14 @@ fn wp474_block_scope_using_cannot_select_another_function() {
     let t =
         USING.replace("using legacy::f;\ninline int g() {", "inline int g() { using legacy::f;");
     let causes = refused("wp474-block", &[("n.h", EXISTING), ("t.h", &t), ("a.cpp", MAIN)]);
-    assert_eq!(causes, ["Changed t.h:7"]);
+    assert_eq!(causes, ["Changed t.h:7", "digest_different t.h:7"]);
 }
 
 #[test]
 fn wp474_new_root_template_does_not_capture_the_call() {
     let n = EXISTING.replace("inline int f(long)", "template<class T> inline int f(T)");
     let causes = refused("wp474-template", &[("n.h", &n), ("t.h", USING), ("a.cpp", MAIN)]);
-    assert_eq!(causes, ["Added t.h:7", "Removed t.h:7", "denotes_other t.h:8"]);
+    assert_eq!(causes, CAPTURED);
 }
 
 #[test]
@@ -95,11 +105,14 @@ fn wp474_two_headers_are_both_listed() {
         refused("wp474-two", &files),
         [
             "Added other.h:7",
+            "Added other.h:7",
+            "Added t.h:7",
             "Added t.h:7",
             "Removed other.h:7",
             "Removed t.h:7",
             "denotes_other other.h:8",
-            "denotes_other t.h:8"
+            "denotes_other t.h:8",
+            "digest_different t.h:8"
         ]
     );
 }

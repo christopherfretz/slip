@@ -1,7 +1,7 @@
 //! WP-1055, `spec/landed/migrate/WP-1055.md`: one place of a macro's body that expansions
 //! read as two entities. The programs are reduced from real code.
 use super::super::emitted_images::gccs;
-use super::wp982::{Run, items, published};
+use super::wp982::{Run, explained, items, published, refused_beside};
 use super::*;
 
 /// The overloads of a matcher and the type of each.
@@ -115,7 +115,10 @@ int main() { return CALL(pick, 'c') + CALL(pick, 1L) - 3; }\n";
     let run = Run { tag: "wp1055-otherwise", dep, main, policy: "", more: &[] };
     ends(&run, |ended, _, _| {
         let heads = ["proof", "spelling"];
-        assert_eq!(items(ended), [["proof", "Changed"], heads, heads], "{}", ended.out);
+        let digest = ["proof", "digest_different"];
+        assert_eq!(items(ended), [digest, heads, heads], "{}", ended.out);
+        let all = [["proof", "Changed"], digest, heads, heads];
+        assert_eq!(explained(ended), all, "{}", ended.out);
         assert_eq!(ended.table("refused", "different"), 1, "{}", ended.out);
     });
 }
@@ -326,7 +329,7 @@ fn wp1055_an_equal_edit_that_resolves_otherwise_is_refused() {
     let dep = "namespace acme { inline int pick(char) { return 4; } }\n";
     let run = Run { tag: "wp1055-body-otherwise", dep, main: &main, policy: "", more: &[] };
     ends(&run, |ended, _, _| {
-        assert_eq!(items(ended), [["proof", "Changed"]], "{}", ended.out);
+        refused_beside(ended, &ONLY, &["Changed"]);
         assert_eq!(ended.table("refused", "different"), 1, "{}", ended.out);
     });
     // One of two units sees an overload of the destination that is better for its call.
@@ -339,7 +342,7 @@ int other() { return CALL(1L) - 2; }\n";
     let main = CALLS_INT.replace("pick(int)", "pick(char)");
     let run = Run { tag: "wp1055-units-otherwise", dep, main: &main, policy: "", more: &more };
     ends(&run, |ended, _, _| {
-        assert_eq!(items(ended), [["proof", "Changed"]], "{}", ended.out);
+        refused_beside(ended, &ONLY, &["Changed"]);
         assert_eq!(ended.table("refused", "different"), 1, "{}", ended.out);
     });
 }

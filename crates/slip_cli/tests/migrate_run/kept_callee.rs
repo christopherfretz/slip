@@ -369,10 +369,12 @@ const ONE_TYPE: &str =
 const PLAIN: &str = "inline int take(const Token &v) { return v.kind + 9; }\n";
 const REFUSED: End = Nothing("base_verified");
 /// The call of the template finds another function, and so does each instance.
-const FINDS_ANOTHER_AT_4: &[&str] = &["Changed a.h:4", "DerivedChanged a.h:4"];
-const FINDS_ANOTHER_AT_5: &[&str] = &["Changed a.h:5", "DerivedChanged a.h:5"];
-const FINDS_ANOTHER_AT_7: &[&str] = &["Changed a.h:7", "DerivedChanged a.h:7"];
-const FINDS_ANOTHER_AT_8: &[&str] = &["Changed a.h:8", "DerivedChanged a.h:8"];
+const FINDS_ANOTHER_AT_5: &[&str] =
+    &["Changed a.h:5", "DerivedChanged a.h:5", "digest_different a.h:4"];
+const FINDS_ANOTHER_AT_7: &[&str] =
+    &["Changed a.h:7", "DerivedChanged a.h:7", "digest_different a.h:4"];
+const FINDS_ANOTHER_AT_8: &[&str] =
+    &["Changed a.h:8", "DerivedChanged a.h:8", "digest_different a.h:4"];
 
 impl Program {
     /// Nobody makes an instance of `go`.
@@ -444,15 +446,16 @@ fn collect(value: &Value, nodes: &mut BTreeSet<String>) {
 #[test]
 fn wp801_a_better_function_before_the_call_is_not_published() {
     let deduced = GO.replace("take<T>", "take");
-    for (name, own, go, standards) in [
-        ("better", BETTER, GO, CONCEPTS),
-        ("better-deduced", BETTER, &deduced, CONCEPTS),
-        ("function", PLAIN, &deduced, ALL),
+    let plain: &[_] = &["Changed a.h:5", "DerivedChanged a.h:5", "digest_different a.h:5"];
+    for (name, own, go, standards, causes) in [
+        ("better", BETTER, GO, CONCEPTS, FINDS_ANOTHER_AT_5),
+        ("better-deduced", BETTER, &deduced, CONCEPTS, FINDS_ANOTHER_AT_5),
+        ("function", PLAIN, &deduced, ALL, plain),
     ] {
         let go = format!("{own}{go}");
         let program = Program::new(name, TAKE, TOKEN, &go);
         program.by_hand(standards, Some(17));
-        program.refused(standards, FINDS_ANOTHER_AT_5, REFUSED);
+        program.refused(standards, causes, REFUSED);
     }
     let go = format!("{BETTER}{GO}");
     let program = Program::new("better-elsewhere", TAKE, TOKEN, &go).elsewhere();
@@ -505,6 +508,7 @@ fn wp801_a_function_for_one_type_stays_with_the_caller() {
                 "Changed a.h:5",
                 "DerivedChanged a.h:4",
                 "DerivedChanged a.h:5",
+                "digest_different a.h:4",
                 "sema_no_member c.cpp:3",
                 "sema_redefinition c.cpp:2",
             ],
@@ -540,6 +544,7 @@ fn wp801_a_function_of_the_same_signature_stays() {
     let causes: &[_] = &[
         "Changed dep/d.h:5",
         "Removed t.h:5",
+        "digest_unknown t.h:5",
         "sema_no_member c.cpp:3",
         "sema_redefinition c.cpp:2",
     ];
@@ -595,7 +600,8 @@ fn wp801_a_better_function_beside_a_using_declaration_or_inline_namespace_is_not
         Program::new("better-inline", &inline, &own, GO),
     ] {
         program.by_hand(CONCEPTS, Some(17));
-        program.refused(CONCEPTS, FINDS_ANOTHER_AT_4, REFUSED);
+        let causes = &["Changed a.h:4", "DerivedChanged a.h:4", "digest_different t.h:5"];
+        program.refused(CONCEPTS, causes, REFUSED);
     }
 }
 
@@ -668,6 +674,7 @@ fn wp801_a_text_that_would_find_another_namespace_keeps_its_caller() {
     let causes: &[_] = &[
         "Changed a.h:4",
         "DerivedChanged a.h:4",
+        "digest_different dep/d.h:5",
         "sema_no_member c.cpp:3",
         "sema_redefinition c.cpp:2",
     ];
@@ -812,13 +819,16 @@ fn wp967_a_moved_using_declaration_that_hides_an_overload_is_not_published() {
     let pointer =
         "template <class To, class From> bool isa(const From *f) { return f->kind != To::K; }\n";
     let own = format!("using third::isa;\n{TOKEN}");
-    for (name, dep, value) in
-        [("hides-better", dep(plain, better), 6), ("hides-other", dep(plain, pointer), 7)]
-    {
+    // The one that takes a pointer gives the same code, so the digest has no item.
+    let differs: &[_] = &["denotes_other a.h:4", "digest_different dep/d.h:3"];
+    for (name, dep, value, causes) in [
+        ("hides-better", dep(plain, better), 6, differs),
+        ("hides-other", dep(plain, pointer), 7, &["denotes_other a.h:4"]),
+    ] {
         let program =
             Program::new(name, "", &own, CALLS_ISA).with("dep/d.h", dep).called_by_c().value(value);
         program.by_hand(ALL, Some(7));
-        program.refused(ALL, &["denotes_other a.h:4"], REFUSED);
+        program.refused(ALL, causes, REFUSED);
     }
 }
 
@@ -865,9 +875,10 @@ pub(super) fn directive_reader_files() -> Vec<(&'static str, String)> {
 /// published, as before.
 #[test]
 fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_published() {
-    const BY_THE_LOOKUP: &[&str] = &["denotes_other a.h:4"];
+    const BY_THE_LOOKUP: &[&str] = &["denotes_other a.h:4", "digest_different dep/d.h:2"];
     // `d::isa` names another function too.
-    const BY_BOTH: &[&str] = &["Added t.h:5", "Removed t.h:5", "denotes_other a.h:4"];
+    const BY_BOTH: &[&str] =
+        &["Added t.h:5", "Removed t.h:5", "denotes_other a.h:4", "digest_different dep/d.h:2"];
     let better = directive("directive-better", &format!("using acme::isa;\n{TOKEN}{CLOSER}"));
     let nested = format!("using fourth::isa;\nnamespace d {{ using acme::isa; }}\n{TOKEN}");
     let hides = directive("directive-hides", &nested);
@@ -875,7 +886,12 @@ fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_pub
     hides.value(7).refused_by(6, BY_BOTH);
     let reader = directive_reader();
     // `Opt` is one line further down there.
-    let causes = &["denotes_other a.h:4", "sema_no_member c.cpp:4", "sema_redefinition c.cpp:3"];
+    let causes = &[
+        "denotes_other a.h:4",
+        "digest_different dep/d.h:2",
+        "sema_no_member c.cpp:4",
+        "sema_redefinition c.cpp:3",
+    ];
     reader.by_hand(ALL, Some(7));
     reader.passes(ALL, (causes, OPT_STAYS.1), [Lists(BY_THE_LOOKUP), REFUSED]);
     reader.ladders_say_why();
@@ -945,7 +961,8 @@ fn wp801_a_call_with_an_empty_set_is_left_to_the_comparison() {
     program.by_hand(CONCEPTS, Some(48));
     // The ladders write a changed `c.cpp`, where `Opt` stays, and nothing else.
     let stays = In(&[("struct Token", "legacy"), ("int go(", "legacy")]);
-    program.refused(CONCEPTS, FINDS_ANOTHER_AT_4, stays);
+    let causes = &["Changed a.h:4", "DerivedChanged a.h:4", "digest_different dep/d.h:4"];
+    program.refused(CONCEPTS, causes, stays);
 }
 
 /// A known limit: the call finds the function of `acme` through a

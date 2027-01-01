@@ -33,7 +33,12 @@ pub(super) fn list_of(root: &Path, ended: &(i32, String)) -> List {
         get_field(value, key).and_then(Value::as_array).unwrap_or_default().to_vec()
     };
     let items = rows(&list, "items");
-    let said = items.iter().map(|item| get_str(item, "message").unwrap().to_owned()).collect();
+    let mut said: Vec<_> =
+        items.iter().map(|item| get_str(item, "message").unwrap().to_owned()).collect();
+    said.extend(items.iter().flat_map(records_in).map(|record| {
+        let [kind, entity] = ["kind", "entity"].map(|key| get_str(record, key).unwrap());
+        format!("{kind}: {entity}")
+    }));
     let steps = items.iter().flat_map(|item| rows(item, "resolutions"));
     let stays = steps.filter(|step| get_str(step, "step") == Some("stay"));
     let stays = stays.filter_map(|step| Some(get_str(&step, "line")?.to_owned())).collect();
