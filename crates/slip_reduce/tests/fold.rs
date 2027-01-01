@@ -9570,3 +9570,6 @@ mod plan_gaps;
 
 #[path = "fold_cases/directive_with_residents.rs"]
 mod directive_with_residents;
+
+#[path = "fold_cases/directive_namespace_by_its_readers.rs"]
+mod directive_namespace_by_its_readers;
