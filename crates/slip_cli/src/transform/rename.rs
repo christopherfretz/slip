@@ -21,6 +21,7 @@ use super::map::{MapInput, map, request_of_input, start};
 use super::reduce::{line_sets, publish_batch, reduce_round};
 use super::report::{Details, details};
 use super::run_record::{Clock, Record, begin_write, install_signals, interrupted};
+use super::store::PreImage;
 use super::unjudged::{self, Places};
 use super::{CommandError, failure};
 use crate::args::{ApplyAction, RenameArgs};
@@ -202,6 +203,7 @@ fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> comman
             };
             Some(batch::Lines::of(&run)?)
         };
+        let before = PreImage::of(&set);
         let applied = match &a.output {
             Some(action) if begin_write() => {
                 progress::begin("write", set.edits.len(), "edits");
@@ -231,11 +233,11 @@ fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> comman
             let relative_to = a.options.relative_to.as_deref();
             apply::write_candidate(&store, checked.result_id, file, relative_to, out, err);
         }
-        Ok((set_id, set, checked, applied, listed, told))
+        Ok((set_id, set, checked, before, applied, listed, told))
     })();
     let published_record = record.publish(&store, s.plan_id, s.round, s.transform_id);
     drop(published);
-    let (set_id, set, checked, applied, listed, told) = run.map_err(failure)?;
+    let (set_id, set, checked, before, applied, listed, told) = run.map_err(failure)?;
     published_record.map_err(failure)?;
     if interrupted() {
         return Err(Failure::Interrupted);
@@ -280,6 +282,7 @@ fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> comman
             plan: &s.plan,
             set: &set,
             set_record: &store.object_path(Object::EditSet, &set_id),
+            files: &before,
             declared: checked.declared.as_ref(),
             result: &checked.result,
             result_record: &store.object_path(Object::Result, &checked.result_id),

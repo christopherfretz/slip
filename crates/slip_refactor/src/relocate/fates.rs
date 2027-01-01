@@ -142,6 +142,12 @@ pub(crate) fn reaches_nothing(pp: &PpRecord, sm: &SourceManager, at: Loc) -> boo
             | Fate::Unrecorded => return false,
         }
     }
+    any && made_reach_nothing(pp, sm, made)
+}
+
+/// Whether the made tokens `made`, and what is made of them, reach nothing,
+/// as [`reaches_nothing`] asks of a written one.
+pub(crate) fn made_reach_nothing(pp: &PpRecord, sm: &SourceManager, mut made: Vec<Loc>) -> bool {
     let mut followed = 0;
     while let Some(m) = made.pop() {
         followed += 1;
@@ -164,7 +170,7 @@ pub(crate) fn reaches_nothing(pp: &PpRecord, sm: &SourceManager, at: Loc) -> boo
             return false;
         }
     }
-    any
+    true
 }
 
 /// The runs of each macro argument's written tokens in a file `keep`
