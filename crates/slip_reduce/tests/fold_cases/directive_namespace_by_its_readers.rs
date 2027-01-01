@@ -124,12 +124,16 @@ fn wp1120_one_reader_that_declares_the_stayer_keeps_the_directive_for_all() {
         local: vec![],
     }
     .into_row()]);
-    for second in [directive(), differs] {
-        let without: &[_] = &[(USE, second.clone())];
-        let with: &[_] = &[(USE, second), old()];
-        assert_eq!(decided(&[&[(USE, directive())], without, &[old()]]), RETARGET);
-        assert_eq!(decided(&[&[(USE, directive())], with]), None);
-        assert_eq!(decided(&[with, &[(USE, directive())]]), None);
+    // Each of two different records is once the one whose reader declares the stayer.
+    for (one, other) in
+        [(directive(), directive()), (directive(), differs.clone()), (differs, directive())]
+    {
+        let alone: &[_] = &[(USE, one)];
+        let without: &[_] = &[(USE, other.clone())];
+        let with: &[_] = &[(USE, other), old()];
+        assert_eq!(decided(&[alone, without, &[old()]]), RETARGET);
+        assert_eq!(decided(&[alone, with]), None);
+        assert_eq!(decided(&[with, alone]), None);
     }
 }
 
