@@ -12,7 +12,7 @@ Every figure is `tool main 19368c69db91, reviewed`, from ONE run. The 15 hand ed
 | `Gnu.cpp` and `ParsedAttr.cpp`: no verdict | 2 readers, 2 items | none by hand: a defect of the front end, section (e) |
 
 - **The two readers without a verdict would stop every run.** The cause is found: a judging job reads the source with one more recording option than the map, and that changes a type that the digest contains.
-- **Beyond what the tool can see:** `clang::CallGraphNode` has a namesake in LLVM too, and both define `print() const`. No unit of clang reads LLVM's, so the tool says nothing, and the moved tree would not link (section (d), 3).
+- **Beyond what the tool can see:** `clang::CallGraphNode` has a namesake in LLVM too, and both define `print() const`. No unit of clang reads LLVM's, so the tool says nothing. *Reading:* the moved clang would not link; a small program shows it (section (d), 3).
 - **Of six older hand edits, 2, 9, 13 and 14 look needless with more judgments;** 10 and 15 stay (section "Five judgments without six hand edits").
 
 ## (b) Beside the sixth and the fifth pass
@@ -101,7 +101,7 @@ No root blocks more than one reader, so there is no order among them. The 191 ro
 - **`rename` step:** `rename clang::CallGraph CallGraph_clang class`, as the list proposes.
 - **That is not enough.** `CallGraphNode` beside it has a namesake in `llvm/Analysis/CallGraph.h:166`. Both define `print(raw_ostream &) const` and `dump() const` in a `.cpp` file. No unit of clang reads that header, so nothing can report it.
 - **What happens then:** `small/clash-no-unit-sees` is published in one judgment, and the moved program does not link: `multiple definition of neu::Node::print() const`.
-- **`hand/next/0018`** has both renames, made with `slip rename` (93 edits in 4 files; the three units that read them accept both).
+- **`hand/next/0018`** has both renames, made with `slip rename` (93 edits in 4 files; the three units that read them accept both). **After the run** the three units parse with them, in the source and in a copy of the image.
 - **Gap of the tool:** it compares with what the units read, not with what the program is linked with.
 - **Two more by a search of the text:** classes that a header of each side defines directly in its namespace are `CallGraph`, `CallGraphNode`, `Interpreter` and `LiveVariables`. The search saw 1,408 classes of clang and 3,409 of LLVM; it is a pattern over the headers and can miss some. Whether the last two break a link was not tried.
 
@@ -269,7 +269,8 @@ No error of this run names `abs`, `toString`, `Diagnostic`, `Value` or `deref`, 
 ## (g) What was not measured
 
 - **Five judgments over all of clang.** The check above has 11 units, and for hand edits 10, 14 and 15 only small programs say what happens.
-- A second full run, and a run with the edits of `hand/next/`.
+- A second full run.
+- **Whether a run accepts the edits of `hand/next/`.** They were only parsed. One judgment over ten units with them (**after the run**, 6 minutes, exit 1) says nothing about it: 1,209 of 4,809 entities stay because their members are defined in units that are not there, and none of the ten images parses.
 - A patch of all of clang, and a compile of the moved tree: the run published nothing.
 - Whether `Interpreter` and `LiveVariables` clash when a program is linked, and functions or variables that both sides define. Only classes in headers were searched.
 - How much each of the 15 hand edits, or the larger memory budget, did by itself.
