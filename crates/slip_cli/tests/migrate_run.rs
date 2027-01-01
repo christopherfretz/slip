@@ -3176,3 +3176,6 @@ mod wp1113_macro_body_used_inside;
 
 #[path = "migrate_run/wp1114_directive_unknown_entity.rs"]
 mod wp1114_directive_unknown_entity;
+
+#[path = "migrate_run/wp1122_untried_spelling.rs"]
+mod wp1122_untried_spelling;
