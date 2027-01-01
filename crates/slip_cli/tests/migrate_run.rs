@@ -99,6 +99,7 @@ fn run_slip_once(
     // So is the cross-check of WP-1004.
     cmd.env_remove("SLIP_S2_LINKAGE_CHECK");
     without_a_verdict::given(&mut cmd);
+    judged_again::given(&mut cmd);
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
     }
@@ -3132,6 +3133,8 @@ mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
 
+#[path = "migrate_run/judged_again.rs"]
+mod judged_again;
 #[path = "migrate_run/without_a_verdict.rs"]
 mod without_a_verdict;
 #[path = "migrate_run/wp989_literal_then_macro.rs"]
@@ -3179,6 +3182,9 @@ mod wp1114_directive_unknown_entity;
 
 #[path = "migrate_run/wp1120_directive_namespace_by_its_readers.rs"]
 mod wp1120_directive_namespace_by_its_readers;
+
+#[path = "migrate_run/wp1122_untried_spelling.rs"]
+mod wp1122_untried_spelling;
 
 #[path = "migrate_run/wp1121_verify_estimate.rs"]
 mod wp1121_verify_estimate;

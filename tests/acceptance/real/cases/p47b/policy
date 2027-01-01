@@ -1,0 +1,5 @@
+stay legacy::proj::db::(anonymous namespace)::entry_Blue
+stay legacy::proj::db::(anonymous namespace)::entry_Green
+stay legacy::proj::tables::BlueRow
+stay legacy::proj::tables::GreenRow
+stay legacy::proj::tables::Pick

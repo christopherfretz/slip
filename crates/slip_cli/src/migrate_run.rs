@@ -2079,6 +2079,7 @@ fn run_steps(
                     judge_driver.spelling_query.json(a.spelling_query),
                 ));
             }
+            fields.extend(judge_driver.again.field());
             if one_pass {
                 let last = rounds.last().and_then(|round| round.ladder_report.as_ref());
                 fields.extend(sweep::unwritten::summary(last));

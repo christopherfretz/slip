@@ -12,6 +12,7 @@ use slip_exec::progress;
 use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
+use slip_model::json::Value;
 use slip_model::migrate::{ClassWaiver, WaiverStep};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
@@ -25,7 +26,7 @@ use super::publication;
 use super::second::{Images, Over, Overruled, Second};
 use super::unaccepted::Unaccepted;
 use super::waive::Accepted;
-use super::{HeadObligations, RetainedSpellings, UnitTrack, commands};
+use super::{HeadObligations, RetainedSpellings, UnitTrack, commands, json_obj, json_u64};
 use crate::args::{
     DEFAULT_FINDINGS, DEFAULT_LOCATE, DigestUse, ImageArgs, MigrateRunArgs, VerifyArgs,
 };
@@ -66,6 +67,43 @@ pub(super) struct Driver {
     pub(super) spelling_query: super::spelling_query::Said,
     /// What the readers of units that stay answered (WP-1048).
     pub(super) rereads: super::reread::Held,
+    /// Who was judged again in the run.
+    pub(super) again: Again,
+}
+
+/// The readers that were judged again, as the source had other digests than the map's
+/// (`spec/landed/migrate/WP-1119.md`).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Again {
+    readers: BTreeSet<Digest>,
+    attempts: u64,
+    without: BTreeSet<Digest>,
+}
+
+/// The field of them.
+pub(super) const JUDGED_AGAIN: &str = "judged_again";
+
+impl Again {
+    fn add(&mut self, ran: &[pool::RanAgain]) {
+        for reader in ran {
+            self.readers.insert(reader.observer);
+            self.attempts += reader.times;
+            if reader.still {
+                self.without.insert(reader.observer);
+            }
+        }
+    }
+
+    /// None if there is none.
+    pub fn field(&self) -> Option<(String, Value)> {
+        let count = |n: usize| json_u64(n as u64);
+        let of = json_obj(vec![
+            ("readers", count(self.readers.len())),
+            ("attempts", json_u64(self.attempts)),
+            ("without_a_verdict_after", count(self.without.len())),
+        ]);
+        (!self.readers.is_empty()).then(|| (JUDGED_AGAIN.to_owned(), of))
+    }
 }
 
 /// The readers that verify does not accept, which the second judge is not
@@ -101,6 +139,7 @@ impl Default for Driver {
             ended: Vec::new(),
             spelling_query: super::spelling_query::Said::default(),
             rereads: super::reread::Held::default(),
+            again: Again::default(),
         }
     }
 }
@@ -329,6 +368,7 @@ impl Basis<'_> {
             moved: Some((&self.args.from, &self.args.to)),
             outcome_digest: self.args.outcome_digest != DigestUse::Off,
             spelling_query: self.args.spelling_query,
+            rounds_dir: self.args.rounds_dir.as_deref(),
         }
     }
 
@@ -382,6 +422,7 @@ impl Basis<'_> {
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
+        driver.again.add(&verification.again);
         if self.args.spelling_query.asks() {
             driver.spelling_query.add_round(self.store, &self.plan_id, round, self.selected);
         }
