@@ -932,8 +932,39 @@ mod tests {
         assert!(witnessed(list(&[1], &["legacy::top"], false)));
         assert!(witnessed(list(&[1], &["legacy::empty"], false)));
         assert!(witnessed(list(&[1], &[], true)));
-        let reasons = vec![DirectiveWitnessGap::UnrecordedCandidates];
-        assert!(witnessed(DirectiveWitnessRecord::Unknown { reasons }));
+        let reasons = || vec![DirectiveWitnessGap::UnrecordedCandidates];
+        assert!(witnessed(DirectiveWitnessRecord::Unknown { reasons: reasons() }));
+
+        // WP-1120: only the stayer below `legacy::top` is read. The stayers of `legacy::sub`
+        // keep nothing by that namespace, and every other item of the list does as before.
+        let mut asked = Vec::new();
+        let mut witnessed = |list| {
+            sides.witnessed_stayer(&ctx, &rule.from, &list, &mut |ns| {
+                asked.push(ns.to_vec());
+                ns == path("legacy::top")
+            })
+        };
+        assert!(!witnessed(list(&[1], &["legacy::all", sub, deep], false)));
+        assert!(witnessed(list(&[1], &["legacy::all", sub, "legacy::top"], false)));
+        // In the last one a stayer is declared, and nothing moves.
+        for namespace in ["legacy::empty", "legacy::top::low"] {
+            assert!(witnessed(list(&[1], &[namespace], false)), "{namespace}");
+        }
+        for key in [4, 7] {
+            assert!(witnessed(list(&[key], &[sub], false)), "{key}");
+        }
+        assert!(witnessed(list(&[1], &[sub], true)));
+        assert!(witnessed(DirectiveWitnessRecord::Unknown { reasons: reasons() }));
+        let of = ["legacy::all", sub, deep, "legacy::all", sub, "legacy::top"].map(path);
+        assert_eq!(asked, of);
+        // Whoever reads them, a namespace with a stayer does not wholly move.
+        assert!(sides.ns_moves(&path("legacy::all")));
+        assert!(!sides.ns_moves(&path(sub)) && !sides.ns_moves(&path("legacy::top")));
+        let below = |at| sides.stayers_below(&path(at)).copied().collect::<Vec<_>>();
+        assert_eq!(
+            [below("legacy"), below(sub)],
+            [vec![k(2), k(4), k(6), k(12)], vec![k(4), k(6)]]
+        );
     }
 
     fn k(n: u8) -> Digest {

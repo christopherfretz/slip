@@ -62,3 +62,31 @@ impl Readers {
         self.of_blobs(blobs)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the facts do not say is no answer, and not the answer "nobody".
+    #[test]
+    fn wp1120_readers_are_unknown_where_a_fact_is_missing() {
+        let unit = |n| Digest([n; 32]);
+        let mut readers = Readers::default();
+        readers.declaring = BTreeMap::from([(unit(1), vec![0]), (unit(2), vec![1, 2, 4])]);
+        readers.read(&[vec![0, 2], vec![1, 2], vec![1]]);
+
+        assert_eq!(readers.of_blobs([0]), Some(BTreeSet::from([0])));
+        assert_eq!(readers.of_blobs([0, 1]), Some(BTreeSet::from([0, 1, 2])));
+        assert_eq!(readers.of_blobs([]), Some(BTreeSet::new()));
+        // Blob 3 has no reader, and neither has blob 4.
+        assert_eq!(readers.of_blobs([0, 3]), None);
+
+        assert_eq!(readers.declaring([&unit(1)]), Some(BTreeSet::from([0])));
+        assert_eq!(readers.declaring([&unit(1), &unit(2)]), None);
+        readers.read(&[vec![], vec![], vec![], vec![4]]);
+        assert_eq!(readers.declaring([&unit(1), &unit(2)]), Some(BTreeSet::from([0, 1, 2, 3])));
+        // No fact declares the third.
+        assert_eq!(readers.declaring([&unit(1), &unit(3)]), None);
+        assert_eq!(Readers::default().of_blobs([0]), None);
+    }
+}
