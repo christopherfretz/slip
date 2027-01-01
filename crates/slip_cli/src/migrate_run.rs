@@ -353,6 +353,7 @@ fn run_steps(
     // Before anything can end the run: a list is of the last run alone (WP-945).
     if let Some(dir) = &a.rounds_dir {
         sweep::control::conflicts::clear(dir, a.policy.as_deref(), given.as_deref().ok())?;
+        sweep::control::conflicts::clear_judgments(dir, a.policy.as_deref())?;
     }
     let given = given?;
 
@@ -1909,6 +1910,10 @@ fn run_steps(
                     Ok(())
                 },
             )?;
+            if let Some(dir) = &a.rounds_dir {
+                // They are of images that were not published (WP-1091).
+                sweep::control::conflicts::clear_judgments(dir, a.policy.as_deref())?;
+            }
         } else {
             // Final EditSet was refused: write empty patch / empty VFS overlay if requested,
             // and mark any observer whose edits were withheld by the refused set.

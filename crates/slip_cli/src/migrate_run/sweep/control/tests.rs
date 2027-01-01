@@ -173,6 +173,7 @@ fn with_engine_and<R>(
         driver: &mut Driver::default(),
         err: &mut Vec::new(),
         movers: movers.iter().copied().collect(),
+        owned: &BTreeSet::new(),
         counts: Counts::default(),
         judges: 0,
         budget: 0,

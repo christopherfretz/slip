@@ -3134,3 +3134,6 @@ mod wp1077_braces_in_a_fragment;
 
 #[path = "migrate_run/wp1089_argument_held_across_readers.rs"]
 mod wp1089_argument_held_across_readers;
+
+#[path = "migrate_run/wp1091_a_list_per_judgment.rs"]
+mod wp1091_a_list_per_judgment;

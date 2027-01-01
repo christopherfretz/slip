@@ -34,7 +34,7 @@ use std::cmp::Reverse;
 use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod overrule;
 mod resolutions;
@@ -48,6 +48,10 @@ pub(super) use stays::SPREADS;
 pub(super) const FIELD: &str = "conflicts";
 const JSON: &str = "conflicts.json";
 const TEXT: &str = "conflicts.txt";
+/// How the name of the list of one judgment begins (WP-1091). Its number follows.
+const JUDGMENT: &str = "conflicts.judgment-";
+/// The field of such a list with that number.
+pub(super) const OF_JUDGMENT: &str = "of_judgment";
 /// How many readers of an item are named, and how many of the entities that are
 /// only around it.
 const NAMED: usize = 5;
@@ -2618,12 +2622,22 @@ impl Judged<'_> {
         self.list(&causes, &BTreeSet::new())
     }
 
-    /// The end with a refused reader left, and the items `waived`.
-    fn left(&self, mut causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
+    /// The list of this image, whoever accepts it and whatever a steps file says (WP-1091).
+    pub fn by_itself(&self) -> Result<Listed> {
+        let mut causes = self.causes(&[], self.overruled(true)?)?;
+        self.list_left(&mut causes, &BTreeSet::new())
+    }
+
+    fn list_left(&self, causes: &mut Causes, waived: &BTreeSet<String>) -> Result<Listed> {
         // Where the digest judges, each reader is told by itself (WP-984).
         let of = self.for_texts.iter().map(|(id, _, rows)| (*id, rows.clone()));
         self.list_overruled(&mut causes.over, of);
-        let list = self.list(&causes, waived)?;
+        self.list(causes, waived)
+    }
+
+    /// The end with a refused reader left, and the items `waived`.
+    fn left(&self, mut causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
+        let list = self.list_left(&mut causes, waived)?;
         Ok(Applied::Refused(list, causes.over, causes.by_rule))
     }
 
@@ -2820,16 +2834,31 @@ pub(super) fn write(dir: &Path, list: &Value, steps: &Steps, basis: &Basis<'_>) 
         let lines = if is_file(&path, policy) { &next } else { lines };
         crate::migrate_run::write_file_atomic(&path, lines.as_bytes())?;
     }
-    let path = dir.join(JSON);
-    let json = slip_model::json::write_pretty(list)
-        .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
-    crate::migrate_run::write_file_atomic(&dir.join(TEXT), words(list).as_bytes())?;
-    crate::migrate_run::write_file_atomic(&path, json.as_bytes())?;
-    let items = list.get("items").and_then(Value::as_array).map_or(0, <[Value]>::len);
+    let (path, items) = write_list(dir, &[JSON, TEXT].map(str::to_owned), list)?;
     Ok(json_obj(vec![
         ("file", Value::Str(path.display().to_string())),
         ("items", json_u64(items as u64)),
     ]))
+}
+
+/// The names of the two files of the list of judgment `number`.
+pub(super) fn of_judgment(number: u64) -> [String; 2] {
+    ["json", "txt"].map(|end| format!("{JUDGMENT}{number}.{end}"))
+}
+
+/// Write the list as JSON and in words, and say where the JSON is and how many items it has.
+pub(super) fn write_list(
+    dir: &Path,
+    [json, text]: &[String; 2],
+    list: &Value,
+) -> Result<(PathBuf, usize)> {
+    let path = dir.join(json);
+    let json = slip_model::json::write_pretty(list)
+        .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+    crate::migrate_run::write_file_atomic(&dir.join(text), words(list).as_bytes())?;
+    crate::migrate_run::write_file_atomic(&path, json.as_bytes())?;
+    let items = list.get("items").and_then(Value::as_array).map_or(0, <[Value]>::len);
+    Ok((path, items))
 }
 
 /// What the list is made of.
@@ -3014,6 +3043,10 @@ fn words(list: &Value) -> String {
     let classes = fields(&of(list, "classes"));
     let mut decided = fields(list);
     decided.retain(|(name, _)| name.starts_with("decided_by_") || name == "not_decided");
+    if list.get(OF_JUDGMENT).is_some() {
+        let number = word(list, OF_JUDGMENT);
+        let _ = writeln!(out, "the list of judgment {number}, after which the search went on");
+    }
     let _ = writeln!(
         out,
         "{} owned, {} proposed, {} declared to stay\n{} reader(s): {} accepted, {} not parsed, {} refused, {} without a verdict\n{} conflict(s), {} gap(s)\n{}\n{}",
@@ -3207,11 +3240,36 @@ pub(in super::super::super) fn clear(
             }
             continue;
         }
-        match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(Failure::Input(format!("{}: {e}", path.display())));
-            }
-            _ => {}
+        remove(&path)?;
+    }
+    Ok(())
+}
+
+fn remove(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(Failure::Input(format!("{}: {e}", path.display())))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Remove the lists of single judgments (WP-1091). They are found by their names: an earlier
+/// run can have had more judgments than this one may have.
+pub(in super::super::super) fn clear_judgments(dir: &Path, policy: Option<&Path>) -> Result<()> {
+    let failed = |e| Failure::Input(format!("{}: {e}", dir.display()));
+    let files = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        files => files.map_err(failed)?,
+    };
+    for file in files {
+        let name = file.map_err(failed)?.file_name();
+        let number = name.to_str().and_then(|name| name.strip_prefix(JUDGMENT)?.split_once('.'));
+        let number = number.and_then(|(number, _)| number.parse().ok());
+        let ours = number.is_some_and(|number| of_judgment(number).iter().any(|of| name == **of));
+        let path = dir.join(&name);
+        if ours && !is_file(&path, policy) {
+            remove(&path)?;
         }
     }
     Ok(())
