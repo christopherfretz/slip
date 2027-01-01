@@ -1,0 +1,4 @@
+Probe programs, laid out as the small cases: run with run.sh and UPFRONT=1 DIGEST=1 STD=gnu++23.
+y_sa_block, y_sa_after, y_sa_same: main publishes a correct image, the reviewed head does not.
+y_global: a user outside the old root is not counted.
+y_two_movers: two users to move; steps.proposed must hold both lines.
