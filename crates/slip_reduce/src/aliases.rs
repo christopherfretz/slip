@@ -247,6 +247,7 @@ mod tests {
             local_entities: &BTreeMap::new(),
             residents: &BTreeMap::new(),
             local_residents: &BTreeMap::new(),
+            proposes: false,
         };
         let mut fold = U3Aliases::new();
         for aliases in facts {

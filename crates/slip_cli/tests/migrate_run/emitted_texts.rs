@@ -496,22 +496,38 @@ int main() {{
 }
 
 /// WP-893, KNOWN LOSS: the printed argument is one token in the source, and there is no
-/// place in it for a space.
+/// place in it for a space. The directive is in the header that no run edits, so the
+/// image writes the path of the class.
 #[test]
 fn wp893_known_loss_an_argument_of_one_token() {
     let _back_out = back_out::back_out();
-    let main = format!(
+    let dep = format!(
+        "{PRESENT}namespace legacy {{ struct Old {{}}; }}
+namespace other {{ using namespace legacy; }}
+"
+    );
+    each_with("one-token", &dep, &one_token(""), |_, _, ran| refused(ran, &[NOT_PRINTED]));
+}
+
+/// The same where the program has the directive. Since WP-1088 the image retargets it, so
+/// the argument keeps its text, and the program is published.
+#[test]
+fn wp1088_an_argument_of_one_token_keeps_its_text() {
+    published_with("one-token-directive", &one_token("using namespace legacy;"), 7, &[]);
+}
+
+fn one_token(directive: &str) -> String {
+    format!(
         "const char *volatile last;
 #define NAME(x) name(#x, sizeof(x))
 __attribute__((noinline)) static int name(const char *t, int v) {{ last = t; return v; }}
 {SPACE}{SECOND}namespace legacy {{ struct One {{ char c[7]; }}; }}
-namespace other {{ using namespace legacy;
+namespace other {{ {directive}
 int f() {{ return NAME(One); }}
 }}
 int main() {{ return other::f(); }}
 "
-    );
-    each("one-token", &main, |_, _, ran| refused(ran, &[NOT_PRINTED]));
+    )
 }
 
 /// What a test macro is given in real code: both arguments are printed, and the value is
