@@ -91,5 +91,8 @@ int main() { return g() - 1; }
 ";
     let files = [("m.cpp", src)];
     let causes = refused_under("wp264-resident-pasted", &files, &["m.cpp"], "stay legacy::do_f\n");
-    assert_eq!(causes, ["Added m.cpp:4", "Changed m.cpp:6", "Removed m.cpp:4"]);
+    assert_eq!(
+        causes,
+        ["Added m.cpp:4", "Changed m.cpp:6", "Removed m.cpp:4", "digest_different m.cpp:1"]
+    );
 }

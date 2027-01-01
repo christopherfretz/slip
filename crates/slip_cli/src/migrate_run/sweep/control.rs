@@ -13,6 +13,7 @@ use crate::migrate_run::{protocol, spelling_query, waive};
 use protocol::{Delta, Unit};
 use std::cell::OnceCell;
 use std::rc::Rc;
+use std::time::Instant;
 #[cfg(test)]
 mod audit;
 mod compare;
@@ -47,6 +48,7 @@ struct Engine<'a, 'b> {
     driver: &'a mut Driver,
     err: &'a mut dyn Write,
     movers: BTreeSet<Digest>,
+    owned: &'a BTreeSet<Digest>,
     counts: Counts,
     judges: u64,
     /// What the searches before this one left of `--judge-rounds`.
@@ -101,6 +103,7 @@ impl protocol::Driver for Engine<'_, '_> {
             if let Some(turned) = self.turned.get_mut(&image.id.overlay) {
                 turned.says(m);
             }
+            self.list_judgment(image, &answer)?;
         }
         Ok(answer)
     }
@@ -164,6 +167,49 @@ impl protocol::Driver for Engine<'_, '_> {
 }
 
 impl Engine<'_, '_> {
+    /// WP-1091. Write what the image that was just judged shows, before the search goes on: a
+    /// run that is stopped has this list. Nothing is accepted here and nothing noted.
+    fn list_judgment(&self, image: &Prepared, answer: &protocol::Judgment<Measured>) -> Result<()> {
+        // A plan that looks past a collision starts when the list of the run is written.
+        let first = self.p.trace.past.plans == 0;
+        let Some(dir) = self.basis.args.rounds_dir.as_ref().filter(|_| first) else {
+            return Ok(());
+        };
+        let since = Instant::now();
+        let (m, id) = (&answer.evidence, Digest(image.id.overlay));
+        let refused = answer.readers.iter().filter(|(_, reader)| !reader.accepted);
+        let refused: BTreeSet<_> = refused.map(|(&id, _)| Digest(id)).collect();
+        let (basis, images) = (self.basis, &self.driver.images);
+        let mut judged = conflicts::Judged {
+            m,
+            tried: &self.tried,
+            front_end: basis.args.spelling_query.uses().then_some(&self.front_end),
+            accepted: refused.is_empty() && m.publishes,
+            refused,
+            image: (&image.overlay, &image.movers),
+            proposed: &self.movers,
+            plan: basis.fold,
+            owned: self.owned,
+            decided: images.decided(Some(id), basis.selected.len()),
+            equal_by: &|reader| images.found_equal(id, reader),
+            table: self.context.table,
+            p: self.p,
+            basis,
+            root: conflicts::Root::of(basis.args),
+            for_texts: &[],
+            digest_judges: images.digest_judges(id),
+            spaces: OnceCell::new(),
+        };
+        let in_core = if images.digest_judges(id) { judged.in_core(None)? } else { Vec::new() };
+        judged.for_texts = &in_core;
+        let (path, items) = past::write_judgment(dir, self.judges, judged.by_itself()?)?;
+        slip_exec::progress::note(|| {
+            let (n, s, path) = (self.judges, since.elapsed().as_secs_f64(), path.display());
+            format!("list of judgment {n}: {items} items, {s:.1} s, {path}")
+        });
+        Ok(())
+    }
+
     /// Takes note of the image that the projection has now, with these units, if one can hold it.
     fn projected(&mut self, image: Option<&Prepared>, units: &[Unit]) {
         self.late.image = image.map(|image| image.id);
@@ -242,6 +288,10 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
+    if let Some(dir) = basis.args.rounds_dir.as_ref().filter(|_| judged == 0) {
+        // The numbers of the judgments begin anew.
+        conflicts::clear_judgments(dir, basis.args.policy.as_deref())?;
+    }
     if complete && p.keep_unwritten(basis, first_id, (context.table, &plan.stay_why))? {
         let pins = Pins::Exactly(p.trace.pins_with([]));
         return Ok(p.plan_again((basis.round, basis_id, 0), counts, judged, pins));
@@ -258,6 +308,7 @@ pub(super) fn run(
         driver,
         err,
         movers,
+        owned: &owned,
         steps: BTreeMap::new(),
         alone: BTreeMap::new(),
         written: BTreeSet::new(),
@@ -321,6 +372,7 @@ pub(super) fn run(
                 root: conflicts::Root::of(basis.args),
                 accepted: false,
                 for_texts: &[],
+                digest_judges: false,
                 spaces: OnceCell::new(),
             };
             let list = judged.unjudged()?;
@@ -383,6 +435,7 @@ pub(super) fn run(
                         root: conflicts::Root::of(basis.args),
                         accepted,
                         for_texts: &[],
+                        digest_judges: driver.images.digest_judges(Digest(c.id.overlay)),
                         spaces: OnceCell::new(),
                     };
                     // No plan that looks past a collision is published, so no line is of it.

@@ -337,7 +337,7 @@ template <class X> int hook(X, long) { return 4; }
 int g() { return legacy::add(legacy::T{0}); }
 ";
     let extra = [("dep/dep.h", dep), ("b.cpp", other)];
-    let at_first: &[_] = &["Changed b.cpp:4", "DerivedChanged b.cpp:4"];
+    let at_first: &[_] = &["Changed b.cpp:4", "DerivedChanged b.cpp:4", "digest_different b.cpp:4"];
     let then: &[_] = &["DerivedChanged b.cpp:4", "digest_different b.cpp:5"];
     let steps = ["", "stay legacy::add\n", "stay legacy::add\nstay legacy::hook\n"];
     for standard in ["c++20", "c++23"] {
@@ -644,11 +644,18 @@ int main() { return pf(); }
         // The one pass is first, so that its own row fails if it publishes.
         let at = format!("rejected-candidate-friend-one-pass-{standard}");
         let list = one_pass_list(&at, standard, main, &extra, "", None);
-        assert_eq!(list.causes, ["DerivedChanged m.cpp:4", "SideEffectUnplaced dep/dep.h:4"]);
+        let causes = [
+            "DerivedChanged m.cpp:4",
+            "SideEffectUnplaced dep/dep.h:4",
+            "digest_different m.cpp:4",
+        ];
+        assert_eq!(list.causes, causes);
         let mut said = list.said;
         said.sort_unstable();
         let friend = "SideEffectUnplaced: flag(Tag)::<injected_friend>";
-        assert_eq!(said, ["DerivedChanged: pf::<value>", friend], "{at}");
+        let digest = "the outcome digest is different: 1 live row(s) are not equal, first variable \
+                      `pf` different";
+        assert_eq!(said, ["DerivedChanged: pf::<value>", friend, digest], "{at}");
 
         let at = format!("rejected-candidate-friend-{standard}--site-ladders");
         let root = test_root(&at);

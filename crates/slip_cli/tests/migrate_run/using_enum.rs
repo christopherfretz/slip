@@ -183,7 +183,9 @@ fn a_using_enum_in_a_lambda_of_an_alias_template_is_refused() {
 fn unread(line: u32) -> Vec<String> {
     let at = |kind: &str| format!("{kind} m.cpp:{line}");
     let (derived, own) = (at("DerivedIndeterminate"), at("Indeterminate"));
-    vec![derived.clone(), derived, "Indeterminate".to_owned(), own.clone(), own]
+    let mut all = vec![derived; 3];
+    all.extend(["Indeterminate".to_owned(), own.clone(), own, at("digest_unknown")]);
+    all
 }
 
 /// A lambda in the type of a namespace-scope function's parameter, or in a

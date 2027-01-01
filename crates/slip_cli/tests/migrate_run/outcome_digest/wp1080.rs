@@ -2,7 +2,7 @@
 //! the outcome digest. A member of an unnamed namespace can stay while its named namespace
 //! moves, and the reader has a digest.
 use super::super::equal_undecided::value;
-use super::wp982::{Run, items, published};
+use super::wp982::{Run, explained, items, published};
 use super::wp1061::compilers;
 use super::*;
 
@@ -98,7 +98,13 @@ int main() { return legacy::pick(4) - 3; }\n";
     {
         let ended = run.by(&compiler, standard, &ONLY);
         let at = format!("{} at {standard}: {}", compiler.name, ended.out);
-        assert_eq!(items(&ended), [["proof", "Changed"]], "{at}");
+        // What the records find is a line of the digest's item (WP-1084).
+        assert_eq!(items(&ended), [["proof", "digest_different"]], "{at}");
+        assert_eq!(
+            explained(&ended),
+            [["proof", "Changed"], ["proof", "digest_different"]],
+            "{at}"
+        );
         let [item] = rows(ended.conflicts.as_ref().unwrap(), "items") else { panic!("{at}") };
         assert!(get_str(item, "message").unwrap().contains("legacy::pick(int)"), "{at}: {item:?}");
         // The source has a digest now, and it is another one.

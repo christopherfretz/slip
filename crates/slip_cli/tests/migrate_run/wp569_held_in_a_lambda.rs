@@ -273,6 +273,7 @@ fn wp569_holders_verify_does_not_account_for_are_refused() {
             "DerivedIndeterminate a.cpp:11",
             "DerivedIndeterminate a.cpp:5",
             "DerivedIndeterminate a.cpp:8",
+            "digest_unknown",
         ]
     );
 }
@@ -544,7 +545,7 @@ fn wp569_a_closure_that_brings_a_candidate_is_refused() {
         int main() { return g(); }";
     assert_eq!(
         refused("bringers", body, &[], 2, ""),
-        ["Added a.cpp:10", "Changed a.cpp:12", "Removed a.cpp:10"]
+        ["Added a.cpp:10", "Changed a.cpp:12", "Removed a.cpp:10", "digest_different a.cpp:12"]
     );
 }
 
@@ -951,7 +952,7 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds_is_re
     );
     assert_eq!(
         refused("using-no-unit", &macro_using(&source, ""), &[], 4, ""),
-        ["SideEffectUnplaced a.cpp:4", "opening_not_written a.cpp:7"]
+        ["SideEffectUnplaced a.cpp:4", "digest_unknown", "opening_not_written a.cpp:7"]
     );
 }
 
@@ -1015,7 +1016,11 @@ fn wp569_a_using_declaration_tied_to_a_closure_no_unit_holds_is_refused() {
             "{body}// apart\n// apart\nnamespace legacy {{ UE }}\n{}",
             user.replace("USE", written)
         );
-        assert_eq!(refused(&format!("only-tie-{tag}"), &body, &[], 4, ""), [cause], "{tag}");
+        // The digest judges where the image parses.
+        let parsed = cause.starts_with("SideEffectUnplaced");
+        let causes: Vec<_> =
+            [cause].into_iter().chain(parsed.then_some("digest_unknown")).collect();
+        assert_eq!(refused(&format!("only-tie-{tag}"), &body, &[], 4, ""), causes, "{tag}");
     }
 }
 

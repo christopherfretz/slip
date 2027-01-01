@@ -2,7 +2,7 @@
 //! a macro of its own. One source needs a path at the name, and another one declares or
 //! pastes the name there, which no other text can do. The programs are reduced from the way
 //! that LLVM's `.def` files are read.
-use super::conflict_list::{at, items, readers, strings, what};
+use super::conflict_list::{at, items, readers, records, strings, what};
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
 use super::wp636_stays::same_value;
@@ -215,7 +215,8 @@ fn wp1089_a_name_that_one_source_declares_in_a_function_is_not_edited() {
     held("local", &[("hold.cpp", &local)], 1);
 }
 
-/// Without the edit the first source calls another function. It is refused for that.
+/// Without the edit the first source calls another function. It is refused for that: the item
+/// is the digest's, and what verify's records find is in it (WP-1084).
 #[test]
 fn wp1089_a_held_name_that_finds_another_function_is_not_published() {
     let main = "#include \"dep/old.h\"
@@ -233,10 +234,13 @@ int main() { return total; }\n";
     let files = [("dep/old.h", &*old), ("types.h", types), ("nodes.def", &nodes)];
     let want = [
         (CLASH, false, ("nodes.def", 4, 15), "m.cpp"),
-        ("Changed", true, ("nodes.def", 4, 1), "m.cpp"),
+        ("digest_different", true, ("m.cpp", 4, 5), "m.cpp"),
     ];
     let held = [&files[..], &[("hold.cpp", &local)]].concat();
-    refused("other", main, &held, 1, [1, 0, 1], &want);
+    let list = refused("other", main, &held, 1, [1, 0, 1], &want);
+    let digest = &items(&list)[1];
+    let [found] = records(digest) else { panic!("{digest:?}") };
+    assert_eq!((get_str(found, "kind"), at(found)), (Some("Changed"), ("nodes.def", 4, 1)));
     let lines = ["+ABSTRACT(NODE(::acme::Mid, Base))\n"];
     published("other-alone", main, &files, 1, &lines);
 }

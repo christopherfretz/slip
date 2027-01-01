@@ -40,7 +40,7 @@ use slip_model::{
 use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
 use crate::args::{SpellingQuery, WorkerArgs};
-use crate::image::Image;
+use crate::image::{Image, read_overlay_for};
 use crate::migrate_run::placement;
 use crate::skipped_includes::SkippedIncludes;
 use crate::symbols::Compilers;
@@ -1823,7 +1823,9 @@ impl VerifyTask {
 /// The one place a verify job's [`Params`] are made (`spec/exec.md` §8.6):
 /// from `post`, the job's store and the worker's `limit` and `locate`.
 /// `kept` is the previous job's, reused while `post.declared` and
-/// `post.image` are the same.
+/// `post.image` are the same. An overlay is read for `observer`, the job's
+/// reader, and again for a job of another one: of the overlay's roles the
+/// image has the rows of one reader (`spec/landed/exec/WP-1090.md`).
 ///
 /// # Errors
 ///
@@ -1835,8 +1837,8 @@ impl VerifyTask {
 pub(crate) fn make_params(
     store: &Store,
     post: &Post,
-    limit: usize,
-    locate: usize,
+    observer: Digest,
+    (limit, locate): (usize, usize),
     (closed_world, declared_world, symbols): (bool, bool, Option<&Arc<Compilers>>),
     kept: Option<(Digest, PostImage, Params, Sites)>,
 ) -> Result<(Digest, PostImage, Params, Sites), String> {
@@ -1845,6 +1847,11 @@ pub(crate) fn make_params(
         && image == post.image
     {
         params.pre = post.pre;
+        if let PostImage::Overlay(id) = &image
+            && !params.image.has_roles_of(observer)
+        {
+            params.image = read_overlay_for(store, id, observer)?;
+        }
         return Ok((declared, image, params, sites));
     }
     let id = post.declared;
@@ -1867,7 +1874,10 @@ pub(crate) fn make_params(
     if let Some(files) = declared.files() {
         crate::commands::entries_on_disk(files).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    let image = Image::from_post(store, &post.image)?;
+    let image = match &post.image {
+        PostImage::Overlay(id) => read_overlay_for(store, id, observer)?,
+        PostImage::Tree(_) => Image::from_post(store, &post.image)?,
+    };
     let sites = crate::verify_sites::sites(store, &declared, image.overlay_of().map(|(_, o)| o));
     let params = Params {
         pre: post.pre,
@@ -1920,8 +1930,8 @@ impl Task for VerifyTask {
         let (declared, image, mut params, sites) = make_params(
             store,
             post,
-            self.limit,
-            self.locate,
+            job.observer.id,
+            (self.limit, self.locate),
             (self.closed_world, self.declared_world, self.symbols.as_ref()),
             self.kept.take(),
         )?;

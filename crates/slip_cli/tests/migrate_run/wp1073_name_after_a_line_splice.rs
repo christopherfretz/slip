@@ -1,7 +1,7 @@
 //! WP-1073 (`spec/landed/migrate/WP-1073.md`): a qualified name directly after a line splice
 //! (a backslash and a newline), with no blank between them. The front end's written range starts
 //! at the name (`docs/requests/KL2-token-start-after-a-splice.md`), so the place is a site.
-use super::conflict_list::{at, entities, items, what};
+use super::conflict_list::{at, entities, items, records, what};
 use super::emitted_images::{Compiler, Ran, gccs};
 use super::equal_undecided::{Case, moved};
 use super::*;
@@ -62,6 +62,17 @@ fn published_as(case: &Case, files: &[(&str, &str)], value: i32) {
 
 /// Exit 1, no patch, and the one item of the list: class, kind, and its file, line and column.
 fn listed(case: &Case, want: [&str; 2], place: (&str, u64, u64)) {
+    listed_with(case, want, place, &[]);
+}
+
+/// [`listed`], and what verify's records find in the item of the digest: kind and place
+/// (WP-1084).
+fn listed_with(
+    case: &Case,
+    want: [&str; 2],
+    place: (&str, u64, u64),
+    found: &[(&str, (&str, u64, u64))],
+) {
     each(case, |_, code, out, ran| {
         assert_eq!((code, &*ran.patch), (1, ""), "{}: {out}", ran.at);
         assert_eq!(get_str(&ran.summary, "stop_reason"), Some("conflicts"), "{}", ran.at);
@@ -69,6 +80,8 @@ fn listed(case: &Case, want: [&str; 2], place: (&str, u64, u64)) {
         let list = json::parse(&list).unwrap();
         let [item] = items(&list) else { panic!("{}: {list:?}", ran.at) };
         assert_eq!((&what(item)[..2], at(item)), (&want[..], place), "{}: {item:?}", ran.at);
+        let records = records(item).iter().map(|of| (get_str(of, "kind").unwrap(), at(of)));
+        assert_eq!(records.collect::<Vec<_>>(), found, "{}: {item:?}", ran.at);
     });
 }
 
@@ -240,7 +253,7 @@ fn wp1078_a_splice_in_a_qualified_name_outside_a_macro() {
 
 /// A later `__LINE__` of `main`: the splice before a name stays, so the line is the same and the
 /// unit is published. A name that a splice cuts is written whole, the line is another one, and
-/// the unit is an item.
+/// the unit is an item of the digest, at `main`. The records find the change at the `__LINE__`.
 #[test]
 fn wp1078_a_later_line_number_is_kept_where_the_splice_is_before_the_name() {
     let main = |name: &str| {
@@ -252,7 +265,8 @@ fn wp1078_a_later_line_number_is_kept_where_the_splice_is_before_the_name() {
     let kept = case("line-kept", "", &main("\\\nlegacy"), &[]);
     published(&kept, &["acme::app::trace::Sink::the().out();"], 7);
     let cut = case("line-cut", "", &main("lega\\\ncy"), &[]);
-    listed(&cut, ["proof", "Changed"], ("m.cpp", 4, 14));
+    let found = [("Changed", ("m.cpp", 4, 14))];
+    listed_with(&cut, ["proof", "digest_different"], ("m.cpp", 2, 5), &found);
 }
 
 /// In a macro's body `:` stands before the splice. The name would need a leading `::`, and the
@@ -280,6 +294,9 @@ int main() { return legacy::app::use(); }\n";
 
 /// The name of a namespace's opening after a splice is edited, and the judge refuses the image:
 /// it takes the opening for one that is split. With a blank after the splice it is published.
+///
+/// OWED: the one refused reader has two items, that of the digest and `split`. A split is
+/// not a row of the records, so WP-1084 does not make it a `records:` line of the first.
 #[test]
 fn gap_wp1078_an_opening_whose_name_is_after_a_splice() {
     let of = |before: &str| {
@@ -293,7 +310,9 @@ fn gap_wp1078_an_opening_whose_name_is_after_a_splice() {
         assert_eq!((code, &*ran.patch), (1, ""), "{}: {out}", ran.at);
         let list = fs::read(ran.root.join("rounds/conflicts.json")).unwrap();
         let list = json::parse(&list).unwrap();
-        let [item] = items(&list) else { panic!("{}: {list:?}", ran.at) };
+        let [digest, item] = items(&list) else { panic!("{}: {list:?}", ran.at) };
+        assert_eq!(what(digest)[..2], ["proof", "digest_different"], "{}: {digest:?}", ran.at);
+        assert_eq!((at(digest), records(digest)), (("m.cpp", 3, 5), &[][..]), "{}", ran.at);
         assert_eq!(what(item)[..2], ["proof", "split"], "{}: {item:?}", ran.at);
         let [subject] = &entities(item)[..] else { panic!("{}: {item:?}", ran.at) };
         assert_eq!(*subject, ["legacy::k()", "subject", "stays"], "{}", ran.at);

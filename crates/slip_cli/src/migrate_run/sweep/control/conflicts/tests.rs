@@ -4,7 +4,7 @@ use super::super::tests::{
     READER, at, measured, one_directive, projection, second_name, with_table,
 };
 use super::*;
-use crate::migrate_run::issues::tests::fold_with_movers;
+use crate::migrate_run::issues::tests::{fold_with_movers, track};
 use crate::migrate_run::judge::tests::with_basis;
 use crate::migrate_run::judge_sites::tests::mismatching_reader;
 use crate::migrate_run::second;
@@ -239,6 +239,7 @@ fn with<R>(
             root: Root::default(),
             accepted: false,
             for_texts: &[],
+            digest_judges: false,
             spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
@@ -474,6 +475,37 @@ fn wp1083_a_place_that_waits_for_a_lost_reader_is_no_item() {
     assert_eq!(kinds(&heard), ["slot"]);
     let lost = Measured { unheard: [at(10)].into(), ..measured(&p, &[], &[]) };
     assert_eq!(kinds(&lost), ["not_publishable"]);
+}
+
+/// An item of no reader has no step only if every reader of its place is without a
+/// verdict, for either reason. What a reader says itself keeps its steps
+/// (`spec/landed/migrate/WP-1083.md` §1).
+#[test]
+fn wp1085_only_a_place_that_no_heard_reader_reads_has_no_step() {
+    const PLACE: &str = "/src/n.h";
+    let (missing, no_pre_image, heard) = (reader(1), reader(2), reader(3));
+    let mut m = nothing();
+    m.verdict.missing.insert(missing);
+    m.verdict.no_pre_image.insert(no_pre_image);
+    let unheard = |read_by: &[Digest], said_by: Option<Digest>| {
+        let mut row = Row::new(said_by, Class::Proof, "slot");
+        row.at = Some(At::Offset(PLACE.into(), 7));
+        let items = group(vec![row], &name);
+        let mut tracks: Vec<_> = read_by.iter().map(|id| track(*id, &[PLACE])).collect();
+        // It has its verdict and does not read the place.
+        tracks.push(track(reader(4), &["/src/other.cpp"]));
+        of(&m, &Physical::default(), |judged| {
+            let basis = &Basis { tracks: &tracks, ..*judged.basis };
+            let (root, refused, spaces) = (Root::default(), BTreeSet::new(), OnceCell::new());
+            Judged { refused, basis, root, spaces, ..*judged }.unheard(&items[0])
+        })
+    };
+    assert!(unheard(&[missing], None));
+    assert!(unheard(&[no_pre_image], None), "it has no image from before to compare with");
+    assert!(unheard(&[missing, no_pre_image], None));
+    assert!(!unheard(&[missing, heard], None), "one of the two saw the place");
+    assert!(!unheard(&[missing], Some(missing)), "a reader says this itself");
+    assert!(!unheard(&[], None), "the place is of no reader");
 }
 
 /// A split is about the unit that it splits.
@@ -1029,6 +1061,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 front_end: None,
                 accepted: false,
                 for_texts: &[],
+                digest_judges: false,
                 spaces: OnceCell::new(),
             };
             let causes = judged.causes(&[], Default::default()).unwrap();
@@ -1160,6 +1193,7 @@ fn with_refused<R>(
             front_end: None,
             accepted: false,
             for_texts: &[],
+            digest_judges: false,
             spaces: OnceCell::new(),
         };
         test(&judged, of.stop)
