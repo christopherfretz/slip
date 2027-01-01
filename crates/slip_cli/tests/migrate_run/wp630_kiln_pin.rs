@@ -446,7 +446,8 @@ fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file(
 ///   enumerator ends the same.
 ///
 /// The engine rejects the first image of the first at both pins and then lets `E` stay
-/// too (WP-636), so `k` moves. It publishes the second at both. With `--site-ladders`
+/// too (WP-636), so `k` moves. The error is at the name `E`, whose other spellings are
+/// tried first and do not help, so `E` stays as a refuted name (WP-1126). It publishes the second at both. With `--site-ladders`
 /// `k` moves in all of them, as before. Each published image returns 4 as the source
 /// does, with g++ 13, g++ 14 and clang++ 19.
 #[test]
@@ -500,7 +501,9 @@ fn wp630_a_staying_user_of_an_enumerator_does_not_keep_its_file() {
                     let rows = first_rejected(&tag, &summary);
                     assert!(rows.contains(&("diagnostic", conflict)), "{tag}: {rows:?}");
                     let stays = stays(&summary);
-                    let [(units, "diagnostic", _)] = &stays[..] else { panic!("{tag}: {stays:?}") };
+                    let [(units, "refuted_name", _)] = &stays[..] else {
+                        panic!("{tag}: {stays:?}")
+                    };
                     assert_eq!(units, &["legacy::E"], "{tag}");
                     assert_eq!(values.len(), 2, "{tag}: {summary:?}");
                     assert!(patch.contains(k), "{tag}: {patch}");
