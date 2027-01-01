@@ -144,6 +144,6 @@ p80	gnu++23	-	3	boost	published	-	-	ok
 p81	gnu++23	-	3	-	published	-	-	ok
 p82	gnu++23	-	3	-	published	-	-	ok
 p82b	gnu++23	-	3	-	published	-	-	ok
-p83	gnu++23	-	3	-	list	conflict collision/binding (denotes_other)	step:rename	decision
+p83	gnu++23	-	3	-	list	conflict collision/binding (denotes_other)	step:rerun	decision
 p83b	gnu++23	-	3	-	published	-	-	ok
 p84	gnu++23	-	3	-	published	-	-	ok
