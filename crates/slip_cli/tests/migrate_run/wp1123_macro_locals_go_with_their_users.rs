@@ -179,7 +179,7 @@ const PATH_BEFORE: &str = r#"--- m.cpp
 +int main() { return legacy::proj::rx::Util::read() + acme::proj::rx::a(); }
 "#;
 /// The patch of `other.h` beside them.
-const OTHER_H: &str = r#"--- other.h
+const OTHER_H: &str = "--- other.h
 +++ other.h
 @@ -1,4 +1,4 @@
  #pragma once
@@ -187,7 +187,7 @@ const OTHER_H: &str = r#"--- other.h
 +namespace acme { namespace proj { namespace other {
  inline int one() { return 1; }
  } } }
-"#;
+";
 
 struct Ran {
     root: case_scratch::Scratch,
