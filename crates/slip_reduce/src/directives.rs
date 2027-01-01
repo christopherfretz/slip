@@ -797,6 +797,77 @@ mod tests {
         assert_eq!(of(not_selected), [Retarget, Retarget]);
     }
 
+    /// WP-1114: which of the keys that a reader finds through the directive, and which lists
+    /// of Kiln's, show that a part of the nominated namespace stays. `k(8)` and `k(7)` are
+    /// unknown to the fold.
+    #[test]
+    fn wp1114_which_stayers_are_shown_in_the_nominated_namespace() {
+        use crate::fold::EntityInfo;
+        use slip_model::keys::KeyKind;
+        use slip_model::migrate::{DirectiveWitnessGap, MigrateRule, Policy};
+
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let path = |text: &str| -> Vec<Vec<u8>> {
+            text.split("::").map(|part| part.as_bytes().to_vec()).collect()
+        };
+        let entity = |(n, at): (u8, &str)| {
+            let info = EntityInfo {
+                key: k(n),
+                kind: KeyKind::Function,
+                name: format!("e{n}"),
+                namespace_path: path(at),
+                designator: None,
+                ever_dependency: false,
+                ever_owned: true,
+                ever_unit: true,
+                units: BTreeSet::new(),
+            };
+            (k(n), info)
+        };
+        // Of each namespace, the first moves and the second stays. `legacy::all` moves.
+        let (sub, deep) = ("legacy::sub", "legacy::sub::deep");
+        let declared = [(1, "legacy"), (2, "legacy"), (3, sub), (4, sub), (5, deep), (6, deep)];
+        let entities: BTreeMap<_, _> =
+            declared.into_iter().chain([(10, "legacy::all")]).map(entity).collect();
+        let pin = || BTreeSet::from([StayReason::S6Pin]);
+        let stay_set = BTreeMap::from([2, 4, 6].map(|n| (k(n), pin())));
+        let ctx = FoldContext {
+            rule: &rule,
+            policy: &Policy::default(),
+            stay_set: &stay_set,
+            entities: &entities,
+            local_entities: &BTreeMap::new(),
+            residents: &BTreeMap::new(),
+            local_residents: &BTreeMap::new(),
+            proposes: true,
+        };
+        let sides = Sides::new(&ctx);
+        let list = |keys: &[u8], namespaces: &[&str], unkeyed| DirectiveWitnessRecord::Exact {
+            keys: keys.iter().map(|&n| k(n)).collect(),
+            namespaces: namespaces.iter().map(|at| path(at)).collect(),
+            unkeyed,
+        };
+        // A known stayer: in the nominated namespace or below it, never above it.
+        for (nominee, shown) in [("legacy", &[2, 4, 6][..]), (sub, &[4, 6]), (deep, &[6])] {
+            for n in 1..=8 {
+                let want = shown.contains(&n);
+                assert_eq!(sides.stays_in(&ctx, &path(nominee), &k(n)), want, "{nominee} {n}");
+                // The list says of an unknown one that it is declared under the old root.
+                let listed = sides.witnessed_stayer(&ctx, &path(nominee), &list(&[n], &[], false));
+                assert_eq!(listed, want || n > 6, "{nominee} {n}");
+            }
+        }
+        let witnessed = |list| sides.witnessed_stayer(&ctx, &rule.from, &list);
+        assert!(!witnessed(DirectiveWitnessRecord::none()));
+        assert!(!witnessed(list(&[1, 3, 5], &["legacy::all"], false)));
+        // A namespace with a stayer, or with nothing that the fold knows.
+        assert!(witnessed(list(&[1], &["legacy::all", sub], false)));
+        assert!(witnessed(list(&[1], &["legacy::empty"], false)));
+        assert!(witnessed(list(&[1], &[], true)));
+        let reasons = vec![DirectiveWitnessGap::UnrecordedCandidates];
+        assert!(witnessed(DirectiveWitnessRecord::Unknown { reasons }));
+    }
+
     fn k(n: u8) -> Digest {
         Digest([n; 32])
     }
