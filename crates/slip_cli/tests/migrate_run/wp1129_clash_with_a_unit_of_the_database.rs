@@ -7,6 +7,7 @@ use super::conflict_resolutions::{file, shell, steps};
 use super::wp584_operators::write_image;
 use super::wp636_stays::gccs;
 use super::*;
+use std::process::Command;
 
 /// All that a unit of the move reads of the library.
 const DEP: &str = "#pragma once\nnamespace neu { class Graph; }\n";
@@ -21,7 +22,8 @@ const MAIN: &str = "#include \"dep.h\"
 int legacy::Node::print() const { return 0; }
 int main() { legacy::Graph_legacy g; return g.n.print(); }
 ";
-const LIBRARY: &str = "namespace neu { struct Node { int print() const; }; class Graph { Node n; }; }
+const LIBRARY: &str =
+    "namespace neu { struct Node { int print() const; }; class Graph { Node n; }; }
 int neu::Node::print() const { return 1; }
 ";
 /// The library's header: the class with its member, which is not defined.
@@ -88,7 +90,11 @@ fn run_with(
 impl Ran {
     /// Nothing is published. The list of the causes.
     fn list(&self) -> Value {
-        causes_of(&self.root, &(self.code, self.said.clone()));
+        let stop = get_str(&self.summary, "stop_reason");
+        assert_eq!((self.code, stop), (1, Some("conflicts")), "{}", self.said);
+        for file in ["final.patch", "vfs.json"] {
+            assert!(!self.root.join(file).exists(), "{file}: {}", self.said);
+        }
         json::parse(&fs::read(self.root.join("rounds/conflicts.json")).unwrap()).unwrap()
     }
 
@@ -183,8 +189,8 @@ fn wp1129_the_rename_of_the_moving_class_ends_the_clash() {
     let command = &get_field(&items(&list)[0], "resolutions").and_then(Value::as_array).unwrap()[0];
     let (code, said) = shell(&ran.root, get_str(command, "command").unwrap());
     assert_eq!(code, 0, "{said}");
-    let [res, main] = ["res.h", "m.cpp"]
-        .map(|name| fs::read_to_string(ran.root.join("src").join(name)).unwrap());
+    let [res, main] =
+        ["res.h", "m.cpp"].map(|name| fs::read_to_string(ran.root.join("src").join(name)).unwrap());
     assert!(res.contains("struct Node_legacy {") && main.contains("legacy::Node_legacy::print"));
     let renamed = run("renamed", &units, &[("res.h", &res), ("m.cpp", &main)], RENAME);
     assert!(renamed.said.contains(&format!("checked: {RENAME}")), "{}", renamed.said);
