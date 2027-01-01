@@ -150,16 +150,22 @@ fn told(tag: &str, macros: &str, main: &str) -> [Vec<String>; 3] {
     asked(tag, macros, main).unwrap()
 }
 
+/// What the run asks of a parse. Without it no declaration is known to be read-only.
+fn recorded() -> ParseOptions<'static> {
+    let mut options = ParseOptions::default();
+    options.decl_extents_only = true;
+    options.pp_record = true;
+    options.resolve_skipped_includes = true;
+    options
+}
+
 /// [`told`], or why `sides` has no answer.
 fn asked(tag: &str, macros: &str, main: &str) -> Result<[Vec<String>; 3], String> {
     let scratch = Scratch::in_test_root_or_temp(&format!("wp996-{tag}")).unwrap();
     let files = [("m.h", macros.as_bytes()), ("a.cpp", main.as_bytes())];
     let tree = Tree::new(&scratch, "case", &files).unwrap();
     let observer = tree.observer("a.cpp", "gnu++23", &[]);
-    let mut options = ParseOptions::default();
-    options.decl_extents_only = true;
-    options.pp_record = true;
-    options.resolve_skipped_includes = true;
+    let options = recorded();
     let of = |unit: &Unit<'_>| {
         let (ast, sm) = (unit.ast(), unit.sm());
         let path = |f: FileId| sm.file_name(f).as_bytes().to_vec();
@@ -297,4 +303,52 @@ namespace legacy { namespace whole { using enum E; } }\n";
     let stays = ["Enum legacy::E", "Function legacy::whole::w()"];
     let [_, told, _] = told("divided", header, main);
     assert_eq!(told, stays);
+}
+
+/// The move of `a.cpp` with nothing kept in an owned file, or why there is none. `m.h` alone is
+/// read-only.
+fn judged(tag: &str, header: &str, main: &str) -> Result<(), String> {
+    let scratch = Scratch::in_test_root_or_temp(&format!("wp1100-{tag}")).unwrap();
+    let files = [("m.h", header.as_bytes()), ("a.cpp", main.as_bytes())];
+    let tree = Tree::new(&scratch, "case", &files).unwrap();
+    let observer = tree.observer("a.cpp", "gnu++23", &[]);
+    let of = |unit: &Unit<'_>| {
+        let (ast, sm) = (unit.ast(), unit.sm());
+        let path = |f: FileId| sm.file_name(f).as_bytes().to_vec();
+        let input = Input { ast, sm, subject_path: &path, inclusions: unit.inclusions() };
+        let dependency = |f: FileId| sm.file_name(f).ends_with("m.h");
+        let read_only = ReadOnly::new(&dependency);
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let mut dropped = BTreeMap::new();
+        with_judged_move(unit, &input, &rule, &[], read_only, &mut dropped, |_| ())
+            .map_err(|no| no.why)
+    };
+    tree.parse(&observer, &recorded(), of).unwrap().1.unwrap()
+}
+
+/// WP-1100, `spec/landed/migrate/WP-956.md`. A read-only specialization in an unnamed namespace
+/// is on the list of what stays. The front end takes the list if the template stays too, and
+/// refuses it if the template moves. In a named namespace it takes both.
+#[test]
+fn wp1100_a_specialization_in_an_unnamed_namespace_stays_only_with_its_template() {
+    let template = "template <class T> struct Tag { static int v() { return 1; } };";
+    let special = "template <> struct Tag<int> { static int v() { return 7; } };";
+    for (tag, name) in [("unnamed", ""), ("named", "in ")] {
+        let inside = |text: &str| format!("namespace legacy {{ namespace {name}{{ {text} }} }}\n");
+        let user = "namespace legacy { int use() { return 7; } }\n";
+        let both = format!("{}{}", inside(template), inside(special));
+        let main = format!("#include \"m.h\"\n{user}");
+        assert_eq!(judged(&format!("{tag}-stays"), &both, &main), Ok(()), "{tag}");
+
+        let main = format!("{}#include \"m.h\"\n{user}", inside(template));
+        let parted = judged(&format!("{tag}-parted"), &inside(special), &main);
+        if name.is_empty() {
+            let why = parted.unwrap_err();
+            let words = "InvalidRetainedSpecialization: `legacy::(anonymous namespace)::Tag<int>`";
+            assert!(why.starts_with(&format!("{REFUSED_MOVE}{words}, at ")), "{why}");
+            assert!(why.ends_with("m.h:1"), "{why}");
+        } else {
+            assert_eq!(parted, Ok(()));
+        }
+    }
 }

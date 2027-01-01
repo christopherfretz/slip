@@ -2400,6 +2400,66 @@ fn content_key_id_returns_key_for_content_and_not_a_unit_for_non_content() {
     });
 }
 
+/// The keys that `Keys::directive_key` gives the using-directives of `src`, in their order.
+fn directive_keys(src: &str) -> Vec<Digest> {
+    snippet(src, |input| {
+        let mut keyer = Keys::new(input);
+        let directives = of_kind(input.ast, DeclKind::UsingDirective);
+        directives
+            .into_iter()
+            .map(|d| keyer.directive_key(d).unwrap_or_else(|e| panic!("{e:?}")))
+            .collect()
+    })
+}
+
+/// WP-1076 (`spec/landed/migrate/WP-1076.md` §1): a using-directive in a block has no key of
+/// its own. `Keys::directive_key` gives it one, of what it finds and of the unit that holds
+/// it. At namespace scope the key is the unit's.
+#[test]
+fn wp1076_a_directive_in_a_block_has_a_key_of_its_holder_and_what_it_finds() {
+    let src = "namespace a { namespace n {} } namespace b { namespace n {} }\n\
+               using namespace a;\n\
+               void f() { using namespace a; }\n\
+               void g() { using namespace a; { using namespace b; } using namespace a; }\n\
+               struct S { void m() { using namespace a; } };\n\
+               void l() { auto c = [] { using namespace a; }; }\n\
+               template <class T> void t() { using namespace a; }\n";
+    let keys = directive_keys(src);
+    let [file, plain, twice, other, again, method, lambda, template] = keys[..] else {
+        panic!("{keys:?}")
+    };
+    assert_eq!(twice, again, "two equal directives of one function");
+    let apart = BTreeSet::from([file, plain, twice, other, method, lambda, template]);
+    assert_eq!(apart.len(), 7, "{keys:?}");
+    snippet(src, |input| {
+        let mut keyer = Keys::new(input);
+        let directives = of_kind(input.ast, DeclKind::UsingDirective);
+        assert_eq!(keyer.content_key_id(directives[0]), Ok(file));
+        for &d in &directives[1..] {
+            assert_eq!(keyer.content_key_id(d), Err(NoKey::NotAUnit));
+        }
+        assert_eq!(
+            keyer.directive_key(one(input.ast, "f", DeclKind::Function)),
+            Err(NoKey::NotAUnit)
+        );
+    });
+}
+
+/// WP-1076: the same text in a header. Two readers that find one namespace by it have one
+/// key, whatever else they declare, and two that find two namespaces have two.
+#[test]
+fn wp1076_readers_that_find_two_namespaces_have_two_keys() {
+    let header = "namespace a { inline void f() { using namespace n; } }\n";
+    let key = |before: &str| {
+        let keys = directive_keys(&format!("{before}\n{header}"));
+        let [key] = keys[..] else { panic!("{keys:?}") };
+        key
+    };
+    let far = key("namespace n {}");
+    assert_eq!(far, key("int x; namespace n { int y; }"));
+    assert_ne!(far, key("namespace n {} namespace a { namespace n {} }"));
+}
+
 /// WP-237 FR1 (F2; promoted from review-237 probe `zz_review237_class_explicit_inst_member_looks_own`):
 /// Since Kiln WP-3954 (`34d2bc029`), a class-level explicit instantiation propagates
 /// `ExplicitInstantiationDefinition` / `ExplicitInstantiationDeclaration` onto defined
