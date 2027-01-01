@@ -194,7 +194,7 @@ pub(crate) fn build_and_publish(
             code = status::FINDINGS;
         }
     }
-    if let Some(other) = OtherLanguage::of(&plan) {
+    for other in OtherLanguage::of(&plan) {
         let _ = write!(out, "{}", other.lines());
     }
     Ok((plan, id, code))

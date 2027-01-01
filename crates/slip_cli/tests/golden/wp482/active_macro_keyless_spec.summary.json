@@ -85,6 +85,7 @@
   "macro_pin_none": 0,
   "macro_pin_none_by_reason": {},
   "max_rounds": 4,
+  "not_checked": "not checked: names that only a command outside this database declares, or a library that no command of it reads",
   "overlay": "<normalized>",
   "paired_routes": 0,
   "phases": {

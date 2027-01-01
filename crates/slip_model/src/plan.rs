@@ -98,7 +98,8 @@ pub struct Excluded {
     pub file: Vec<u8>,
     pub reason: Reason,
     /// Human-readable; for `UnsupportedFlag`, the flag; for `OtherLanguage`,
-    /// the language ([`FORTRAN`] or [`FORTRAN_PREPROCESSED`]).
+    /// the language ([`FORTRAN`], [`FORTRAN_PREPROCESSED`], [`C`] or
+    /// [`ASSEMBLER`]).
     pub detail: String,
 }
 
@@ -106,6 +107,10 @@ pub struct Excluded {
 pub const FORTRAN: &str = "Fortran";
 /// The same, for Fortran that is preprocessed: it can include C headers.
 pub const FORTRAN_PREPROCESSED: &str = "Fortran, preprocessed";
+/// The same, for a C source whose command the front end refuses.
+pub const C: &str = "C";
+/// The same, for assembler that is not `not_a_compile` by its file's name.
+pub const ASSEMBLER: &str = "assembler";
 
 /// The plan (`spec/model.md` §7).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,14 +131,14 @@ pub struct Plan {
 impl Plan {
     /// The excluded commands of another language that no change of C++ code
     /// reaches: they are no build that the run failed to read
-    /// (`spec/migrate.md` §1.1). Preprocessed Fortran can include C headers,
-    /// so it is one only in a plan that declares its closed world.
+    /// (`spec/migrate.md` §1.1). All but plain Fortran can include C headers,
+    /// so they are such commands only in a plan that declares its closed world.
     pub fn beside(&self) -> impl Iterator<Item = &Excluded> {
         self.excluded.iter().filter(|x| self.is_beside(x))
     }
 
     /// See [`Self::beside`].
     pub fn is_beside(&self, x: &Excluded) -> bool {
-        x.reason == Reason::OtherLanguage && (self.closed_world || x.detail != FORTRAN_PREPROCESSED)
+        x.reason == Reason::OtherLanguage && (self.closed_world || x.detail == FORTRAN)
     }
 }

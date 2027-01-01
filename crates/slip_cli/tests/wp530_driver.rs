@@ -424,6 +424,9 @@ fn check_console(root: &Path) {
     let why = "diagnostic: reference to 'acme' is ambiguous";
     let expected = [
         "world: closed".to_owned(),
+        "not checked: names that only a command outside this database declares, or a library that \
+         no command of it reads"
+            .to_owned(),
         "judged control: nothing to publish, 1 judgment(s)".to_owned(),
         format!("first rejected {a}: {why}"),
         format!("stays all that {a} reads: 2 mover(s) held back, {why}"),
