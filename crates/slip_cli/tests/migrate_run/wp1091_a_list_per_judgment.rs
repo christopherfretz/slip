@@ -372,24 +372,13 @@ fn wp1099_the_highest_list_can_be_of_a_trial_that_is_thrown_away() {
     assert_eq!(of_judgments(&out), first(2));
     let [one, two] = [1, 2].map(|k| list(&out, &format!("conflicts.judgment-{k}.json")));
     let last = list(&out, LISTS[0]);
-    assert_eq!(
-        [&one, &two].map(|list| list.get("trial")),
-        [false, true].map(Value::Bool).each_ref().map(Some)
-    );
+    let trial = |list: &Value| list.get("trial").and_then(Value::as_bool);
+    assert_eq!([&one, &two].map(trial), [Some(false), Some(true)]);
     let ids = |list: &Value| items(list).iter().map(|i| id(i).to_owned()).collect::<Vec<_>>();
-    eprintln!(
-        "ONE {:?} {:?}\nTWO {:?} {:?}\nLAST {:?} {:?}",
-        ids(&one),
-        mains(&one),
-        ids(&two),
-        mains(&two),
-        ids(&last),
-        mains(&last)
-    );
     assert_eq!(ids(&one), ids(&last));
     assert!(ids(&two).iter().all(|id| !ids(&last).contains(id)), "{two:?}");
-    let named = |list: &Value| mains(list).concat().join(" ");
-    assert!(named(&two).contains("c.cpp") && !named(&last).contains("c.cpp"), "{two:?}");
+    assert_eq!(mains(&two), [["c.cpp"]; 3], "{two:?}");
+    assert!(!mains(&last).concat().contains(&"c.cpp"), "{last:?}");
 }
 
 /// WP-1099 (2): the given steps file has the name of a list of a judgment. The start of the run
@@ -422,7 +411,8 @@ fn wp1099_a_given_steps_file_is_not_written_over() {
         assert_eq!(status.code(), Some(i32::from(!publishes)), "{name}");
         assert_eq!(root.join("final.patch").exists(), publishes, "{name}");
 
-        assert_eq!(fs::read_to_string(&given).unwrap(), steps, "{name}");
+        let now = fs::read_to_string(&given).ok();
+        assert_eq!(now.as_deref(), Some(steps), "{name}");
         let mut files = match left {
             Some(number) => {
                 let other = format!("conflicts.judgment-{number}.");
@@ -435,10 +425,9 @@ fn wp1099_a_given_steps_file_is_not_written_over() {
         files.sort_unstable();
         assert_eq!(of_judgments(&root), files, "{name}");
         let log = text(&root, "run.log");
-        let said = log.lines().filter(|line| line.contains(": not written, ")).count();
-        assert_eq!(said, usize::from(!name.contains("41")), "{log}");
         let said = format!(": not written, {} is the given steps file", given.display());
-        assert_eq!(log.contains(&said), !name.contains("41"), "{log}");
+        let lines = log.lines().filter(|line| line.ends_with(&said)).count();
+        assert_eq!(lines, usize::from(!name.contains("41")), "{name}: {log}");
     }
 }
 
@@ -464,47 +453,47 @@ int b() { legacy::S s{2}; return s.a; }
     assert_eq!(of_judgments(&root), first(1), "{log}");
 }
 
-/// WP-1099 (5): the readers of an image are all accepted, one of them for its texts over rows of
-/// the records, and an opening that is not written refuses the image. The list of the judgment
-/// counts that reader as the final list does.
+/// WP-1099 (5): one reader is refused by the records and accepted for its texts, and nothing is
+/// against the others. The image is refused for more than its readers: the moved `hook` would
+/// become the one that a read-only header declares. The list of the judgment counts the reader
+/// as one that the digest accepts over the records, as the final list does.
 #[test]
 fn wp1099_a_reader_accepted_for_its_texts_is_counted_in_an_image_that_is_refused() {
+    let hook = "#pragma once\nnamespace acme { int hook(int); }\n";
+    let main = "namespace legacy { int hook(int x) { return x; } }
+int c();
+int main() { return legacy::hook(0) + c(); }
+";
+    // Verify has findings of `Info`, which gets another key when the operator moves in.
     let spelled = "#define STR(x) (sizeof(x) ? #x : \"\")
 inline void report(const char *) {}
-#define SHARED part::shared
-namespace legacy::part::shared { class Info { public: int v() const { return 1; } }; }
-namespace legacy::part::shared { struct Own { int n; }; }
+namespace acme {
+struct OS { static constexpr int bits = 3; };
+template <class T> struct limit { static constexpr int value = 8; };
+}
+namespace legacy { enum Kind { A, B }; bool operator<(Kind, acme::OS); struct U { int n; }; }
+namespace acme {
+template <class T> struct Info { static_assert(T::bits < limit<T>::value, \"x\"); };
+}
 namespace legacy {
-struct U { int n; };
-using namespace SHARED;
-int own(const Info *i) { return i ? i->v() : Own{0}.n; }
+bool operator<(Kind, acme::OS) { return true; }
 int says() { report(STR(legacy::U)); return 0; }
 }
-int c() { return legacy::own(nullptr) + legacy::says(); }
+int c() {
+  return sizeof(acme::Info<acme::OS>) - 1 + !(legacy::A < acme::OS()) + legacy::says();
+}
 ";
-    let user = "namespace legacy { void f(); }
-int c();
-int main() { legacy::f(); return c(); }
-";
+    let b = "#include \"dep/there.h\"\n";
     let root = test_root("wp1099-in-core");
-    let src = root.join("src");
-    fs::create_dir(&src).unwrap();
-    for (name, text) in
-        [("m.cpp", user), ("b.cpp", openings_not_written::TWO_OPENINGS), ("c.cpp", spelled)]
-    {
-        fs::write(src.join(name), text).unwrap();
-    }
-    let options = ["--judge-rounds", "3"];
-    let status = slip(&root, &["m.cpp", "b.cpp", "c.cpp"], &options).status().unwrap();
-    assert_eq!(status.code(), Some(1));
+    let files = [(PICK.0, hook), ("b.cpp", b), ("c.cpp", spelled)];
+    run(&root, main, &files, "", Some("3")).conflicts(1);
     assert_eq!(of_judgments(&root), first(1));
     for name in ["conflicts.judgment-1.json", LISTS[0]] {
         let list = list(&root, name);
-        let [item] = items(&list) else { panic!("{list:?}") };
-        assert_eq!(what(item)[1], "opening_not_written", "{list:?}");
-        let refused = get_u64(get_field(&list, "readers").unwrap(), "refused");
-        let over = get_u64(&list, "decided_by_digest_over_records");
-        assert_eq!((refused, over), (Some(0), Some(1)), "{name}: {list:?}");
+        let counts = ["decided_by_digest_over_records", "not_decided"];
+        assert_eq!(counts.map(|of| get_u64(&list, of)), [Some(1), Some(0)], "{name}: {list:?}");
+        let merged = items(&list).iter().filter(|item| what(item)[1] == "ownership_merge");
+        assert_eq!(merged.count(), 1, "{name}: {list:?}");
     }
 }
 

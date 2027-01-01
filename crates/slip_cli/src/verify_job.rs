@@ -4025,21 +4025,23 @@ mod tests {
     fn wp1099_an_image_with_the_roles_of_another_reader_is_refused() {
         use crate::image::read_overlay_for;
         use slip_exec::store::Object;
-        use slip_model::overlay::{Obligation, SpellingRole};
+        use slip_model::overlay::{Obligation, OverlaySpan, SpellingRole};
 
         let (dir, store) = test_store("wp1099-roles");
         let dir = dir.canonicalized().unwrap();
         let (job, image, _) = stopped_overlay(&dir, &store);
         let (own, other) = (job.observer.id, Digest([7; 32]));
         let mut overlay = image.overlay_of().unwrap().1.clone();
-        // `int` of `a.cpp`, which both readers read.
-        overlay.spellings = vec![Obligation { file: 0, lo: 17, hi: 20, key: Digest([3; 32]) }];
+        // The name in `new.h`, `disk_error` before the edit, which both readers read.
+        let span = OverlaySpan { pre_lo: 8, pre_hi: 18, post_lo: 8, post_hi: 21 };
+        overlay.files[1].spans = vec![span];
+        overlay.spellings = vec![Obligation { file: 1, lo: 8, hi: 21, key: Digest([3; 32]) }];
         let role = |observer| SpellingRole {
             spelling: 0,
             observer,
             role: 1,
-            pre_lo: 0,
-            pre_hi: 3,
+            pre_lo: span.pre_lo,
+            pre_hi: span.pre_hi,
             candidate_only: false,
         };
         overlay.spelling_roles = vec![role(own), role(other)];
