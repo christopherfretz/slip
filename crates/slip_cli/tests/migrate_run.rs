@@ -3171,3 +3171,6 @@ mod wp1105_names_in_a_macro_body;
 
 #[path = "migrate_run/wp1107_own_readers.rs"]
 mod wp1107_own_readers;
+
+#[path = "migrate_run/wp1114_directive_unknown_entity.rs"]
+mod wp1114_directive_unknown_entity;
