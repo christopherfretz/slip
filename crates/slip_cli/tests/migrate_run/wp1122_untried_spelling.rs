@@ -3,6 +3,8 @@
 //! names them, and its first step is a run with more judgments. In each program `old` moves
 //! to `neu`, which has an entity in the read-only `dep/neu.h`. With five judgments the name
 //! is written with such a spelling, and the value that the program computes is the same.
+use std::collections::BTreeSet;
+
 use super::conflict_list::{items, strings};
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
@@ -55,15 +57,23 @@ impl Program<'_> {
         }
     }
 
-    /// With one judgment nothing is published, and the one item has the spelling `left`.
+    /// With one judgment nothing is published, and `count` items have the spellings `left`.
     #[track_caller]
-    fn names(&self, left: &str) {
+    fn names(&self, left: &[&str], count: usize) {
         let ran = self.run("1");
         let list = ran.refused();
-        let [item] = items(&list) else { panic!("{list:?}") };
-        ran.goes_on(item, left);
-        ran.counts(&list, 1);
+        let of_place: Vec<_> = untried(&list).collect();
+        assert_eq!(of_place.len(), count, "{list:?}");
+        for item in of_place {
+            ran.goes_on(item, left);
+        }
+        ran.counts(&list, count as u64);
     }
+}
+
+/// The items that have a spelling which was not tried.
+fn untried(list: &Value) -> impl Iterator<Item = &Value> {
+    items(list).iter().filter(|item| !strings(item, "untried").is_empty())
 }
 
 impl Ran {
@@ -75,20 +85,22 @@ impl Ran {
         json::parse(file(&self.root, "conflicts.json").as_bytes()).unwrap()
     }
 
-    /// The item names the spelling `left`, and its first step is a run with more judgments.
+    /// The item names the spellings `left`, and its first step is a run with more judgments.
     #[track_caller]
-    fn goes_on(&self, item: &Value, left: &str) {
-        assert_eq!(strings(item, "untried"), [left], "{item:?}");
+    fn goes_on(&self, item: &Value, left: &[&str]) {
+        assert_eq!(strings(item, "untried"), left, "{item:?}");
         let steps = rows(item, "resolutions");
         assert_eq!(get_str(&steps[0], "step"), Some("rerun"), "{item:?}");
+        let quoted: Vec<_> = left.iter().map(|text| format!("`{text}`")).collect();
+        let (left, least) = (quoted.join(", "), 2 * left.len() + 1);
         let effect =
-            format!("the search goes on with `{left}` at a `--judge-rounds` of at least 3");
+            format!("the search goes on with {left} at a `--judge-rounds` of at least {least}");
         assert_eq!(get_str(&steps[0], "effect"), Some(&*effect));
         assert!(steps[1..].iter().all(|s| get_str(s, "step") == Some("stay")), "{item:?}");
         assert!(steps[1..].iter().all(|s| s.get("workaround").is_some()), "{item:?}");
         assert_eq!(item.get("step"), None);
         let text = file(&self.root, "conflicts.txt");
-        let line = format!("  not tried: `{left}`");
+        let line = format!("  not tried: {left}");
         assert!(text.lines().any(|l| l == line), "{text}");
         assert!(text.lines().any(|l| l == format!("  > {effect}")), "{text}");
         if let Some(report) = get_str(item, "report") {
@@ -127,11 +139,11 @@ impl Ran {
 }
 
 const HIDDEN: &str = "struct Err { int e; };\nnamespace neu { int str(Err); }\n";
-const HIDDEN_USE: &str = "struct Set {};
-static int str(Set) { return 4; }
+const HIDDEN_USE: &str = "namespace lib { struct Set {}; }
+static int str(lib::Set) { return 4; }
 namespace old {
 struct D { int f() {
-return str(Set{});
+return str(lib::Set{});
 } };
 }
 ";
@@ -141,8 +153,33 @@ return str(Set{});
 fn wp1122_a_hidden_global_function_names_its_path() {
     let main = format!("{HIDDEN_USE}int main() {{ return old::D{{}}.f() - 4; }}\n");
     let program = Program { tag: "hidden", dep: HIDDEN, main: &main, others: &[] };
-    program.names("::str");
-    program.publishes(2, &["return ::str(Set{});"]);
+    program.names(&["::str"], 1);
+    program.publishes(2, &["return ::str(lib::Set{});"]);
+    // With two the search ends before its limit, and does not say that it tried all it has.
+    let ran = program.run("2");
+    let list = ran.refused();
+    ran.goes_on(untried(&list).next().unwrap(), &["::str"]);
+    ran.counts(&list, 1);
+    let why = get_str(&list, "why_stopped").unwrap();
+    assert!(why.starts_with("the half of the judgments of `--judge-rounds`"), "{why}");
+}
+
+/// The same with an argument of a global class. It finds the function that the new namespace
+/// hides, so the first image has the call as it is.
+#[test]
+fn wp1122_a_global_argument_finds_the_hidden_function() {
+    let program = Program {
+        tag: "found",
+        dep: HIDDEN,
+        main: "struct Set {};
+static int str(Set) { return 4; }
+namespace old { struct D { int f() { return str(Set{}); } }; }
+int main() { return old::D{}.f() - 4; }
+",
+        others: &[],
+    };
+    assert_eq!(program.run("1").code, 0);
+    program.publishes(1, &["namespace neu { struct D { int f() { return str(Set{}); } }; }"]);
 }
 
 /// (2) The same where the function is found through a using-declaration.
@@ -160,7 +197,7 @@ int main() { return old::f() - 1; }
 ",
         others: &[],
     };
-    program.names("::mag");
+    program.names(&["::mag"], 1);
     program.publishes(2, &["return ::mag(1);"]);
 }
 
@@ -177,77 +214,129 @@ Value v{1};
 fn wp1122_an_ambiguous_class_names_its_path() {
     let main = format!("{VALUES_USE}int main() {{ Moves m{{1}}; return v.v - m.n; }}\n");
     let program = Program { tag: "class", dep: VALUES, main: &main, others: &[] };
-    program.names("neu::json::Value");
+    program.names(&["neu::json::Value", "::neu::json::Value"], 1);
     program.publishes(2, &["neu::json::Value v{1};"]);
 }
 
 const DEREF: &str = "namespace neu { template <class T> struct deref; }\n";
-const DEREF_USE: &str = "namespace old::tr { inline int deref(int v) { return v; } }
+const DEREF_USE: &str = "namespace old { struct W { int n; }; }
+namespace old::tr { inline int deref(int v) { return v; } }
 using namespace old;
 using namespace old::tr;
 ";
 
-/// (4) Two calls are ambiguous, and one trial writes both.
+/// (4) Two calls are ambiguous, and one trial writes both. Each has two errors.
 #[test]
 fn wp1122_two_ambiguous_calls_are_written_in_one_trial() {
-    let main = format!("{DEREF_USE}int main() {{\nint a = deref(1);\nreturn a - deref(1);\n}}\n");
+    let calls = "int main() {\nW w{1};\nint a = deref(1);\nreturn a - deref(w.n);\n}\n";
+    let main = format!("{DEREF_USE}{calls}");
     let program = Program { tag: "calls", dep: DEREF, main: &main, others: &[] };
-    let ran = program.run("1");
-    let list = ran.refused();
-    for item in items(&list) {
-        ran.goes_on(item, "neu::tr::deref");
-    }
-    ran.counts(&list, items(&list).len() as u64);
-    program.publishes(2, &["int a = neu::tr::deref(1);", "return a - neu::tr::deref(1);"]);
+    program.names(&["neu::tr::deref", "::neu::tr::deref"], 4);
+    program.publishes(2, &["int a = neu::tr::deref(1);", "return a - neu::tr::deref(w.n);"]);
 }
 
-/// (5) A using-declaration of the global namespace is ambiguous with a class that moves.
+/// The same where nothing but a namespace is in `old`. Its directive is refused first, and the
+/// calls are ambiguous only in the image that has another one. So the first list cannot name
+/// their spellings, and it takes a judgment more.
 #[test]
-fn wp1122_an_ambiguous_using_declaration_names_its_path() {
-    let program = Program {
-        tag: "declaration",
-        dep: "namespace neu { struct X {}; }\n",
-        main: "namespace old { struct Diag { int n; }; }
+fn wp1122_a_directive_is_written_before_the_ambiguous_calls() {
+    let main = "namespace old::tr { inline int deref(int v) { return v; } }
+using namespace old;
+using namespace old::tr;
+int main() {
+int a = deref(1);
+return a - deref(1);
+}
+";
+    let program = Program { tag: "directive", dep: DEREF, main, others: &[] };
+    let ran = program.run("1");
+    let list = ran.refused();
+    let [item] = items(&list) else { panic!("{list:?}") };
+    assert_eq!(get_str(item, "kind"), Some("parse_expected_namespace_name"));
+    ran.has_none_left(&list);
+    program.publishes(3, &["int a = neu::tr::deref(1);", "return a - neu::tr::deref(1);"]);
+}
+
+/// (5) GAP. A class that a using-declaration of the global namespace brings there is ambiguous
+/// with one that moves. The plan has `::Diag` for the name, but the error has a note at the
+/// class that moves, and is an error of that one (`Index::diagnostic` in `blame.rs`). Only a
+/// callee is preferred to it. So the name is not refused, the search never writes `::Diag`,
+/// and no limit of judgments helps. The list does not offer one.
+#[test]
+fn gap_wp1122_using_declaration_of_a_class() {
+    let qualifier = "namespace old { struct Diag { int n; }; }
 namespace old::tooling { struct Diag { enum L { a, b }; }; }
 using namespace neu;
 using old::tooling::Diag;
-Diag::L level = Diag::b;
-int main() { old::Diag d{1}; return level - d.n; }
-",
-        others: &[],
-    };
-    program.names("::Diag");
-    program.publishes(2, &["::Diag::L level = ::Diag::b;"]);
+Diag::L level{};
+int main() { return level; }
+";
+    // It is the same for the class itself, and for one that does not move.
+    let class = "namespace old { struct Diag { int n; }; }
+namespace old::tooling { struct Diag { int m; }; }
+using namespace neu;
+using old::tooling::Diag;
+Diag level{};
+int main() { return level.m; }
+";
+    let stays = "namespace old { struct Diag { int n; }; }
+namespace fixed { struct Diag { int m; }; }
+using namespace neu;
+using fixed::Diag;
+Diag level{};
+int main() { return 0; }
+";
+    let dep = "namespace neu { struct X {}; }\n";
+    for (tag, main) in [("qualifier", qualifier), ("class", class), ("stays", stays)] {
+        let program = Program { tag: &format!("gap-{tag}"), dep, main, others: &[] };
+        for rounds in ["1", "5"] {
+            let ran = program.run(rounds);
+            let list = ran.refused();
+            assert_eq!(judgments(&ran.summary), 1, "{tag}: {list:?}");
+            let item = &items(&list)[0];
+            assert_eq!(get_str(item, "kind"), Some("sema_ambiguous_reference"), "{tag}");
+            assert!(get_str(item, "report").unwrap().ends_with(NO_SPELLING), "{item:?}");
+            ran.has_none_left(&list);
+        }
+    }
 }
 
-/// (6) Three of them in three files: each item has the spelling of its own place, and one
-/// trial writes all of them.
+/// (6) Three of them in three files. Two of the names have one text, `deref`, and each item has
+/// the spellings of its own place. One trial writes all of them.
 #[test]
 fn wp1122_three_files_are_published_after_two_judgments() {
     let dep = format!("{HIDDEN}{VALUES}{DEREF}");
     let include = "#include \"dep/neu.h\"\n";
     let values = format!("{include}{VALUES_USE}int b() {{ Moves m{{1}}; return v.v - m.n; }}\n");
-    let calls = format!("{include}{DEREF_USE}int c() {{\nreturn deref(1) - 1;\n}}\n");
+    let calls = format!("{include}{DEREF_USE}int c() {{\nW w{{1}};\nreturn deref(1) - w.n;\n}}\n");
+    let hidden = HIDDEN_USE.replace("str(", "deref(");
     let main = format!(
-        "{HIDDEN_USE}int b();\nint c();\nint main() {{ return old::D{{}}.f() - 4 + b() + c(); }}\n"
+        "{hidden}int b();\nint c();\nint main() {{ return old::D{{}}.f() - 4 + b() + c(); }}\n"
     );
     let others = [("b.cpp", &*values), ("c.cpp", &*calls)];
     let program = Program { tag: "three", dep: &dep, main: &main, others: &others };
     let ran = program.run("1");
     let list = ran.refused();
-    assert_eq!(items(&list).len(), 3, "{list:?}");
-    for item in items(&list) {
+    let mut files = BTreeSet::new();
+    for item in untried(&list) {
         let place = get_str(get_field(item, "place").unwrap(), "file").unwrap();
-        let left = match place.rsplit('/').next().unwrap() {
-            "m.cpp" => "::str",
-            "b.cpp" => "neu::json::Value",
-            "c.cpp" => "neu::tr::deref",
+        let file = place.rsplit('/').next().unwrap();
+        let left: &[&str] = match file {
+            "m.cpp" => &["::deref"],
+            "b.cpp" => &["neu::json::Value", "::neu::json::Value"],
+            "c.cpp" => &["neu::tr::deref", "::neu::tr::deref"],
             other => panic!("{other}"),
         };
+        files.insert(file);
         ran.goes_on(item, left);
     }
-    ran.counts(&list, 3);
-    let lines = ["return ::str(Set{});", "neu::json::Value v{1};", "return neu::tr::deref(1) - 1;"];
+    assert_eq!(files.len(), 3, "{list:?}");
+    ran.counts(&list, untried(&list).count() as u64);
+    let lines = [
+        "return ::deref(lib::Set{});",
+        "neu::json::Value v{1};",
+        "return neu::tr::deref(1) - w.n;",
+    ];
     program.publishes(2, &lines);
 }
 
@@ -265,7 +354,7 @@ int main() { return old::f() - 2; }
 ",
         others: &[],
     };
-    program.names("::pick");
+    program.names(&["::pick"], 1);
     for rounds in ["3", "5"] {
         let ran = program.run(rounds);
         let list = ran.refused();

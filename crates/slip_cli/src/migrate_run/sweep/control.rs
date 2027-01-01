@@ -353,6 +353,7 @@ pub(super) fn run(
     let limited = |end: &str| matches!(end, "budget" | "nothing_to_propose");
     let goes_on = searched.as_ref().is_ok_and(|result| limited(result.forward_stop));
     let untried = late::Untried { goes_on, ..untried };
+    let left = goes_on && !untried.at.is_empty();
     let Engine {
         counts,
         judges,
@@ -514,7 +515,7 @@ pub(super) fn run(
                             let accepted = |id| equal(id) || texts.contains(&id);
                             held.retain(|id| !accepted(Digest(*id)));
                             let end = (result.stop, result.forward_stop);
-                            let mut why = m.why_stopped(end, &held);
+                            let mut why = m.why_stopped(end, &held, left);
                             why.extend(got_worse);
                             conflicts::say_why(&mut list.0, why.clone());
                             if let Value::Object(fields) = &mut trace {
@@ -531,7 +532,7 @@ pub(super) fn run(
                             let mut held = rejected.clone();
                             held.retain(|id| refused.contains(&Digest(*id)));
                             let end = (result.stop, result.forward_stop);
-                            let mut said = m.why_stopped(end, &held);
+                            let mut said = m.why_stopped(end, &held, left);
                             said.extend(got_worse);
                             conflicts::say_why(&mut list.0, said);
                             p.list_alone(list, basis)?;
