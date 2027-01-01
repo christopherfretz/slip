@@ -573,7 +573,7 @@ pub fn run_with(
 /// What a map's peak is multiplied by for a verify before
 /// [`admission::estimate`] adds its quarter, as a fraction: together the factor
 /// `F` of `spec/exec.md` §6 "Estimate", which has the measurement.
-const VERIFY_FROM_MAP: Ratio = Ratio { times: 14, over: 5 };
+const VERIFY_FROM_MAP: Ratio = Ratio { times: 13, over: 5 };
 
 /// How many run records of a phase are read for the peaks, the newest first
 /// (`spec/exec.md` §6.1 "Estimate").

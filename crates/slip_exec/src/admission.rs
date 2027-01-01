@@ -162,8 +162,8 @@ struct JobState {
     alone_next: bool,
     /// Already retried after a cap kill.
     cap_retried: bool,
-    /// It was picked before.
-    started: bool,
+    /// How often it was picked.
+    picks: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -231,7 +231,7 @@ impl Admission {
     pub fn estimate_again(&mut self, expected: impl Fn(JobKey) -> Option<u64>) {
         for &job in &self.pending {
             let state = &mut self.jobs[job];
-            if !state.started
+            if state.picks == 0
                 && let Some(peak) = expected(job)
             {
                 state.estimate = with_quarter(peak);
@@ -313,7 +313,7 @@ impl Admission {
         let job = self.pending.remove(i)?;
         let state = &mut self.jobs[job];
         state.alone_next = false;
-        state.started = true;
+        state.picks = state.picks.saturating_add(1);
         let estimate = state.estimate;
         self.seq += 1;
         self.running.push(Running {
