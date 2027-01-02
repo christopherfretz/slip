@@ -19,9 +19,12 @@ pub(super) type InCore = (Digest, TextClass, BTreeSet<Refusing>);
 
 /// Whether an image of this plan can be published for its digests. No plan that looks past a
 /// collision is, none with a gap (WP-992), and no image with stays that nobody declared
-/// (WP-980).
-pub fn can_publish(p: &Projection, basis: &Basis<'_>) -> bool {
-    p.trace.past.plans == 0 && basis.plan_gaps.is_empty() && p.trace.gaps.is_empty()
+/// (WP-980, WP-1123).
+pub fn can_publish(p: &Projection, basis: &Basis<'_>, plan: &FoldOutput) -> bool {
+    p.trace.past.plans == 0
+        && basis.plan_gaps.is_empty()
+        && p.trace.gaps.is_empty()
+        && splits(p, basis, plan).next().is_none()
 }
 
 /// The rows of the records that are no items, since the outcome digest of their reader is

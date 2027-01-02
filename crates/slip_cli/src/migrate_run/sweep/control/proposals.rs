@@ -256,7 +256,8 @@ impl Engine<'_, '_> {
         self.withheld.clear();
         self.ends_accepted = false;
         // A line of the steps file is about the image that the whole search ends on.
-        let may_end = self.driver.waivers.is_empty() && conflicts::can_publish(self.p, self.basis);
+        let (basis, plain) = (self.basis, self.driver.waivers.is_empty());
+        let may_end = plain && conflicts::can_publish(self.p, basis, basis.fold);
         if may_end && !m.settled.is_empty() {
             let accepts = self.end_accepts(c)?;
             if !(accepts && m.only_settled()) {

@@ -1490,6 +1490,24 @@ and 10 macro braces. Rows are strictly ascending by `(lo, hi, fate)` in
 this tag order, with root deliveries ordered by `(file, offset)` within
 tag 0. Unknown tags and trailing bytes are malformed.
 
+#### Kind 39 — `macro_locals` (`FACT_KIND_MACRO_LOCALS`, WP-1123)
+
+The units under `--from` that one call of a read-only macro writes into an owned
+opening and that only their translation unit knows, in the blob of the file of
+the call. A file without one has no row.
+
+```
+MacroLocals := locals: list<MacroLocal>   strictly ascending
+MacroLocal  := call:  uv                  first byte of the call
+               unit:  digest              the unit's id, as the fold has it
+               users: list<MacroUser>     strictly ascending
+MacroUser   := unit:  digest              a unit under `--from` whose text names `unit`
+               fixed: bool                1 if a name is in text that no owned file has
+```
+
+A user with names of both sorts has two entries. The holders are those of Kiln's
+written references. Only the judged pass reads the row (§4.3, step 7).
+
 ### 2.3 Survey raw fact kinds (`16..=29`)
 
 WP-192 reserves fact kinds `16..=31` and defines kinds `16..=28`. Design 11
@@ -2098,6 +2116,15 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      writer (§2.2, kind 3; fix round 8), are linked the same way. A key that already stays
      for any reason gets no `S7Primary` from a neighbour (so a specialisation
      held by S2 that pulls its primary in is `[S2DeclaredOnly]`).
+   - **Macro locals (`S7Primary`, arms `macro_local` and `macro_local_user`, WP-1123)**:
+     in the judged pass alone, from kind 39. All units of one call stay if a user
+     stays that has the name in text which no edit reaches. A user that stays and
+     has it in owned text alone holds nothing: the path is written where that text
+     takes one. This is no link: a user does not stay for them. Once a
+     step adds nothing else, a user that would move from units which stay so is
+     kept too, and the call is in `FoldOutput::split_macro_locals`.
+     A judged plan with one is not published
+     (`spec/landed/migrate/WP-1123.md`).
    - **S4 (`S4Adl`, WP-226, F1-ADL §3.3)**: implemented as a [`FoldRule`]
      registered by default in `FoldOptions::new`, reading fact kind 7
      (`lookup_holds`).
