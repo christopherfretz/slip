@@ -2,6 +2,7 @@
 //! bodies (WP-1132, `spec/landed/migrate/WP-1132.md`, `spec/verify.md` §10.2). Each program is a
 //! directory in `place_read_twice/`, all of it owned; a file `<program>.steps` beside it is its
 //! steps file.
+use super::conflict_list::{at, items, readers, strings, what};
 use super::wp463_ladders::rows;
 use super::*;
 use std::ffi::OsStr;
@@ -100,6 +101,24 @@ impl Ran {
         assert_eq!(get_str(summary, "stop_reason"), Some("conflicts"), "{program}: {said}");
         assert_eq!(patch, "", "{program}");
         self
+    }
+
+    /// The one item of the list is the name at line 1 of `file`: it is unobserved, and `unit` is
+    /// among its readers.
+    fn leaves_unobserved(self, file: &str, unit: &str) {
+        let list = fs::read(self.root.join("rounds/conflicts.json")).unwrap();
+        let list = json::parse(&list).unwrap();
+        let [item] = &items(&list)[..] else { panic!("{}", self.said) };
+        assert_eq!(what(item), ["proof", "slot", "gap", "refused"], "{}", self.said);
+        assert_eq!(get_str(item, "answer"), Some("Unobserved"), "{}", self.said);
+        let (place, line, _) = at(item);
+        assert_eq!((place, line), (file, 1), "{}", self.said);
+        let units = strings(readers(item), "first");
+        assert!(
+            units.iter().any(|path| path.ends_with(&format!("/{unit}"))),
+            "{units:?}: {}",
+            self.said
+        );
     }
 
     fn adds(&self, line: &str) {
@@ -206,4 +225,16 @@ fn wp1132_one_reading_of_the_namespace_and_one_of_a_member_is_published() {
 #[test]
 fn wp1132_two_readings_that_would_swap_their_entities_are_refused() {
     run("two-that-would-swap", 5).refused();
+}
+
+/// The source is right, and the same text would be right in the image too. That nothing is
+/// published is the stated limit of the spec ("Limits"), where only one unit has the member.
+///
+/// `main.cpp` reads the line twice with a claim, so it has an offer. `u.cpp` reads it in a third
+/// class too, whose own member makes no claim: it has none, and leaves the place unobserved.
+#[test]
+fn gap_wp1132_a_member_reading_in_one_unit_only() {
+    for judgments in [1, 5] {
+        run("member-in-one-unit", judgments).refused().leaves_unobserved("line.inc", "u.cpp");
+    }
 }
