@@ -95,13 +95,13 @@ The top process peaked at 13.4 GiB (ninth: 13.5) and all processes at 59.9 GiB (
 
 ## (d) The build, wholly by `kiln++`
 
-`-std=gnu++23 -O3 -DNDEBUG`, libstdc++ 13. `git apply --check` on a fresh copy: clean. Then the ninth pass's two edits after the move.
+`-std=gnu++23 -O3 -DNDEBUG`, libstdc++ 13. `git apply --check` on a fresh copy: clean. Then the ninth pass's two edits after the move. **Built twice.** The first build needed two repairs by hand (the traps below). Then the mended scripts built everything again from a fresh copy, with nothing done by hand: no compile and no link failed, 10 minutes in all, and every check below came out the same, down to the set of the 1,088 symbols. The figures are that second build's.
 
 | | Objects by `kiln++` | By g++ 13 | CPU, min | Median / slowest, s of CPU | Largest compile, MiB |
 |---|---|---|---|---|---|
-| LLVM's own libraries, googletest, TableGen | 1,874 of 1,875 | `X86RegisterInfo.cpp`: overflows in the unmoved tree too, section (e) | 125 | 3.3 / 129 | 680 |
-| clang's libraries and programs | 988 of 988 | none | 153 | 8.3 / 76 | 515 |
-| clang's unit tests | 266 of 266 | none | 57 | 13.5 / 55 | 652 |
+| LLVM's own libraries, googletest, TableGen | 1,874 of 1,875 | `X86RegisterInfo.cpp`: overflows in the unmoved tree too, section (e) | 119 | 3.2 / 128 | 682 |
+| clang's libraries and programs | 988 of 988 | none | 144 | 7.5 / 70 | 516 |
+| clang's unit tests | 266 of 266 | none | 57 | 13.3 / 54 | 654 |
 
 `who-made.py` compares every object on the disk with the log of the compiler calls: 3,128 of 3,129 C++ objects are `kiln++`'s and no build rule names g++. 69 of LLVM's sources are compiled at gnu++20, as in the ninth pass.
 
@@ -119,10 +119,10 @@ The top process peaked at 13.4 GiB (ninth: 13.5) and all processes at 59.9 GiB (
 
 **Two traps in the build, neither from this move:**
 
-1. **`Options.td` still spells `TargetOptions`.** The first rename of the twenty changed the class to `TargetOptions_clang` in the generated `Options.inc`, but not in `Options.td`, because no unit reads that file. When make links a generator again, it writes `Options.inc` from the old text, and `CompilerInvocation.cpp` does not compile: "no member named 'AMDGPUPrintfKind' in 'llvm::TargetOptions'". This happened here once. I put the published `Options.inc` back and built again. *Reading:* the unmoved tree would fail in the same way, and the cure is that one line of `Options.td`. `moved.sh` now links both generators first; that version has not been run from the start.
-2. **The top `Makefile` may run CMake again**, which writes g++ 13 back into every rule and removes clang's generated files. That happened while LLVM's libraries were built: five objects were g++'s. `who-made.py` found them, and they were built again by `kiln++`. The scripts now go through `Makefile2` only.
+1. **`Options.td` still spells `TargetOptions`.** The first rename of the twenty changed the class to `TargetOptions_clang` in the generated `Options.inc`, but not in `Options.td`, because no unit reads that file. When make links a generator again, it writes `Options.inc` from the old text, and `CompilerInvocation.cpp` does not compile: "no member named 'AMDGPUPrintfKind' in 'llvm::TargetOptions'". This happened here once. I put the published `Options.inc` back and built again. *Reading:* the unmoved tree would fail in the same way, and the cure is that one line of `Options.td`. `moved.sh` now links both generators first, and the second build did not meet this.
+2. **The top `Makefile` may run CMake again**, which writes g++ 13 back into every rule and removes clang's generated files. That happened while LLVM's libraries were built: five objects were g++'s. `who-made.py` found them, and they were built again by `kiln++`. The scripts now go through `Makefile2` only, and the second build did not meet this either.
 
-The steps with their times, as they happened, both traps included: [`analysis/kiln-build/steps.txt`](analysis/kiln-build/steps.txt).
+The steps with their times: [`analysis/kiln-build/steps.txt`](analysis/kiln-build/steps.txt); the first build's, both traps included: [`steps-first.txt`](analysis/kiln-build/steps-first.txt).
 
 ## (e) The front end's file
 
@@ -137,7 +137,6 @@ The steps with their times, as they happened, both traps included: [`analysis/ki
 - Any spread: one run.
 - A build with g++ or clang of this moved tree: out of this unit.
 - Why `X86RegisterInfo.cpp` takes a quarter of an hour: two small programs with the same pattern of globals compile in 0.02 s.
-- `moved.sh` from start to end in one go, in its present form.
 
 ## Files
 
