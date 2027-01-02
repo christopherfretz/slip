@@ -581,7 +581,8 @@ fn wp1146_an_image_that_is_refused_for_itself_leaves_the_reader_accepted() {
 }
 
 /// §1, the same image with a reader of spelled texts, which need no line: it is accepted and has
-/// no item. It had one of the kind `digest_different`, and was counted refused.
+/// no item. With `only` it had one of the kind `digest_different`, and was counted refused. With
+/// `first` the records accepted it before too, and the test holds that nothing changed.
 #[test]
 fn wp1146_spelled_texts_have_no_item_in_an_image_refused_for_itself() {
     let main = "void fail(const char *) {}\n#define CHECK(x) ((x) ? 0 : (fail(#x), 1))\n\
