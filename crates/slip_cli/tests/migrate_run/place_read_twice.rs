@@ -6,6 +6,9 @@ use super::wp463_ladders::rows;
 use super::*;
 use std::ffi::OsStr;
 
+#[path = "zz_wp1132_member_in_one_unit.rs"]
+mod zz;
+
 const PROGRAMS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/migrate_run/place_read_twice");
 
 struct Ran {
