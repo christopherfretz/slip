@@ -1162,7 +1162,7 @@ impl Walk<'_> {
     /// of `d` ([`crate::query::is_tu_local`]), so no binary has a symbol for it
     /// (WP-1075, `spec/verify.md` §2.1). Every opening of a namespace around `d`
     /// is in an owned file, and the name of one of them is spelled in one.
-    fn local_in_owned_openings(&mut self, d: DeclId) -> bool {
+    pub(crate) fn local_in_owned_openings(&mut self, d: DeclId) -> bool {
         if self.ats_of(d) != [Some(At::Clear), Some(At::ReadOnly)] {
             return false;
         }

@@ -9,7 +9,7 @@ use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::judge::JUDGED_AGAIN;
-use crate::migrate_run::one_pass::{NOT_WRITTEN, Share};
+use crate::migrate_run::one_pass::{MACRO_SPLIT, NOT_WRITTEN, Share};
 use crate::migrate_run::readings::Wanted;
 use crate::migrate_run::second::{
     Decided, DigestKind, Digested, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, TextClass,
@@ -38,11 +38,14 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod digest;
+mod macro_locals;
 mod overrule;
 mod resolutions;
 mod spaces;
 mod stays;
 pub(super) mod worse;
+use macro_locals::is_of_kept;
+pub(super) use macro_locals::splits;
 use overrule::UnderEqual;
 use resolutions::{Cause, Names, RERUN, Resolution, Rules, Side};
 use spaces::Spaces;
@@ -1922,6 +1925,13 @@ impl Judged<'_> {
         row.rivals = BTreeSet::from([mover, other]);
         let declared = self.p.survey.declared(file).filter(|m| m.key == mover);
         row.at = declared.map(|m| m.lo).min().map(|lo| self.at(file, lo));
+        // No reader is in the item, so nothing else says where the other one is (WP-1129).
+        if let Some((file, line, column)) = place_of(issue.evidence.get("fixed")) {
+            let file = self.root.shown(file.as_bytes());
+            let (name, shown) = (word("name").unwrap_or_default(), String::from_utf8_lossy(file));
+            row.message = format!("{}: `{name}` is declared in {shown} too", issue.cause);
+            row.declared = Some(At::Line(file.to_vec(), line, column));
+        }
         Some(row)
     }
 
@@ -2018,7 +2028,8 @@ impl Judged<'_> {
     /// WP-980. The `stay` line of each mover that stays for an opening and that a line
     /// can name.
     fn kept(&self) -> BTreeMap<Digest, String> {
-        let movers = self.p.trace.gaps.values().flat_map(|gap| &gap.movers).copied();
+        let movers = self.p.trace.gaps.values().flat_map(|gap| &gap.movers);
+        let movers = movers.chain(self.splits().flat_map(|split| &split.kept)).copied();
         resolutions::stay_lines(&movers.collect(), &self.plan.pin_names)
     }
 
@@ -2043,7 +2054,7 @@ impl Judged<'_> {
             row.evidence = said.into_bytes();
             row
         });
-        gaps.collect()
+        gaps.chain(self.splits().map(|split| self.split(split))).collect()
     }
 
     /// A row for each reader of `refused` that needs an edit at a place which keeps its
@@ -2139,7 +2150,7 @@ impl Judged<'_> {
         told: &BTreeMap<Digest, Told>,
     ) -> (Vec<Side>, Vec<Side>) {
         // What stays for an opening is to move, though not in this image.
-        let kept = item.row.kind == NOT_WRITTEN;
+        let kept = is_of_kept(&item.row.kind);
         let moves = |key: &&Digest| kept || self.image.1.contains(key) || self.space(key).is_some();
         let around = item.enclosing.iter().filter(moves);
         let around = around.filter(|_| !item.subjects.iter().any(|key| moves(&key)));
@@ -2866,6 +2877,7 @@ impl Judged<'_> {
             if self.p.trace.past.plans > 0
                 || !self.basis.plan_gaps.is_empty()
                 || !self.p.trace.gaps.is_empty()
+                || self.splits().next().is_some()
             {
                 return self.left(causes, &BTreeSet::new());
             }
@@ -3014,7 +3026,7 @@ impl Steps {
         // way of its own to end the item.
         let of = roots.flat_map(|item| {
             let steps = self.of.get(own_text(item, "id")).map_or(&[][..], Vec::as_slice);
-            let together = own_text(item, "kind") == NOT_WRITTEN;
+            let together = is_of_kept(own_text(item, "kind"));
             steps.chunks(if together { 1 } else { steps.len().max(1) })
         });
         let mut lines = resolutions::proposed(of, given);
@@ -3200,6 +3212,13 @@ fn in_words(local: bool, name: Option<&str>) -> String {
         (true, None) => "a file-local entity".into(),
         (false, None) => "an entity without a name".into(),
     }
+}
+
+/// The file, the line and the column of a place in the evidence of an issue, if it has one.
+fn place_of(at: Option<&Value>) -> Option<(&str, u64, u64)> {
+    let number = |key| at?.get(key)?.as_u64().filter(|n| *n != 0);
+    let file = at?.get("file")?.as_str().filter(|file| !file.is_empty())?;
+    Some((file, number("line")?, number("column")?))
 }
 
 fn issue_text(issue: &Issue) -> String {
