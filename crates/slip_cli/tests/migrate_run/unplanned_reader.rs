@@ -30,6 +30,10 @@ pub(super) const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 const RUNS: [(&str, &[&str]); 2] =
     [("one-pass", &["--placement-assumptions", ONE_PASS[0], ONE_PASS[1], ONE_PASS[2]]), MODES[1]];
 
+/// The one pass in which the records judge where they can.
+const FIRST: (&str, &[&str]) =
+    ("first", &["--placement-assumptions", "--judged-control", "--outcome-digest", "first"]);
+
 /// `std::move`, without the rest of `<utility>`.
 const STD: &str = "#pragma once
 namespace std {
@@ -154,7 +158,7 @@ fn migrate(
     std: &str,
 ) -> (case_scratch::Scratch, Value, String) {
     let tag = format!("unplanned-{}-{}-{}", program.name, mode.0, &std[3..]);
-    let steps = if mode == RUNS[0] { program.list.1 } else { "" };
+    let steps = if [RUNS[0], FIRST].contains(&mode) { program.list.1 } else { "" };
     run_files(&tag, &program.files, steps, mode, std)
 }
 
@@ -359,8 +363,12 @@ fn published(
 /// The one pass writes `::std::move`, and `Opt` moves (WP-896). The ladders keep
 /// the call, and with it the class, or they publish nothing.
 fn one_pass_writes_the_call(program: &Program) {
+    writes_the_call(program, RUNS[0]);
+}
+
+fn writes_the_call(program: &Program, mode: (&str, &[&str])) {
     for std in STANDARDS {
-        let one_pass = published(program, RUNS[0], "refusal_free", std).unwrap();
+        let one_pass = published(program, mode, "refusal_free", std).unwrap();
         assert_eq!(holder(&one_pass), "acme", "{} {std}", program.name);
         let text = fs::read_to_string(one_pass.join("src/opt.h")).unwrap();
         assert!(text.contains("(::std::move(y))"), "{} {std}\n{text}", program.name);
@@ -537,16 +545,41 @@ fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
     }
 }
 
+const GROWN: &str = "namespace acme { namespace std { using ::std::move; \
+                     template <class T> T move(T &t) { T r = t; r.n += 40; return r; } } }\n";
+
 /// The call still finds the function it found, and one more.
 #[test]
 fn wp798_a_call_is_written_where_the_set_grows() {
-    let grown = "namespace acme { namespace std { using ::std::move; \
-                 template <class T> T move(T &t) { T r = t; r.n += 40; return r; } } }\n";
-    finds_another_function("grown", "dep/other.h", grown);
-    // Nobody makes an object, so nothing but the definition is there to check.
+    finds_another_function("grown", "dep/other.h", GROWN);
+    // Nobody makes an object, so nothing but the definition is there to check. The digest alone
+    // does not see it: the next test.
     let class = opt(INCLUDE, "", MOVE);
-    let unused = unplanned_reader_uses_it("grown-unused", ("dep/other.h", grown), class, false);
-    one_pass_writes_the_call(&unused);
+    let unused = unplanned_reader_uses_it("grown-unused", ("dep/other.h", GROWN), class, false);
+    writes_the_call(&unused, FIRST);
+}
+
+/// WP-1128: where the digest alone judges, it is equal, for no unit emits the call. So the call
+/// keeps its text and `Opt` moves. Verify still has the name against the image.
+#[test]
+fn wp1128_a_call_that_no_unit_emits_stays_where_the_set_grows() {
+    let program = unplanned_reader_uses_it(
+        "grown-unused-settled",
+        ("dep/other.h", GROWN),
+        opt(INCLUDE, "", MOVE),
+        false,
+    );
+    for std in STANDARDS {
+        let (root, summary, patch) = migrate(&program, RUNS[0], std);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{std}: {summary:?}");
+        assert!(!patch.contains("::std::move"), "{std}\n{patch}");
+        let (code, report) = verify(&root, &summary, false, std);
+        assert_eq!((code, get_str(&report, "verdict")), (1, Some("not_verified")), "{std}");
+        let before = value(&root, "src", std);
+        apply(&root);
+        assert_eq!((before, value(&root, "src", std)), (7, 7), "{std}\n{patch}");
+        assert_eq!(holder(&root), "acme", "{std}");
+    }
 }
 
 /// The image would not compile in that reader: `acme::std` has no `move`, or
