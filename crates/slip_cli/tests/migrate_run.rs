@@ -3207,3 +3207,6 @@ mod wp1134_step_for_the_mover;
 
 #[path = "migrate_run/wp1145_directive_in_the_first_proposal.rs"]
 mod wp1145_directive_in_the_first_proposal;
+
+#[path = "migrate_run/zz_wp1145_two_readers.rs"]
+mod zz_wp1145_two_readers;
