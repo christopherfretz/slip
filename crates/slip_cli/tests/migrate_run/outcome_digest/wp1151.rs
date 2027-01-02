@@ -1,13 +1,24 @@
 //! WP-1151: constant objects that point at each other, and a value that is read through a
 //! constant array of pointers (`spec/digest.md` §11, scheme 37). The front end reads each
-//! initializer once, and a pointer of a constant array when it is loaded.
+//! initializer once, and a pointer of a constant array when it is loaded. WP-1153: an address
+//! that an object holds directly is stored without a read of the other object (scheme 38).
 use super::*;
+
+/// [`without_a_compiler`], by the digest alone. A front end that does not come to an end of a
+/// unit is killed after a minute, by the limit that the tool has for a unit.
+fn ended_in_time(tag: &str, case: &Case) -> Ended {
+    let limit = ["--observer-timeout", "60"];
+    let ended = without_a_compiler(tag, case, &[&ONLY[..], &limit].concat());
+    let killed = [&ended.out, &ended.ran.said].iter().any(|s| s.contains("exceeded the observer"));
+    assert!(!killed, "{tag}: the front end did not come to an end: {}", ended.out);
+    ended
+}
 
 /// The image is published by the digest alone, and the program prints `expected` from the
 /// source and from the image.
 fn published_and_prints(tag: &str, main: &str, expected: &str) {
     let case = program(tag, main);
-    let ended = without_a_compiler(tag, &case, &ONLY);
+    let ended = ended_in_time(tag, &case);
     ended.published();
     assert_eq!(ended.table("accepted", "equal"), 1, "{}", ended.out);
     assert_eq!(ended.image("m.cpp"), main.replace("legacy", "acme"));
@@ -83,4 +94,59 @@ constexpr int k = read(0) * 10 + list[1]->next->v;
 }
 int main() { printf(\"%d %d %d\\n\", legacy::a.v, legacy::b.v, legacy::k); }\n";
     published_and_prints("wp1151-array", main, "111 111011 77\n");
+}
+
+/// `n` objects, each with the addresses of the others in it and a number that is converted
+/// from a constant of a floating type; `sum` reads `read` through them. The addresses are
+/// members of their own, or the elements of one array (`array`).
+fn records_with_addresses(n: usize, array: bool, read: &str) -> String {
+    let others = |i: usize| (0..n).filter(move |&other| other != i);
+    let (members, [open, close]) = if array {
+        (format!("const N *o[{}]; ", n - 1), ["{", "}"])
+    } else {
+        (["a", "b", "c"][..n - 1].iter().map(|m| format!("const N *{m}; ")).collect(), ["", ""])
+    };
+    let names: Vec<_> = (0..n).map(|i| format!("n{i}")).collect();
+    let mut objects = String::new();
+    for i in 0..n {
+        let addresses: Vec<_> = others(i).map(|other| format!("&n{other}")).collect();
+        let addresses = addresses.join(", ");
+        writeln!(objects, "const N n{i} = {{{open}{addresses}{close}, int(d)}};").unwrap();
+    }
+    format!(
+        "extern \"C\" int printf(const char *, ...);
+namespace legacy {{
+const double d = 1;
+struct N {{ {members}int v; }};
+extern const N {};
+{objects}int sum() {{ return {read}; }}
+}}
+int main() {{ printf(\"%d\\n\", legacy::sum()); }}\n",
+        names.join(", ")
+    )
+}
+
+/// Three and four objects that hold each other's addresses directly. The front end of before
+/// WP-1153 does not come to an end of them: it read the other object for its address, and each
+/// such read threw away what was known of the ones before.
+#[test]
+fn wp1153_three_records_that_hold_each_others_addresses_are_read_and_published() {
+    let main = records_with_addresses(3, false, "n0.a->v + n1.b->v + n2.a->b->v");
+    assert!(main.contains("\nconst N n1 = {&n0, &n2, int(d)};\n"), "{main}");
+    published_and_prints("wp1153-three", &main, "3\n");
+}
+
+/// The same with four objects.
+#[test]
+fn wp1153_four_records_that_hold_each_others_addresses_are_read_and_published() {
+    let main = records_with_addresses(4, false, "n0.a->v + n1.b->v + n2.c->v + n3.a->b->c->v");
+    published_and_prints("wp1153-four", &main, "4\n");
+}
+
+/// The same with the addresses in an array that is a member.
+#[test]
+fn wp1153_the_same_with_the_addresses_in_an_array_member() {
+    let main = records_with_addresses(3, true, "n0.o[0]->v + n1.o[1]->v + n2.o[0]->o[1]->v");
+    assert!(main.contains("\nconst N n1 = {{&n0, &n2}, int(d)};\n"), "{main}");
+    published_and_prints("wp1153-array-member", &main, "3\n");
 }
