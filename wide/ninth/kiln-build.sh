@@ -3,7 +3,7 @@
 # has filled. What is not clang's (LLVM's own libraries, googletest, clang-tblgen) stays as g++ 13 made it.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-B="$(realpath "$1")/build" W="$(realpath -m "$3")"; export KILN_CXX="$(realpath "$2")" KILN_LOG="$W/calls.jsonl"; mkdir -p "$W"
+B="$(realpath "$1")/build" W="$(realpath -m "$3")"; export KILN_CXX="$(realpath -s "$2")" KILN_LOG="$W/calls.jsonl"; mkdir -p "$W"
 say() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$W/steps.txt"; }
 cd "$B"; date +%s > "$W/began"
 find tools/clang \( -name '*.o' -o -name '*.a' \) -not -path '*/utils/TableGen/*' -delete

@@ -1,0 +1,16 @@
+00:03:24 clang-tblgen (linked again): exit 0
+00:08:36 make -k tools/clang/all: exit 2
+00:08:36 bin/clang: not linked
+00:10:57 make -k ClangUnitTests: exit 2
+00:10:57 done
+00:11:00 tests: programs built 25, run 25 (whole 25); tests passed 18118, failed 1; shards that ended otherwise 0
+ended
+00:11:01 again, with the C++ library linked
+00:11:12 make -k tools/clang/all: exit 0
+00:11:12 bin/clang: linked
+00:11:12 clang --version: exit 0; clang version 19.1.7
+00:11:12 hello in C: exit 0; hello from C
+00:11:13 hello in C++: exit 0; hello from C++ 6
+00:11:17 make -k ClangUnitTests: exit 0
+00:11:19 tests: programs built 28, run 28 (whole 28); tests passed 18214, failed 1; shards that ended otherwise 0
+00:11:19 all done

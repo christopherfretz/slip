@@ -9,7 +9,9 @@ command, the ones the run's own database has beside the build folder's: libstdc+
 import fcntl, json, os, resource, subprocess, sys, time
 a = [x for x in sys.argv[1:] if x != '-fno-lifetime-dse']
 a = ['-std=gnu++23' if x == '-std=c++23' else x for x in a]
-c = [os.environ['KILN_CXX'], '--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13'] + a
+# The name decides whether the C++ library is linked: a path that was resolved to `kiln` gets its `++` back.
+cxx = os.environ['KILN_CXX']
+c = [cxx if cxx.endswith('++') else cxx + '++', '--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13'] + a
 cap = 8 << 30
 t = time.time()
 r = subprocess.run(c, stderr=subprocess.PIPE, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (cap, cap)))

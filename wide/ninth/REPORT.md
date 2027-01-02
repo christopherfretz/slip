@@ -1,11 +1,11 @@
-all of clang, twenty names renamed, 19 hand edits, tool = main 5e1a7d032b81 + front end 18ee6cfd5249 (unlanded), 1,242 units, 64 CPUs, judgments run 1 (of 3 allowed): judgment y at minute 93.3 (began 50.0); ended by itself y (exit 0); published y (2,118 files); list n: 0 items, 0 roots, conflicts 0, gaps 0, items without a step 0; readers accepted 1,242, refused 0, image not parsed 0, no verdict 0; parsing units with an equal digest 1,235 of 1,242, the other 7 equal in the core; stayers 0 of 14,429; workers 50; peaks 13.5 GiB (top process) / 60.7 GiB (all processes, sampled); our own toolchain: under way; built with the cross-toolchain (g++ 13): objects 980 of 980; linked y; hello y; tests 18,214 of 18,215 in 28 programs (the one fails unmoved too); hand edits after the move 1 (13 more lines for the texts of generators)
+all of clang, twenty names renamed, 19 hand edits, tool = main 5e1a7d032b81 + front end 18ee6cfd5249 (unlanded), 1,242 units, 64 CPUs, judgments run 1 (of 3 allowed): judgment y at minute 93.3 (began 50.0); ended by itself y (exit 0); published y (2,118 files); list n: 0 items, 0 roots, conflicts 0, gaps 0, items without a step 0; readers accepted 1,242, refused 0, image not parsed 0, no verdict 0; parsing units with an equal digest 1,235 of 1,242, the other 7 equal in the core; stayers 0 of 14,429; workers 50; peaks 13.5 GiB (top process) / 60.7 GiB (all processes, sampled); built with our own toolchain (kiln++ of the same front-end commit, gnu++23, libstdc++ 13): moved tree objects 1,246 of 1,246 (980 of clang, 266 of its tests); linked y; hello y; tests 18,214 of 18,215 in 28 programs; the unmoved tree the same in each of these, units that build unmoved and not moved 0, tests with another result 0; built with the cross-toolchain (g++ 13): objects 980 of 980; linked y; hello y; tests 18,214 of 18,215 in 28 programs (the one fails unmoved too); hand edits after the move 1 (13 more lines for the texts of generators)
 
 Every figure is `tool = main 5e1a7d032b81 + front end 18ee6cfd5249 (unlanded)`, with nineteen hand edits, from ONE run, unless it says otherwise. The front-end commit is under review there. The hand edits are not reviewed. The *unmoved tree* is the run's input, with the twenty renames and the 19 edits. A *reading* is what I conclude from code and counts. Places are relative to `clang`.
 
 **Did all of clang publish? Yes, in one judgment: 14,429 of 14,429 names moved, and every one of the 1,242 readers accepts.**
 
 - **The nineteenth edit did it.** The 2,173 places that held back the eighth pass are closed. Nothing else changed that the result depends on: the same 6,036 edits at the start, the same digests.
-- **With our own toolchain: under way.**
+- **Our own toolchain builds the moved tree, and the tests pass as before the move.** Every clang object and every test object compiles, `bin/clang` links and works, and 18,214 of 18,215 unit tests pass. The unmoved tree, built at the same time, gives exactly the same. The one failing test fails in both.
 - **With g++ 13 the moved clang compiles, links, runs and passes its unit tests** as the unmoved one does. That needs one line by hand, in a generator's source that the run's database does not show.
 - **The patch alone is not the whole move.** The generators and three `.td` files still hold the old name in their texts. A build that writes the generated files again needs 13 more lines.
 
@@ -38,7 +38,33 @@ Every figure is `tool = main 5e1a7d032b81 + front end 18ee6cfd5249 (unlanded)`, 
 
 ### Our own toolchain (kiln++ at 18ee6cfd5249)
 
-Under way: both trees are being built at the same time.
+This is the gate. Both trees were built at the same time, each in its own build folder, sharing the 64 job slots: the **unmoved** tree (the run's input) and the **moved** one (plus the edits after the move). The configuration is the run's own: `-std=gnu++23`, `-O3`, `-DNDEBUG`, libstdc++ 13. The 3 C files go to the C compiler.
+
+| | Unmoved | Moved |
+|---|---|---|
+| Objects of clang's libraries and tools | 980 of 980 | 980 of 980 |
+| Objects of the unit tests | 266 of 266 | 266 of 266 |
+| Programs and shared libraries linked | 56 of 56 | 56 of 56 |
+| `bin/clang` linked; `--version`; hello in C; hello in C++ | y; y; y; y | y; y; y; y |
+| Test programs built and run whole | 28 of 28 | 28 of 28 |
+| Tests passed / failed | 18,214 / 1 | 18,214 / 1 |
+| CPU of the compiles, minutes | 210 | 206 |
+| Median / slowest object, s of CPU | 9.2 / 76 | 9.0 / 72 |
+| Largest compile, MiB | 653 | 655 |
+
+**The comparison**
+
+- Units that build unmoved and not moved: **0**.
+- Units that build moved and not unmoved: 0.
+- Units that fail in both: 0, so there is nothing for the front end's team.
+- Tests with another result: **0**, test by test.
+- The one test that fails does so in both trees and with g++ 13 too: `ASTNodeKind.Name`, from the twenty renames (see the next section).
+
+**LLVM's own libraries**, googletest and `clang-tblgen` are the ones that g++ 13 built, in both trees. A build of these with `kiln++` as well is under way.
+
+**How it was built.** The two folders were configured for g++ 13 and filled by it. Then clang's own compile and link rules were pointed at `kiln-cxx.py`, all of clang's objects and libraries were deleted, and `make` built them again (`kiln-build.sh`). `-fno-lifetime-dse`, which only g++ knows, is left out, as in the run's database. Each call had at most 8 GB of address space. From the first compile to the last it took 7.6 minutes (unmoved) and 7.8 (moved), with both builds on the machine. `bin/clang` of the moved tree names `kiln version 1.4.0` as a maker, beside g++ 13 for LLVM's libraries.
+
+A mistake of mine, not a finding: the first links failed in both trees, because the script called the driver as `kiln` and not as `kiln++`, and that does not link the C++ library. With the right name all links were made; no object was affected.
 
 ### Cross-toolchain (g++ 13)
 
