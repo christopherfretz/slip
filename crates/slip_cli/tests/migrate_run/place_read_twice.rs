@@ -108,7 +108,7 @@ impl Ran {
     fn leaves_unobserved(self, file: &str, unit: &str) {
         let list = fs::read(self.root.join("rounds/conflicts.json")).unwrap();
         let list = json::parse(&list).unwrap();
-        let [item] = &items(&list)[..] else { panic!("{}", self.said) };
+        let [item] = items(&list) else { panic!("{}", self.said) };
         assert_eq!(what(item), ["proof", "slot", "gap", "refused"], "{}", self.said);
         assert_eq!(get_str(item, "answer"), Some("Unobserved"), "{}", self.said);
         let (place, line, _) = at(item);
