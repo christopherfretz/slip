@@ -30,7 +30,7 @@ Every figure is `tool main c0cc385c619c (+ WP-1135's branch 16183171c7cf, approv
 | plain map, read 1 | 50.7 | 2 | - | - | 3939 | 49.5 | 2 | - | 1.00 |
 | image 1 | 50.8 | 30 | - | - | 7011 | 49.5 | 30 | - | 1.00 |
 
-**State at minute 71 of the run:** 536 of 1,342 readers have ended, 46 are running. Peaks so far: 10.8 GiB (top process), 59.9 GiB (all processes, sampled).
+**State at minute 90 of the run:** 1116 of 1,342 readers have ended, 47 are running. Peaks so far: 10.8 GiB (top process), 59.9 GiB (all processes, sampled).
 
 ## (e) The front end's file
 
