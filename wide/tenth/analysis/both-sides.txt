@@ -1,0 +1,1089 @@
+# The 1088 symbols that clang's libraries and LLVM's own libraries both define in the moved tree (demangled; all weak).
+DebugInfoPerPass::~DebugInfoPerPass()
+__gnu_cxx::__normal_iterator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const*, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<cha
+__gnu_cxx::__normal_iterator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >*, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >
+bool llvm::DenseMapBase<llvm::DenseMap<int, int, llvm::DenseMapInfo<int, void>, llvm::detail::DenseMapPair<int, int> >, int, int, llvm::DenseMapInfo<int, void>, llvm::detail::DenseMapPair<int, int> >::LookupBucketFor<int>(int const&, llvm::detail::DenseMapPair<int, int>*&)
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::AllocaInst*, int, llvm::DenseMapInfo<llvm::AllocaInst*, void>, llvm::detail::DenseMapPair<llvm::AllocaInst*, int> >, llvm::AllocaInst*, int, llvm::DenseMapInfo<llvm::AllocaInst*, void>, llvm::detail::DenseMapPair<llvm::AllocaInst*, int> >::LookupBucketFor
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::AnalysisKey*, std::unique_ptr<llvm::detail::AnalysisPassConcept<llvm::Function, llvm::AnalysisManager<llvm::Function>::Invalidator>, std::default_delete<llvm::detail::AnalysisPassConcept<llvm::Function, llvm::AnalysisManager<llvm::Function>::Invalidator> 
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::BasicBlock*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::BasicBlock*, void>, llvm::detail::DenseSetPair<llvm::BasicBlock*> >, llvm::BasicBlock*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::BasicBlock*, void>, llvm::detail::DenseSetPair
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::Constant*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Constant*, void>, llvm::detail::DenseSetPair<llvm::Constant*> >, llvm::Constant*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Constant*, void>, llvm::detail::DenseSetPair<llvm::Con
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::Function*, llvm::Function*, llvm::DenseMapInfo<llvm::Function*, void>, llvm::detail::DenseMapPair<llvm::Function*, llvm::Function*> >, llvm::Function*, llvm::Function*, llvm::DenseMapInfo<llvm::Function*, void>, llvm::detail::DenseMapPair<llvm::Function*,
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::Function*, unsigned int, llvm::DenseMapInfo<llvm::Function*, void>, llvm::detail::DenseMapPair<llvm::Function*, unsigned int> >, llvm::Function*, unsigned int, llvm::DenseMapInfo<llvm::Function*, void>, llvm::detail::DenseMapPair<llvm::Function*, unsigned
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::GlobalVariable*, llvm::Constant*, llvm::DenseMapInfo<llvm::GlobalVariable*, void>, llvm::detail::DenseMapPair<llvm::GlobalVariable*, llvm::Constant*> >, llvm::GlobalVariable*, llvm::Constant*, llvm::DenseMapInfo<llvm::GlobalVariable*, void>, llvm::detail:
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::Instruction*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Instruction*, void>, llvm::detail::DenseSetPair<llvm::Instruction*> >, llvm::Instruction*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Instruction*, void>, llvm::detail::DenseSe
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::Metadata const*, llvm::TrackingMDRef, llvm::DenseMapInfo<llvm::Metadata const*, void>, llvm::detail::DenseMapPair<llvm::Metadata const*, llvm::TrackingMDRef> >, llvm::Metadata const*, llvm::TrackingMDRef, llvm::DenseMapInfo<llvm::Metadata const*, void>, l
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::StringRef, llvm::DenseMap<unsigned long, llvm::GlobalValueSummary*, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, llvm::GlobalValueSummary*> >, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::StringRef, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseSetPair<llvm::StringRef> >, llvm::StringRef, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseSetPair<llvm::Str
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::StringRef, unsigned int, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::StringRef, unsigned int> >, llvm::StringRef, unsigned int, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::StringRef, unsigned
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::Value*, llvm::Value*, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, llvm::Value*> >, llvm::Value*, llvm::Value*, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, llvm::Value*> >::LookupBuc
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::Value*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseSetPair<llvm::Value*> >, llvm::Value*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseSetPair<llvm::Value*> >::LookupB
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::Value*, unsigned int, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, unsigned int> >, llvm::Value*, unsigned int, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, unsigned int> >::LookupBuc
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >, llvm::WeakTrackingVH, llvm::DenseMapInfo<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::Value
+bool llvm::DenseMapBase<llvm::DenseMap<llvm::json::ObjectKey, llvm::json::Value, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::json::ObjectKey, llvm::json::Value> >, llvm::json::ObjectKey, llvm::json::Value, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::Dense
+bool llvm::DenseMapBase<llvm::DenseMap<unsigned int, llvm::BasicBlock*, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BasicBlock*> >, unsigned int, llvm::BasicBlock*, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::Basic
+bool llvm::DenseMapBase<llvm::DenseMap<unsigned int, llvm::BitVector, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BitVector> >, unsigned int, llvm::BitVector, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BitVector> 
+bool llvm::DenseMapBase<llvm::DenseMap<unsigned int, llvm::Constant*, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::Constant*> >, unsigned int, llvm::Constant*, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::Constant*> 
+bool llvm::DenseMapBase<llvm::DenseMap<unsigned int, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseSetPair<unsigned int> >, unsigned int, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseSetPair<unsigned int> >::LookupB
+bool llvm::DenseMapBase<llvm::DenseMap<unsigned int, unsigned int, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, unsigned int> >, unsigned int, unsigned int, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, unsigned int> >::LookupBuc
+bool llvm::DenseMapBase<llvm::DenseMap<unsigned long, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseSetPair<unsigned long> >, unsigned long, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseSetPair<unsigned long> >::L
+bool llvm::DenseMapBase<llvm::DenseMap<unsigned long, unsigned int, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, unsigned int> >, unsigned long, unsigned int, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, unsigned int> >::Loo
+bool std::operator==<char, std::char_traits<char>, std::allocator<char> >(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, char const*)
+bool std::operator==<char, std::char_traits<char>, std::allocator<char> >(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+char const* const* std::__find_if<char const* const*, __gnu_cxx::__ops::_Iter_equals_val<llvm::StringRef const> >(char const* const*, char const* const*, __gnu_cxx::__ops::_Iter_equals_val<llvm::StringRef const>, std::random_access_iterator_tag)
+char* llvm::SmallVectorImpl<char>::insert<char const*, void>(char*, char const*, char const*)
+char* llvm::hashing::detail::hash_combine_recursive_helper::combine_data<unsigned int>(unsigned long&, char*, char*, unsigned int)
+char* llvm::hashing::detail::hash_combine_recursive_helper::combine_data<unsigned long>(unsigned long&, char*, char*, unsigned long)
+char* std::_V2::__rotate<char*>(char*, char*, char*, std::random_access_iterator_tag)
+decltype (::new ((void*)(0)) llvm::json::Value((std::declval<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&>)())) std::construct_at<llvm::json::Value, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&>(llvm::json::Value*, s
+int llvm::array_pod_sort_comparator<llvm::StringRef>(void const*, void const*)
+llvm::AArch64::ARMV8A
+llvm::AArch64::ARMV8R
+llvm::AArch64::ARMV8_1A
+llvm::AArch64::ARMV8_2A
+llvm::AArch64::ARMV8_3A
+llvm::AArch64::ARMV8_4A
+llvm::AArch64::ARMV8_5A
+llvm::AArch64::ARMV8_6A
+llvm::AArch64::ARMV8_7A
+llvm::AArch64::ARMV8_8A
+llvm::AArch64::ARMV8_9A
+llvm::AArch64::ARMV9A
+llvm::AArch64::ARMV9_1A
+llvm::AArch64::ARMV9_2A
+llvm::AArch64::ARMV9_3A
+llvm::AArch64::ARMV9_4A
+llvm::AArch64::ARMV9_5A
+llvm::AArch64::ArchInfo::operator==(llvm::AArch64::ArchInfo const&) const
+llvm::AArch64::Extensions
+llvm::APFixedPoint::toString[abi:cxx11]() const
+llvm::APFloat::APFloat(double)
+llvm::APFloat::APFloat(float)
+llvm::APFloat::APFloat(llvm::APFloat const&)
+llvm::APFloat::APFloat(llvm::fltSemantics const&, unsigned long)
+llvm::APFloat::Storage::operator=(llvm::APFloat::Storage const&)
+llvm::APFloat::Storage::operator=(llvm::APFloat::Storage&&)
+llvm::APFloat::add(llvm::APFloat const&, llvm::RoundingMode)
+llvm::APFloat::bitcastToAPInt() const
+llvm::APFloat::bitwiseIsEqual(llvm::APFloat const&) const
+llvm::APFloat::changeSign()
+llvm::APFloat::convertFromAPInt(llvm::APInt const&, bool, llvm::RoundingMode)
+llvm::APFloat::copySign(llvm::APFloat, llvm::APFloat const&)
+llvm::APFloat::getLargest(llvm::fltSemantics const&, bool)
+llvm::APFloat::getSmallestNormalized(llvm::fltSemantics const&, bool)
+llvm::APFloat::getZero(llvm::fltSemantics const&, bool)
+llvm::APFloat::isDenormal() const
+llvm::APFloat::isExactlyValue(double) const
+llvm::APFloat::isNormal() const
+llvm::APFloat::isSignaling() const
+llvm::APFloat::operator*(llvm::APFloat const&) const
+llvm::APFloat::operator+(llvm::APFloat const&) const
+llvm::APFloat::operator-(llvm::APFloat const&) const
+llvm::APFloat::operator<(llvm::APFloat const&) const
+llvm::APFloat::operator>(llvm::APFloat const&) const
+llvm::APFloat::subtract(llvm::APFloat const&, llvm::RoundingMode)
+llvm::APFloat::~APFloat()
+llvm::APInt::APInt(unsigned int, unsigned long, bool)
+llvm::APInt::abs() const
+llvm::APInt::getAllOnes(unsigned int)
+llvm::APInt::getLimitedValue(unsigned long) const
+llvm::APInt::getMaxValue(unsigned int)
+llvm::APInt::getSignedMaxValue(unsigned int)
+llvm::APInt::getSignedMinValue(unsigned int)
+llvm::APInt::getSignificantBits() const
+llvm::APInt::isAllOnes() const
+llvm::APInt::isMinSignedValue() const
+llvm::APInt::isPowerOf2() const
+llvm::APInt::isSameValue(llvm::APInt const&, llvm::APInt const&)
+llvm::APInt::logBase2() const
+llvm::APInt::operator!=(unsigned long) const
+llvm::APInt::operator==(unsigned long) const
+llvm::APInt::sgt(long) const
+llvm::APInt::shl(llvm::APInt const&) const
+llvm::APInt::slt(long) const
+llvm::APInt::uge(unsigned long) const
+llvm::APInt::ugt(unsigned long) const
+llvm::APInt::ule(unsigned long) const
+llvm::APInt::ult(unsigned long) const
+llvm::APSInt::compareValues(llvm::APSInt const&, llvm::APSInt const&)
+llvm::APSInt::extOrTrunc(unsigned int) const
+llvm::APSInt::getMaxValue(unsigned int, bool)
+llvm::APSInt::getMinValue(unsigned int, bool)
+llvm::APSInt::operator=(llvm::APSInt const&)
+llvm::APSInt::operator==(long) const
+llvm::APSInt::operator>>(unsigned int) const
+llvm::AnalysisManager<llvm::Function>::~AnalysisManager()
+llvm::AnalysisManager<llvm::LazyCallGraph::SCC, llvm::LazyCallGraph&>::~AnalysisManager()
+llvm::AnalysisManager<llvm::Loop, llvm::LoopStandardAnalysisResults&>::~AnalysisManager()
+llvm::AnalysisManager<llvm::Module>::~AnalysisManager()
+llvm::Any::StorageBase::~StorageBase()
+llvm::BitVector::operator|=(llvm::BitVector const&)
+llvm::BitVector::push_back(bool)
+llvm::BitstreamBlockInfo::BlockInfo::~BlockInfo()
+llvm::BitstreamCursor::Block* std::__copy_move<true, false, std::random_access_iterator_tag>::__copy_m<llvm::BitstreamCursor::Block*, llvm::BitstreamCursor::Block*>(llvm::BitstreamCursor::Block*, llvm::BitstreamCursor::Block*, llvm::BitstreamCursor::Block*)
+llvm::BitstreamCursor::SkipBlock()
+llvm::BitstreamCursor::advance(unsigned int)
+llvm::BitstreamCursor::popBlockScope()
+llvm::BitstreamWriter::BackpatchByte(unsigned long, unsigned char)
+llvm::BitstreamWriter::EmitBlockInfoAbbrev(unsigned int, std::shared_ptr<llvm::BitCodeAbbrev>)
+llvm::BitstreamWriter::EmitVBR(unsigned int, unsigned int)
+llvm::BitstreamWriter::EmitVBR64(unsigned long, unsigned int)
+llvm::BitstreamWriter::EncodeAbbrev(llvm::BitCodeAbbrev const&)
+llvm::BitstreamWriter::EnterSubblock(unsigned int, unsigned int)
+llvm::BitstreamWriter::ExitBlock()
+llvm::BitstreamWriter::~BitstreamWriter()
+llvm::BranchInst::Create(llvm::BasicBlock*, llvm::InsertPosition)
+llvm::BumpPtrAllocatorImpl<llvm::MallocAllocator, 4096ul, 4096ul, 128ul>::AllocateSlow(unsigned long, unsigned long, llvm::Align)
+llvm::BumpPtrAllocatorImpl<llvm::MallocAllocator, 4096ul, 4096ul, 128ul>::operator=(llvm::BumpPtrAllocatorImpl<llvm::MallocAllocator, 4096ul, 4096ul, 128ul>&&)
+llvm::BumpPtrAllocatorImpl<llvm::MallocAllocator, 4096ul, 4096ul, 128ul>::~BumpPtrAllocatorImpl()
+llvm::CachedFileStream::~CachedFileStream()
+llvm::CachedFileStream::~CachedFileStream()
+llvm::CallBase::addParamAttr(unsigned int, llvm::Attribute)
+llvm::CallBase::arg_end()
+llvm::CallInst::Create(llvm::FunctionType*, llvm::Value*, llvm::ArrayRef<llvm::Value*>, llvm::ArrayRef<llvm::OperandBundleDefT<llvm::Value*> >, llvm::Twine const&, llvm::InsertPosition)
+llvm::ConstantExpr::getGetElementPtr(llvm::Type*, llvm::Constant*, llvm::ArrayRef<llvm::Constant*>, llvm::GEPNoWrapFlags, std::optional<llvm::ConstantRange>, llvm::Type*)
+llvm::ConstantExpr::getGetElementPtr(llvm::Type*, llvm::Constant*, llvm::Constant*, llvm::GEPNoWrapFlags, std::optional<llvm::ConstantRange>, llvm::Type*)
+llvm::DIBuilder::~DIBuilder()
+llvm::DISubprogram::cloneImpl() const
+llvm::DataLayout::getTypeAllocSize(llvm::Type*) const
+llvm::DataLayout::getTypeSizeInBits(llvm::Type*) const
+llvm::DataLayout::operator=(llvm::DataLayout const&)
+llvm::DebugLoc::operator=(llvm::DebugLoc const&)
+llvm::DenormalMode::str[abi:cxx11]() const
+llvm::DenseMap<int, int, llvm::DenseMapInfo<int, void>, llvm::detail::DenseMapPair<int, int> >::grow(unsigned int)
+llvm::DenseMap<llvm::AllocaInst*, int, llvm::DenseMapInfo<llvm::AllocaInst*, void>, llvm::detail::DenseMapPair<llvm::AllocaInst*, int> >::grow(unsigned int)
+llvm::DenseMap<llvm::BasicBlock*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::BasicBlock*, void>, llvm::detail::DenseSetPair<llvm::BasicBlock*> >::grow(unsigned int)
+llvm::DenseMap<llvm::Constant*, llvm::GlobalVariable*, llvm::DenseMapInfo<llvm::Constant*, void>, llvm::detail::DenseMapPair<llvm::Constant*, llvm::GlobalVariable*> >::grow(unsigned int)
+llvm::DenseMap<llvm::Constant*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Constant*, void>, llvm::detail::DenseSetPair<llvm::Constant*> >::grow(unsigned int)
+llvm::DenseMap<llvm::Function*, llvm::Function*, llvm::DenseMapInfo<llvm::Function*, void>, llvm::detail::DenseMapPair<llvm::Function*, llvm::Function*> >::grow(unsigned int)
+llvm::DenseMap<llvm::Function*, llvm::Function*, llvm::DenseMapInfo<llvm::Function*, void>, llvm::detail::DenseMapPair<llvm::Function*, llvm::Function*> >::shrink_and_clear()
+llvm::DenseMap<llvm::Function*, unsigned int, llvm::DenseMapInfo<llvm::Function*, void>, llvm::detail::DenseMapPair<llvm::Function*, unsigned int> >::grow(unsigned int)
+llvm::DenseMap<llvm::GlobalVariable*, llvm::Constant*, llvm::DenseMapInfo<llvm::GlobalVariable*, void>, llvm::detail::DenseMapPair<llvm::GlobalVariable*, llvm::Constant*> >::grow(unsigned int)
+llvm::DenseMap<llvm::Instruction*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Instruction*, void>, llvm::detail::DenseSetPair<llvm::Instruction*> >::grow(unsigned int)
+llvm::DenseMap<llvm::StringRef, llvm::DenseMap<unsigned long, llvm::GlobalValueSummary*, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, llvm::GlobalValueSummary*> >, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::StringRef, llvm::Dense
+llvm::DenseMap<llvm::StringRef, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseSetPair<llvm::StringRef> >::grow(unsigned int)
+llvm::DenseMap<llvm::StringRef, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseSetPair<llvm::StringRef> >::shrink_and_clear()
+llvm::DenseMap<llvm::StringRef, unsigned int, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::StringRef, unsigned int> >::grow(unsigned int)
+llvm::DenseMap<llvm::StringRef, unsigned int, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::StringRef, unsigned int> >::shrink_and_clear()
+llvm::DenseMap<llvm::Value*, llvm::Value*, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, llvm::Value*> >::grow(unsigned int)
+llvm::DenseMap<llvm::Value*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseSetPair<llvm::Value*> >::grow(unsigned int)
+llvm::DenseMap<llvm::Value*, unsigned int, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, unsigned int> >::grow(unsigned int)
+llvm::DenseMap<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >, llvm::WeakTrackingVH, llvm::DenseMapInfo<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value co
+llvm::DenseMap<llvm::json::ObjectKey, llvm::json::Value, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::json::ObjectKey, llvm::json::Value> >::grow(unsigned int)
+llvm::DenseMap<unsigned int, llvm::BasicBlock*, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BasicBlock*> >::grow(unsigned int)
+llvm::DenseMap<unsigned int, llvm::Constant*, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::Constant*> >::grow(unsigned int)
+llvm::DenseMap<unsigned int, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseSetPair<unsigned int> >::grow(unsigned int)
+llvm::DenseMap<unsigned int, std::pair<unsigned int, unsigned int>, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, std::pair<unsigned int, unsigned int> > >::shrink_and_clear()
+llvm::DenseMap<unsigned int, unsigned int, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, unsigned int> >::grow(unsigned int)
+llvm::DenseMap<unsigned long, llvm::GlobalValueSummary*, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, llvm::GlobalValueSummary*> >::grow(unsigned int)
+llvm::DenseMap<unsigned long, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseSetPair<unsigned long> >::grow(unsigned int)
+llvm::DenseMap<unsigned long, unsigned int, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, unsigned int> >::grow(unsigned int)
+llvm::DenseMapBase<llvm::DenseMap<int, int, llvm::DenseMapInfo<int, void>, llvm::detail::DenseMapPair<int, int> >, int, int, llvm::DenseMapInfo<int, void>, llvm::detail::DenseMapPair<int, int> >::FindAndConstruct(int&&)
+llvm::DenseMapBase<llvm::DenseMap<llvm::AnalysisKey*, std::unique_ptr<llvm::detail::AnalysisPassConcept<llvm::Function, llvm::AnalysisManager<llvm::Function>::Invalidator>, std::default_delete<llvm::detail::AnalysisPassConcept<llvm::Function, llvm::AnalysisManager<llvm::Function>::Invalidator> > >, 
+llvm::DenseMapBase<llvm::DenseMap<llvm::Function*, llvm::Function*, llvm::DenseMapInfo<llvm::Function*, void>, llvm::detail::DenseMapPair<llvm::Function*, llvm::Function*> >, llvm::Function*, llvm::Function*, llvm::DenseMapInfo<llvm::Function*, void>, llvm::detail::DenseMapPair<llvm::Function*, llvm
+llvm::DenseMapBase<llvm::DenseMap<llvm::Metadata const*, llvm::TrackingMDRef, llvm::DenseMapInfo<llvm::Metadata const*, void>, llvm::detail::DenseMapPair<llvm::Metadata const*, llvm::TrackingMDRef> >, llvm::Metadata const*, llvm::TrackingMDRef, llvm::DenseMapInfo<llvm::Metadata const*, void>, llvm::
+llvm::DenseMapBase<llvm::DenseMap<llvm::Metadata const*, llvm::TrackingMDRef, llvm::DenseMapInfo<llvm::Metadata const*, void>, llvm::detail::DenseMapPair<llvm::Metadata const*, llvm::TrackingMDRef> >, llvm::Metadata const*, llvm::TrackingMDRef, llvm::DenseMapInfo<llvm::Metadata const*, void>, llvm::
+llvm::DenseMapBase<llvm::DenseMap<llvm::Metadata const*, llvm::TrackingMDRef, llvm::DenseMapInfo<llvm::Metadata const*, void>, llvm::detail::DenseMapPair<llvm::Metadata const*, llvm::TrackingMDRef> >, llvm::Metadata const*, llvm::TrackingMDRef, llvm::DenseMapInfo<llvm::Metadata const*, void>, llvm::
+llvm::DenseMapBase<llvm::DenseMap<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >, llvm::WeakTrackingVH, llvm::DenseMapInfo<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapCo
+llvm::DenseMapBase<llvm::DenseMap<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >, llvm::WeakTrackingVH, llvm::DenseMapInfo<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapCo
+llvm::DenseMapBase<llvm::DenseMap<llvm::json::ObjectKey, llvm::json::Value, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::json::ObjectKey, llvm::json::Value> >, llvm::json::ObjectKey, llvm::json::Value, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPa
+llvm::DenseMapBase<llvm::DenseMap<llvm::json::ObjectKey, llvm::json::Value, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::json::ObjectKey, llvm::json::Value> >, llvm::json::ObjectKey, llvm::json::Value, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPa
+llvm::DenseMapBase<llvm::DenseMap<unsigned int, llvm::BasicBlock*, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BasicBlock*> >, unsigned int, llvm::BasicBlock*, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BasicBlock
+llvm::DenseMapBase<llvm::DenseMap<unsigned int, llvm::BitVector, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BitVector> >, unsigned int, llvm::BitVector, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BitVector> >::Fi
+llvm::DenseMapBase<llvm::DenseMap<unsigned int, llvm::BitVector, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BitVector> >, unsigned int, llvm::BitVector, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BitVector> >::gr
+llvm::DenseMapBase<llvm::DenseMap<unsigned int, llvm::BitVector, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BitVector> >, unsigned int, llvm::BitVector, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, llvm::BitVector> >::mo
+llvm::DenseMapBase<llvm::DenseMap<unsigned int, unsigned int, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, unsigned int> >, unsigned int, unsigned int, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, unsigned int> >::FindAndConstru
+llvm::DenseMapBase<llvm::DenseMap<unsigned long, unsigned int, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, unsigned int> >, unsigned long, unsigned int, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, unsigned int> >::FindAndC
+llvm::DenseMapInfo<llvm::APInt, void>::isEqual(llvm::APInt const&, llvm::APInt const&)
+llvm::DenseMapInfo<llvm::StringRef, void>::isEqual(llvm::StringRef, llvm::StringRef)
+llvm::DenseMapIterator<llvm::json::ObjectKey, llvm::json::Value, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::json::ObjectKey, llvm::json::Value>, true>::AdvancePastEmptyBuckets()
+llvm::DiagnosticHandler::~DiagnosticHandler()
+llvm::DomTreeUpdater::~DomTreeUpdater()
+llvm::Error llvm::handleErrors<llvm::FileError::build(llvm::Twine const&, std::optional<unsigned long>, llvm::Error)::{lambda(std::unique_ptr<llvm::ErrorInfoBase, std::default_delete<llvm::ErrorInfoBase> >)#1}>(llvm::Error, llvm::FileError::build(llvm::Twine const&, std::optional<unsigned long>, llv
+llvm::Error llvm::handleErrors<llvm::InstrProfError::take[abi:cxx11](llvm::Error)::{lambda(llvm::InstrProfError const&)#1}>(llvm::Error, llvm::InstrProfError::take[abi:cxx11](llvm::Error)::{lambda(llvm::InstrProfError const&)#1}&&)
+llvm::Error llvm::handleErrors<llvm::consumeError(llvm::Error)::{lambda(llvm::ErrorInfoBase const&)#1}>(llvm::Error, llvm::consumeError(llvm::Error)::{lambda(llvm::ErrorInfoBase const&)#1}&&)
+llvm::ErrorInfoBase::message[abi:cxx11]() const
+llvm::ErrorInfoBase::~ErrorInfoBase()
+llvm::ErrorList::join(llvm::Error, llvm::Error)
+llvm::Expected<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::~Expected()
+llvm::ExtractValueInst::Create(llvm::Value*, llvm::ArrayRef<unsigned int>, llvm::Twine const&, llvm::InsertPosition)
+llvm::FileError::FileError(llvm::Twine const&, std::optional<unsigned long>, std::unique_ptr<llvm::ErrorInfoBase, std::default_delete<llvm::ErrorInfoBase> >)
+llvm::FileError::build(llvm::Twine const&, std::optional<unsigned long>, llvm::Error)
+llvm::FixedVectorType::getExtendedElementVectorType(llvm::FixedVectorType*)
+llvm::FoldingSetNodeID::AddInteger(unsigned long)
+llvm::Function::Create(llvm::FunctionType*, llvm::GlobalValue::LinkageTypes, llvm::Twine const&, llvm::Module*)
+llvm::GCOVOptions::GCOVOptions(llvm::GCOVOptions const&)
+llvm::GVNPass::GVNPass(llvm::GVNPass&&)
+llvm::GVNPass::~GVNPass()
+llvm::GetElementPtrInst::Create(llvm::Type*, llvm::Value*, llvm::ArrayRef<llvm::Value*>, llvm::Twine const&, llvm::InsertPosition)
+llvm::GlobalValue* llvm::concat_iterator<llvm::GlobalValue, llvm::ilist_iterator<llvm::ilist_detail::node_options<llvm::Function, false, false, void, false, void>, false, false>, llvm::ilist_iterator<llvm::ilist_detail::node_options<llvm::GlobalVariable, false, false, void, false, void>, false, fals
+llvm::GlobalValue* llvm::concat_iterator<llvm::GlobalValue, llvm::ilist_iterator<llvm::ilist_detail::node_options<llvm::Function, false, false, void, false, void>, false, false>, llvm::ilist_iterator<llvm::ilist_detail::node_options<llvm::GlobalVariable, false, false, void, false, void>, false, fals
+llvm::GlobalValue* llvm::concat_iterator<llvm::GlobalValue, llvm::ilist_iterator<llvm::ilist_detail::node_options<llvm::Function, false, false, void, false, void>, false, false>, llvm::ilist_iterator<llvm::ilist_detail::node_options<llvm::GlobalVariable, false, false, void, false, void>, false, fals
+llvm::GlobalValue* llvm::concat_iterator<llvm::GlobalValue, llvm::ilist_iterator<llvm::ilist_detail::node_options<llvm::Function, false, false, void, false, void>, false, false>, llvm::ilist_iterator<llvm::ilist_detail::node_options<llvm::GlobalVariable, false, false, void, false, void>, false, fals
+llvm::IRBuilder<llvm::ConstantFolder, llvm::IRBuilderDefaultInserter>::IRBuilder(llvm::BasicBlock*, llvm::ilist_iterator_w_bits<llvm::ilist_detail::node_options<llvm::Instruction, false, false, void, true, llvm::BasicBlock>, false, false>, llvm::MDNode*, llvm::ArrayRef<llvm::OperandBundleDefT<llvm::
+llvm::IRBuilderBase::AddOrRemoveMetadataToCopy(unsigned int, llvm::MDNode*)
+llvm::IRBuilderBase::CreateAShr(llvm::Value*, llvm::Value*, llvm::Twine const&, bool)
+llvm::IRBuilderBase::CreateAShr(llvm::Value*, unsigned long, llvm::Twine const&, bool)
+llvm::IRBuilderBase::CreateAdd(llvm::Value*, llvm::Value*, llvm::Twine const&, bool, bool)
+llvm::IRBuilderBase::CreateAlignedLoad(llvm::Type*, llvm::Value*, llvm::MaybeAlign, bool, llvm::Twine const&)
+llvm::IRBuilderBase::CreateAlignedStore(llvm::Value*, llvm::Value*, llvm::MaybeAlign, bool)
+llvm::IRBuilderBase::CreateAlloca(llvm::Type*, llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateAnd(llvm::Value*, llvm::APInt const&, llvm::Twine const&)
+llvm::IRBuilderBase::CreateAnd(llvm::Value*, llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateAnd(llvm::Value*, unsigned long, llvm::Twine const&)
+llvm::IRBuilderBase::CreateAtomicCmpXchg(llvm::Value*, llvm::Value*, llvm::Value*, llvm::MaybeAlign, llvm::AtomicOrdering, llvm::AtomicOrdering, unsigned char)
+llvm::IRBuilderBase::CreateAtomicRMW(llvm::AtomicRMWInst::BinOp, llvm::Value*, llvm::Value*, llvm::MaybeAlign, llvm::AtomicOrdering, unsigned char)
+llvm::IRBuilderBase::CreateBinOp(llvm::Instruction::BinaryOps, llvm::Value*, llvm::Value*, llvm::Twine const&, llvm::MDNode*)
+llvm::IRBuilderBase::CreateBitCast(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateBitOrPointerCast(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateBr(llvm::BasicBlock*)
+llvm::IRBuilderBase::CreateCall(llvm::FunctionType*, llvm::Value*, llvm::ArrayRef<llvm::Value*>, llvm::ArrayRef<llvm::OperandBundleDefT<llvm::Value*> >, llvm::Twine const&, llvm::MDNode*)
+llvm::IRBuilderBase::CreateCall(llvm::FunctionType*, llvm::Value*, llvm::ArrayRef<llvm::Value*>, llvm::Twine const&, llvm::MDNode*)
+llvm::IRBuilderBase::CreateCast(llvm::Instruction::CastOps, llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateCondBr(llvm::Value*, llvm::BasicBlock*, llvm::BasicBlock*, llvm::MDNode*, llvm::MDNode*)
+llvm::IRBuilderBase::CreateConstGEP1_32(llvm::Type*, llvm::Value*, unsigned int, llvm::Twine const&)
+llvm::IRBuilderBase::CreateConstGEP1_64(llvm::Type*, llvm::Value*, unsigned long, llvm::Twine const&)
+llvm::IRBuilderBase::CreateConstGEP2_32(llvm::Type*, llvm::Value*, unsigned int, unsigned int, llvm::Twine const&)
+llvm::IRBuilderBase::CreateConstInBoundsGEP1_32(llvm::Type*, llvm::Value*, unsigned int, llvm::Twine const&)
+llvm::IRBuilderBase::CreateConstInBoundsGEP1_64(llvm::Type*, llvm::Value*, unsigned long, llvm::Twine const&)
+llvm::IRBuilderBase::CreateConstInBoundsGEP2_32(llvm::Type*, llvm::Value*, unsigned int, unsigned int, llvm::Twine const&)
+llvm::IRBuilderBase::CreateConstInBoundsGEP2_64(llvm::Type*, llvm::Value*, unsigned long, unsigned long, llvm::Twine const&)
+llvm::IRBuilderBase::CreateExtractElement(llvm::Value*, llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateExtractElement(llvm::Value*, unsigned long, llvm::Twine const&)
+llvm::IRBuilderBase::CreateExtractValue(llvm::Value*, llvm::ArrayRef<unsigned int>, llvm::Twine const&)
+llvm::IRBuilderBase::CreateFAdd(llvm::Value*, llvm::Value*, llvm::Twine const&, llvm::MDNode*)
+llvm::IRBuilderBase::CreateFDiv(llvm::Value*, llvm::Value*, llvm::Twine const&, llvm::MDNode*)
+llvm::IRBuilderBase::CreateFMul(llvm::Value*, llvm::Value*, llvm::Twine const&, llvm::MDNode*)
+llvm::IRBuilderBase::CreateFNeg(llvm::Value*, llvm::Twine const&, llvm::MDNode*)
+llvm::IRBuilderBase::CreateFPCast(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateFPExt(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateFPToSI(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateFPToUI(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateFPTrunc(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateFRem(llvm::Value*, llvm::Value*, llvm::Twine const&, llvm::MDNode*)
+llvm::IRBuilderBase::CreateFSub(llvm::Value*, llvm::Value*, llvm::Twine const&, llvm::MDNode*)
+llvm::IRBuilderBase::CreateFreeze(llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateGEP(llvm::Type*, llvm::Value*, llvm::ArrayRef<llvm::Value*>, llvm::Twine const&, llvm::GEPNoWrapFlags)
+llvm::IRBuilderBase::CreateGlobalStringPtr(llvm::StringRef, llvm::Twine const&, unsigned int, llvm::Module*, bool)
+llvm::IRBuilderBase::CreateICmp(llvm::CmpInst::Predicate, llvm::Value*, llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateInsertElement(llvm::Value*, llvm::Value*, llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateInsertElement(llvm::Value*, llvm::Value*, unsigned long, llvm::Twine const&)
+llvm::IRBuilderBase::CreateInsertValue(llvm::Value*, llvm::Value*, llvm::ArrayRef<unsigned int>, llvm::Twine const&)
+llvm::IRBuilderBase::CreateIntCast(llvm::Value*, llvm::Type*, bool, llvm::Twine const&)
+llvm::IRBuilderBase::CreateIntToPtr(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateInvoke(llvm::FunctionType*, llvm::Value*, llvm::BasicBlock*, llvm::BasicBlock*, llvm::ArrayRef<llvm::Value*>, llvm::ArrayRef<llvm::OperandBundleDefT<llvm::Value*> >, llvm::Twine const&)
+llvm::IRBuilderBase::CreateIsNotNeg(llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateIsNotNull(llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateLShr(llvm::Value*, llvm::Value*, llvm::Twine const&, bool)
+llvm::IRBuilderBase::CreateLShr(llvm::Value*, unsigned long, llvm::Twine const&, bool)
+llvm::IRBuilderBase::CreateMul(llvm::Value*, llvm::Value*, llvm::Twine const&, bool, bool)
+llvm::IRBuilderBase::CreateNeg(llvm::Value*, llvm::Twine const&, bool)
+llvm::IRBuilderBase::CreateNot(llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateOr(llvm::Value*, llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreatePHI(llvm::Type*, unsigned int, llvm::Twine const&)
+llvm::IRBuilderBase::CreatePointerBitCastOrAddrSpaceCast(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreatePointerCast(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreatePtrToInt(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateSDiv(llvm::Value*, llvm::Value*, llvm::Twine const&, bool)
+llvm::IRBuilderBase::CreateSExt(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateSExtOrBitCast(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateSIToFP(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateShl(llvm::Value*, llvm::Value*, llvm::Twine const&, bool, bool)
+llvm::IRBuilderBase::CreateShuffleVector(llvm::Value*, llvm::ArrayRef<int>, llvm::Twine const&)
+llvm::IRBuilderBase::CreateShuffleVector(llvm::Value*, llvm::Value*, llvm::ArrayRef<int>, llvm::Twine const&)
+llvm::IRBuilderBase::CreateStackSave(llvm::Twine const&)
+llvm::IRBuilderBase::CreateSub(llvm::Value*, llvm::Value*, llvm::Twine const&, bool, bool)
+llvm::IRBuilderBase::CreateTrunc(llvm::Value*, llvm::Type*, llvm::Twine const&, bool, bool)
+llvm::IRBuilderBase::CreateTruncOrBitCast(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateUDiv(llvm::Value*, llvm::Value*, llvm::Twine const&, bool)
+llvm::IRBuilderBase::CreateUIToFP(llvm::Value*, llvm::Type*, llvm::Twine const&, bool)
+llvm::IRBuilderBase::CreateUnreachable()
+llvm::IRBuilderBase::CreateVAArg(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateXor(llvm::Value*, llvm::Value*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateZExt(llvm::Value*, llvm::Type*, llvm::Twine const&, bool)
+llvm::IRBuilderBase::CreateZExtOrBitCast(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::CreateZExtOrTrunc(llvm::Value*, llvm::Type*, llvm::Twine const&)
+llvm::IRBuilderBase::InsertPointGuard::~InsertPointGuard()
+llvm::IRBuilderBase::SetInsertPoint(llvm::Instruction*)
+llvm::IRBuilderBase::getInt1(bool)
+llvm::IRBuilderBase::getInt32(unsigned int)
+llvm::IRBuilderBase::getInt64(unsigned long)
+llvm::IRBuilderBase::getInt8(unsigned char)
+llvm::InstrProfError::take[abi:cxx11](llvm::Error)
+llvm::InstructionWorklist::InstructionWorklist(llvm::InstructionWorklist&&)
+llvm::MCTargetOptions::MCTargetOptions(llvm::MCTargetOptions&&)
+llvm::MCTargetOptions::operator=(llvm::MCTargetOptions const&)
+llvm::MCTargetOptions::operator=(llvm::MCTargetOptions&&)
+llvm::MCTargetOptions::~MCTargetOptions()
+llvm::MachO::InterfaceFile::~InterfaceFile()
+llvm::MachO::Symbol* llvm::MachO::SymbolSet::addGlobal<llvm::SmallVector<llvm::MachO::Target, 5u>&, llvm::MachO::Target>(llvm::MachO::EncodeKind, llvm::StringRef, llvm::MachO::SymbolFlags, llvm::SmallVector<llvm::MachO::Target, 5u>&)
+llvm::MachO::Target* llvm::SmallVectorImpl<llvm::MachO::Target>::insert_one_impl<llvm::MachO::Target const&>(llvm::MachO::Target*, llvm::MachO::Target const&)
+llvm::MatrixBuilder::CreateMatrixMultiply(llvm::Value*, llvm::Value*, unsigned int, unsigned int, unsigned int, llvm::Twine const&)
+llvm::Metadata** llvm::SmallVectorImpl<llvm::Metadata*>::insert<llvm::Metadata* const*, void>(llvm::Metadata**, llvm::Metadata* const*, llvm::Metadata* const*)
+llvm::Module::appendModuleInlineAsm(llvm::StringRef)
+llvm::Module::setModuleInlineAsm(llvm::StringRef)
+llvm::Module::setTargetTriple(llvm::StringRef)
+llvm::ModuleSummaryIndex::~ModuleSummaryIndex()
+llvm::OpenMPIRBuilder::OpenMPIRBuilder(llvm::Module&)
+llvm::OpenMPIRBuilder::updateToLocation(llvm::OpenMPIRBuilder::LocationDescription const&)
+llvm::OperandBundleDefT<llvm::Value*>& llvm::SmallVectorImpl<llvm::OperandBundleDefT<llvm::Value*> >::emplace_back<char const (&) [8], llvm::Instruction*&>(char const (&) [8], llvm::Instruction*&)
+llvm::OperandBundleDefT<llvm::Value*>& llvm::SmallVectorTemplateBase<llvm::OperandBundleDefT<llvm::Value*>, false>::growAndEmplaceBack<char const (&) [8], llvm::Instruction*&>(char const (&) [8], llvm::Instruction*&)
+llvm::OperandBundleDefT<llvm::Value*>::OperandBundleDefT(llvm::OperandBundleDefT<llvm::Value*> const&)
+llvm::OperandBundleDefT<llvm::Value*>::~OperandBundleDefT()
+llvm::PHINode::addIncoming(llvm::Value*, llvm::BasicBlock*)
+llvm::PassBuilder::~PassBuilder()
+llvm::PassInstrumentationCallbacks::~PassInstrumentationCallbacks()
+llvm::RequireAnalysisPass<llvm::GlobalsAA, llvm::Module, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::SMDiagnostic::SMDiagnostic(llvm::StringRef, llvm::SourceMgr::DiagKind, llvm::StringRef)
+llvm::SanitizerCoveragePass::SanitizerCoveragePass(llvm::SanitizerCoverageOptions, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, std::vector<std::
+llvm::SimpleBitstreamCursor::Read(unsigned int)
+llvm::SimpleBitstreamCursor::ReadVBR(unsigned int)
+llvm::SmallBitVector::operator=(llvm::SmallBitVector const&)
+llvm::SmallBitVector::operator|=(llvm::SmallBitVector const&)
+llvm::SmallBitVector::resize(unsigned int, bool)
+llvm::SmallBitVector::~SmallBitVector()
+llvm::SmallDenseMap<llvm::Value*, unsigned int, 4u, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, unsigned int> >::swap(llvm::SmallDenseMap<llvm::Value*, unsigned int, 4u, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, unsigned int
+llvm::SmallPtrSetImplBase::clear()
+llvm::SmallSet<int, 4u, std::less<int> >::insert(int const&)
+llvm::SmallSet<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, 8u, std::less<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::insert(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+llvm::SmallSet<unsigned int, 32u, std::less<unsigned int> >::insert(unsigned int const&)
+llvm::SmallSet<unsigned int, 4u, std::less<unsigned int> >::insert(unsigned int const&)
+llvm::SmallSetIterator<std::pair<llvm::MachO::PlatformType, llvm::VersionTuple>, 3u, std::less<std::pair<llvm::MachO::PlatformType, llvm::VersionTuple> > > std::__find_if_not<llvm::SmallSetIterator<std::pair<llvm::MachO::PlatformType, llvm::VersionTuple>, 3u, std::less<std::pair<llvm::MachO::Platfor
+llvm::SmallString<128u>::operator std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >() const
+llvm::SmallString<16u>::operator+=(llvm::StringRef)
+llvm::SmallVector<llvm::BitstreamCursor::Block, 8u>::~SmallVector()
+llvm::SmallVectorImpl<char const*>::operator=(llvm::SmallVectorImpl<char const*>&&)
+llvm::SmallVectorImpl<char>::operator=(llvm::SmallVectorImpl<char>&&)
+llvm::SmallVectorImpl<int>::operator=(llvm::SmallVectorImpl<int>&&)
+llvm::SmallVectorImpl<llvm::AllocaInst*>::operator=(llvm::SmallVectorImpl<llvm::AllocaInst*>&&)
+llvm::SmallVectorImpl<llvm::AssertingVH<llvm::BasicBlock const> >::operator=(llvm::SmallVectorImpl<llvm::AssertingVH<llvm::BasicBlock const> >&&)
+llvm::SmallVectorImpl<llvm::BasicBlock*>::operator=(llvm::SmallVectorImpl<llvm::BasicBlock*>&&)
+llvm::SmallVectorImpl<llvm::BitstreamCursor::Block>::assignRemote(llvm::SmallVectorImpl<llvm::BitstreamCursor::Block>&&)
+llvm::SmallVectorImpl<llvm::BitstreamCursor::Block>::clear()
+llvm::SmallVectorImpl<llvm::BitstreamCursor::Block>::operator=(llvm::SmallVectorImpl<llvm::BitstreamCursor::Block> const&)
+llvm::SmallVectorImpl<llvm::BitstreamCursor::Block>::operator=(llvm::SmallVectorImpl<llvm::BitstreamCursor::Block>&&)
+llvm::SmallVectorImpl<llvm::Constant*>::operator=(llvm::SmallVectorImpl<llvm::Constant*>&&)
+llvm::SmallVectorImpl<llvm::GlobalVariable*>::operator=(llvm::SmallVectorImpl<llvm::GlobalVariable*>&&)
+llvm::SmallVectorImpl<llvm::Instruction*>::operator=(llvm::SmallVectorImpl<llvm::Instruction*>&&)
+llvm::SmallVectorImpl<llvm::MachO::Target>::operator=(llvm::SmallVectorImpl<llvm::MachO::Target>&&)
+llvm::SmallVectorImpl<llvm::SmallVector<llvm::Value*, 4u> >::operator=(llvm::SmallVectorImpl<llvm::SmallVector<llvm::Value*, 4u> >&&)
+llvm::SmallVectorImpl<llvm::StringRef>::operator=(llvm::SmallVectorImpl<llvm::StringRef>&&)
+llvm::SmallVectorImpl<llvm::Value*>::append(unsigned long, llvm::Value*)
+llvm::SmallVectorImpl<llvm::Value*>::operator=(llvm::SmallVectorImpl<llvm::Value*>&&)
+llvm::SmallVectorImpl<llvm::opt::Arg*>::operator=(llvm::SmallVectorImpl<llvm::opt::Arg*>&&)
+llvm::SmallVectorImpl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::operator=(llvm::SmallVectorImpl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > const&)
+llvm::SmallVectorImpl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::operator=(llvm::SmallVectorImpl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >&&)
+llvm::SmallVectorImpl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::swap(llvm::SmallVectorImpl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >&)
+llvm::SmallVectorImpl<std::pair<llvm::Instruction*, unsigned int> >::operator=(llvm::SmallVectorImpl<std::pair<llvm::Instruction*, unsigned int> >&&)
+llvm::SmallVectorImpl<std::pair<llvm::Value*, llvm::Value*> >::operator=(llvm::SmallVectorImpl<std::pair<llvm::Value*, llvm::Value*> >&&)
+llvm::SmallVectorImpl<std::pair<void*, unsigned long> >::operator=(llvm::SmallVectorImpl<std::pair<void*, unsigned long> >&&)
+llvm::SmallVectorImpl<unsigned int>::operator=(llvm::SmallVectorImpl<unsigned int>&&)
+llvm::SmallVectorImpl<unsigned long>::operator=(llvm::SmallVectorImpl<unsigned long>&&)
+llvm::SmallVectorImpl<void*>::operator=(llvm::SmallVectorImpl<void*>&&)
+llvm::SmallVectorTemplateBase<char const*, true>::push_back(char const*)
+llvm::SmallVectorTemplateBase<int, true>::push_back(int)
+llvm::SmallVectorTemplateBase<llvm::APInt, false>::grow(unsigned long)
+llvm::SmallVectorTemplateBase<llvm::BitstreamCursor::Block, false>::moveElementsForGrow(llvm::BitstreamCursor::Block*)
+llvm::SmallVectorTemplateBase<llvm::Constant*, true>::push_back(llvm::Constant*)
+llvm::SmallVectorTemplateBase<llvm::Instruction*, true>::push_back(llvm::Instruction*)
+llvm::SmallVectorTemplateBase<llvm::Metadata*, true>::push_back(llvm::Metadata*)
+llvm::SmallVectorTemplateBase<llvm::OpenMPIRBuilder::FinalizationInfo, false>::grow(unsigned long)
+llvm::SmallVectorTemplateBase<llvm::OperandBundleDefT<llvm::Value*>, false>::moveElementsForGrow(llvm::OperandBundleDefT<llvm::Value*>*)
+llvm::SmallVectorTemplateBase<llvm::SmallVector<llvm::Value*, 4u>, false>::grow(unsigned long)
+llvm::SmallVectorTemplateBase<llvm::Type*, true>::push_back(llvm::Type*)
+llvm::SmallVectorTemplateBase<llvm::Value*, true>::push_back(llvm::Value*)
+llvm::SmallVectorTemplateBase<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, false>::grow(unsigned long)
+llvm::SmallVectorTemplateBase<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, false>::push_back(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+llvm::SmallVectorTemplateBase<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, false>::push_back(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&&)
+llvm::SmallVectorTemplateBase<std::function<void ()>, false>::grow(unsigned long)
+llvm::SmallVectorTemplateBase<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, false>::moveElementsForGrow(std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, s
+llvm::SmallVectorTemplateBase<std::unique_ptr<llvm::MemoryBuffer, std::default_delete<llvm::MemoryBuffer> >, false>::grow(unsigned long)
+llvm::SmallVectorTemplateBase<unsigned int, true>::push_back(unsigned int)
+llvm::SmallVectorTemplateBase<unsigned long, true>::push_back(unsigned long)
+llvm::SourceMgr::AddNewSourceBuffer(std::unique_ptr<llvm::MemoryBuffer, std::default_delete<llvm::MemoryBuffer> >, llvm::SMLoc)
+llvm::SourceMgr::~SourceMgr()
+llvm::StandardInstrumentations::~StandardInstrumentations()
+llvm::StringLiteral const* std::__find_if<llvm::StringLiteral const*, __gnu_cxx::__ops::_Iter_equals_val<llvm::StringRef const> >(llvm::StringLiteral const*, llvm::StringLiteral const*, __gnu_cxx::__ops::_Iter_equals_val<llvm::StringRef const>, std::random_access_iterator_tag)
+llvm::StringMap<llvm::SmallVector<std::unique_ptr<llvm::Timer, std::default_delete<llvm::Timer> >, 4u>, llvm::MallocAllocator>::~StringMap()
+llvm::StringMap<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, llvm::MallocAllocator>::StringMap(llvm::StringMap<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, llvm::MallocAllocator> const&)
+llvm::StringMap<std::nullopt_t, llvm::MallocAllocator>::~StringMap()
+llvm::StringMap<std::unordered_map<std::pair<unsigned long, unsigned long>, float, llvm::pair_hash<unsigned long, unsigned long>, std::equal_to<std::pair<unsigned long, unsigned long> >, std::allocator<std::pair<std::pair<unsigned long, unsigned long> const, float> > >, llvm::MallocAllocator>::~Stri
+llvm::StringRef& llvm::SmallVectorTemplateBase<llvm::StringRef, true>::growAndEmplaceBack<llvm::StringRef>(llvm::StringRef&&)
+llvm::StringRef* std::__find_if<llvm::StringRef*, __gnu_cxx::__ops::_Iter_equals_val<char const [9]> >(llvm::StringRef*, llvm::StringRef*, __gnu_cxx::__ops::_Iter_equals_val<char const [9]>, std::random_access_iterator_tag)
+llvm::StringRef* std::__find_if<llvm::StringRef*, __gnu_cxx::__ops::_Iter_equals_val<llvm::StringRef const> >(llvm::StringRef*, llvm::StringRef*, __gnu_cxx::__ops::_Iter_equals_val<llvm::StringRef const>, std::random_access_iterator_tag)
+llvm::StringRef::compare(llvm::StringRef) const
+llvm::StringRef::consume_front(llvm::StringRef)
+llvm::StringRef::split(char) const
+llvm::StringRef::str[abi:cxx11]() const
+llvm::StringRef::trim(llvm::StringRef) const
+llvm::StringSet<llvm::MallocAllocator>::contains(llvm::StringRef) const
+llvm::StringSwitch<llvm::Triple::ArchType, llvm::Triple::ArchType>::Cases(llvm::StringLiteral, llvm::StringLiteral, llvm::StringLiteral, llvm::StringLiteral, llvm::StringLiteral, llvm::Triple::ArchType)
+llvm::Target::createMCObjectFileInfo(llvm::MCContext&, bool, bool) const
+llvm::TargetOptions::TargetOptions(llvm::TargetOptions&&)
+llvm::TargetOptions::operator=(llvm::TargetOptions const&)
+llvm::TargetOptions::operator=(llvm::TargetOptions&&)
+llvm::Twine::toStringRef(llvm::SmallVectorImpl<char>&) const
+llvm::Type::isSized(llvm::SmallPtrSetImpl<llvm::Type*>*) const
+llvm::Value*& llvm::SmallVectorTemplateBase<llvm::Value*, true>::growAndEmplaceBack<llvm::Value*&>(llvm::Value*&)
+llvm::Value*& llvm::SmallVectorTemplateBase<llvm::Value*, true>::growAndEmplaceBack<llvm::Value*>(llvm::Value*&&)
+llvm::Value** llvm::SmallVectorImpl<llvm::Value*>::insert<llvm::Value* const*, void>(llvm::Value**, llvm::Value* const*, llvm::Value* const*)
+llvm::Value** std::_V2::__rotate<llvm::Value**>(llvm::Value**, llvm::Value**, llvm::Value**, std::random_access_iterator_tag)
+llvm::ValueMap<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >::insert(std::pair<llvm::Value const*, llvm::WeakTrackingVH>&&)
+llvm::ValueMap<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >::~ValueMap()
+llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >::allUsesReplacedWith(llvm::Value*)
+llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >::deleted()
+llvm::VectorType::getInteger(llvm::VectorType*)
+llvm::VectorType::getTruncatedElementVectorType(llvm::VectorType*)
+llvm::VerifyDisableABIBreakingChecks
+llvm::cl::OptionValueCopy<bool>::compare(llvm::cl::GenericOptionValue const&) const
+llvm::cl::OptionValueCopy<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::compare(llvm::cl::GenericOptionValue const&) const
+llvm::cl::OptionValueCopy<unsigned int>::compare(llvm::cl::GenericOptionValue const&) const
+llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::getExtraOptionNames(llvm::SmallVectorImpl<llvm::StringRef>&)
+llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::getOptionWidth() const
+llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::getValueExpectedFlagDefault() const
+llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::handleOccurrence(unsigned int, llvm::StringRef, llvm::StringRef)
+llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::printOptionInfo(unsigned long) const
+llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::printOptionValue(unsigned long, bool) const
+llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::setDefault()
+llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::~list()
+llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::~list()
+llvm::cl::opt<bool, false, llvm::cl::parser<bool> >::opt<char [23], llvm::cl::desc, llvm::cl::OptionHidden, llvm::cl::initializer<bool> >(char const (&) [23], llvm::cl::desc const&, llvm::cl::OptionHidden const&, llvm::cl::initializer<bool> const&)
+llvm::cl::opt<bool, false, llvm::cl::parser<bool> >::opt<char [24], llvm::cl::desc, llvm::cl::initializer<bool>, llvm::cl::OptionHidden>(char const (&) [24], llvm::cl::desc const&, llvm::cl::initializer<bool> const&, llvm::cl::OptionHidden const&)
+llvm::cl::opt<bool, false, llvm::cl::parser<bool> >::opt<char [27], llvm::cl::desc, llvm::cl::initializer<bool>, llvm::cl::OptionHidden>(char const (&) [27], llvm::cl::desc const&, llvm::cl::initializer<bool> const&, llvm::cl::OptionHidden const&)
+llvm::cl::opt<bool, false, llvm::cl::parser<bool> >::opt<char [30], llvm::cl::OptionHidden, llvm::cl::desc>(char const (&) [30], llvm::cl::OptionHidden const&, llvm::cl::desc const&)
+llvm::cl::opt<bool, false, llvm::cl::parser<bool> >::~opt()
+llvm::cl::opt<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, false, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::~opt()
+llvm::cl::opt<unsigned int, false, llvm::cl::parser<unsigned int> >::~opt()
+llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::parse(llvm::cl::Option&, llvm::StringRef, llvm::StringRef, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)
+llvm::consumeError(llvm::Error)
+llvm::createFileError(llvm::Twine const&, std::error_code)
+llvm::createStringError(std::error_code, char const*)
+llvm::createStringError(std::error_code, llvm::Twine const&)
+llvm::detail::AnalysisPassModel<llvm::Function, llvm::TargetLibraryAnalysis, llvm::AnalysisManager<llvm::Function>::Invalidator>::name() const
+llvm::detail::AnalysisPassModel<llvm::Function, llvm::TargetLibraryAnalysis, llvm::AnalysisManager<llvm::Function>::Invalidator>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::AnalysisPassModel<llvm::Function, llvm::TargetLibraryAnalysis, llvm::AnalysisManager<llvm::Function>::Invalidator>::~AnalysisPassModel()
+llvm::detail::AnalysisPassModel<llvm::Function, llvm::TargetLibraryAnalysis, llvm::AnalysisManager<llvm::Function>::Invalidator>::~AnalysisPassModel()
+llvm::detail::AnalysisResultModel<llvm::Function, llvm::TargetLibraryAnalysis, llvm::TargetLibraryInfo, llvm::AnalysisManager<llvm::Function>::Invalidator, true>::invalidate(llvm::Function&, llvm::PreservedAnalyses const&, llvm::AnalysisManager<llvm::Function>::Invalidator&)
+llvm::detail::AnalysisResultModel<llvm::Function, llvm::TargetLibraryAnalysis, llvm::TargetLibraryInfo, llvm::AnalysisManager<llvm::Function>::Invalidator, true>::~AnalysisResultModel()
+llvm::detail::AnalysisResultModel<llvm::Function, llvm::TargetLibraryAnalysis, llvm::TargetLibraryInfo, llvm::AnalysisManager<llvm::Function>::Invalidator, true>::~AnalysisResultModel()
+llvm::detail::DenseMapPair<llvm::StringRef, llvm::DenseMap<unsigned long, llvm::GlobalValueSummary*, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, llvm::GlobalValueSummary*> > >* llvm::DenseMapBase<llvm::DenseMap<llvm::StringRef, llvm::DenseMap<unsigned long, llv
+llvm::detail::DenseMapPair<llvm::StringRef, unsigned int>* llvm::DenseMapBase<llvm::DenseMap<llvm::StringRef, unsigned int, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::StringRef, unsigned int> >, llvm::StringRef, unsigned int, llvm::DenseMapInfo<llvm::StringRef, void>
+llvm::detail::DenseMapPair<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >, llvm::WeakTrackingVH>* llvm::DenseMapBase<llvm::DenseMap<llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::V
+llvm::detail::DenseMapPair<llvm::json::ObjectKey, llvm::json::Value>* llvm::DenseMapBase<llvm::DenseMap<llvm::json::ObjectKey, llvm::json::Value, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseMapPair<llvm::json::ObjectKey, llvm::json::Value> >, llvm::json::ObjectKey, llvm::json::Valu
+llvm::detail::DenseSetPair<llvm::StringRef>* llvm::DenseMapBase<llvm::DenseMap<llvm::StringRef, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::StringRef, void>, llvm::detail::DenseSetPair<llvm::StringRef> >, llvm::StringRef, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::StringRef, voi
+llvm::detail::DoubleAPFloat::~DoubleAPFloat()
+llvm::detail::PassConcept<llvm::Function, llvm::AnalysisManager<llvm::Function>>::~PassConcept()
+llvm::detail::PassConcept<llvm::Module, llvm::AnalysisManager<llvm::Module>>::~PassConcept()
+llvm::detail::PassModel<llvm::Function, llvm::BoundsCheckingPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::BoundsCheckingPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::BoundsCheckingPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::BoundsCheckingPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::BoundsCheckingPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::EarlyCSEPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::EarlyCSEPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::EarlyCSEPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::EarlyCSEPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::EarlyCSEPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::GVNPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::GVNPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::GVNPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::GVNPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::GVNPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::GVNPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::InstCombinePass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::InstCombinePass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::InstCombinePass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::InstCombinePass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::InstCombinePass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::InstCombinePass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::JumpThreadingPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::JumpThreadingPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::JumpThreadingPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::JumpThreadingPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::JumpThreadingPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::JumpThreadingPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::KCFIPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::KCFIPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::KCFIPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::KCFIPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::KCFIPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::LowerAllowCheckPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::LowerAllowCheckPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::LowerAllowCheckPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::LowerAllowCheckPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::LowerAllowCheckPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::MemProfilerPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::MemProfilerPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::MemProfilerPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::MemProfilerPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::MemProfilerPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCExpandPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCExpandPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCExpandPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCExpandPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCExpandPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCOptPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCOptPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCOptPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCOptPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::ObjCARCOptPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::PassManager<llvm::Function, llvm::AnalysisManager<llvm::Function>>, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::PassManager<llvm::Function, llvm::AnalysisManager<llvm::Function>>, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::PassManager<llvm::Function, llvm::AnalysisManager<llvm::Function>>, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::PassManager<llvm::Function, llvm::AnalysisManager<llvm::Function>>, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::PassManager<llvm::Function, llvm::AnalysisManager<llvm::Function>>, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::PassManager<llvm::Function, llvm::AnalysisManager<llvm::Function>>, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Function, llvm::ThreadSanitizerPass, llvm::AnalysisManager<llvm::Function>>::isRequired() const
+llvm::detail::PassModel<llvm::Function, llvm::ThreadSanitizerPass, llvm::AnalysisManager<llvm::Function>>::name() const
+llvm::detail::PassModel<llvm::Function, llvm::ThreadSanitizerPass, llvm::AnalysisManager<llvm::Function>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Function, llvm::ThreadSanitizerPass, llvm::AnalysisManager<llvm::Function>>::run(llvm::Function&, llvm::AnalysisManager<llvm::Function>&)
+llvm::detail::PassModel<llvm::Function, llvm::ThreadSanitizerPass, llvm::AnalysisManager<llvm::Function>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::AddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::AddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::AddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::AddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::AddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::DataFlowSanitizerPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::DataFlowSanitizerPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::DataFlowSanitizerPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::DataFlowSanitizerPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::DataFlowSanitizerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::DataFlowSanitizerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::GCOVProfilerPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::GCOVProfilerPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::GCOVProfilerPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::GCOVProfilerPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::GCOVProfilerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::GCOVProfilerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::HWAddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::HWAddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::HWAddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::HWAddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::HWAddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::HipStdParAllocationInterpositionPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::HipStdParAllocationInterpositionPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::HipStdParAllocationInterpositionPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::HipStdParAllocationInterpositionPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::HipStdParAllocationInterpositionPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::InstrProfilingLoweringPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::InstrProfilingLoweringPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::InstrProfilingLoweringPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::InstrProfilingLoweringPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::InstrProfilingLoweringPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::InstrProfilingLoweringPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::LowerTypeTestsPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::LowerTypeTestsPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::LowerTypeTestsPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::LowerTypeTestsPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::LowerTypeTestsPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::MemorySanitizerPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::MemorySanitizerPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::MemorySanitizerPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::MemorySanitizerPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::MemorySanitizerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::ModuleMemProfilerPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::ModuleMemProfilerPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::ModuleMemProfilerPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::ModuleMemProfilerPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::ModuleMemProfilerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::ModuleThreadSanitizerPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::ModuleThreadSanitizerPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::ModuleThreadSanitizerPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::ModuleThreadSanitizerPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::ModuleThreadSanitizerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::ModuleToFunctionPassAdaptor, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::ModuleToFunctionPassAdaptor, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::ModuleToFunctionPassAdaptor, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::ModuleToFunctionPassAdaptor, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::ModuleToFunctionPassAdaptor, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::ModuleToFunctionPassAdaptor, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::NumericalStabilitySanitizerPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::NumericalStabilitySanitizerPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::NumericalStabilitySanitizerPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::NumericalStabilitySanitizerPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::NumericalStabilitySanitizerPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::ObjCARCAPElimPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::ObjCARCAPElimPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::ObjCARCAPElimPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::ObjCARCAPElimPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::ObjCARCAPElimPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::PrintModulePass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::PrintModulePass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::PrintModulePass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::PrintModulePass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::PrintModulePass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::PrintModulePass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::RequireAnalysisPass<llvm::GlobalsAA, llvm::Module, llvm::AnalysisManager<llvm::Module>>, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::RequireAnalysisPass<llvm::GlobalsAA, llvm::Module, llvm::AnalysisManager<llvm::Module>>, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::RequireAnalysisPass<llvm::GlobalsAA, llvm::Module, llvm::AnalysisManager<llvm::Module>>, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::RequireAnalysisPass<llvm::GlobalsAA, llvm::Module, llvm::AnalysisManager<llvm::Module>>, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::RequireAnalysisPass<llvm::GlobalsAA, llvm::Module, llvm::AnalysisManager<llvm::Module>>, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerBinaryMetadataPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerBinaryMetadataPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerBinaryMetadataPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerBinaryMetadataPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerBinaryMetadataPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerCoveragePass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerCoveragePass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerCoveragePass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerCoveragePass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerCoveragePass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::SanitizerCoveragePass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::detail::PassModel<llvm::Module, llvm::VerifierPass, llvm::AnalysisManager<llvm::Module>>::isRequired() const
+llvm::detail::PassModel<llvm::Module, llvm::VerifierPass, llvm::AnalysisManager<llvm::Module>>::name() const
+llvm::detail::PassModel<llvm::Module, llvm::VerifierPass, llvm::AnalysisManager<llvm::Module>>::printPipeline(llvm::raw_ostream&, llvm::function_ref<llvm::StringRef (llvm::StringRef)>)
+llvm::detail::PassModel<llvm::Module, llvm::VerifierPass, llvm::AnalysisManager<llvm::Module>>::run(llvm::Module&, llvm::AnalysisManager<llvm::Module>&)
+llvm::detail::PassModel<llvm::Module, llvm::VerifierPass, llvm::AnalysisManager<llvm::Module>>::~PassModel()
+llvm::fallible_iterator<llvm::object::Archive::ChildFallibleIterator>::operator++()
+llvm::format_object<char const*>::snprint(char*, unsigned int) const
+llvm::format_object<double>::snprint(char*, unsigned int) const
+llvm::format_object<long>::snprint(char*, unsigned int) const
+llvm::format_object<unsigned char>::snprint(char*, unsigned int) const
+llvm::format_object<unsigned int, unsigned int>::snprint(char*, unsigned int) const
+llvm::format_object<unsigned int>::snprint(char*, unsigned int) const
+llvm::format_object<unsigned long, unsigned long>::snprint(char*, unsigned int) const
+llvm::format_object<unsigned long>::snprint(char*, unsigned int) const
+llvm::format_provider<int, void>::format(int const&, llvm::raw_ostream&, llvm::StringRef)
+llvm::format_provider<long, void>::format(long const&, llvm::raw_ostream&, llvm::StringRef)
+llvm::format_provider<unsigned int, void>::format(unsigned int const&, llvm::raw_ostream&, llvm::StringRef)
+llvm::formatted_raw_ostream::releaseStream()
+llvm::formatted_raw_ostream::setStream(llvm::raw_ostream&)
+llvm::hash_code llvm::hashing::detail::hash_combine_range_impl<__gnu_cxx::__normal_iterator<char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >(__gnu_cxx::__normal_iterator<char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocat
+llvm::hashing::detail::hash_combine_recursive_helper::combine(unsigned long, char*, char*)
+llvm::hashing::detail::hash_short(char const*, unsigned long, unsigned long)
+llvm::hexDigitValue(char)::LUT
+llvm::hexdigit(unsigned int, bool)::LUT
+llvm::iterator_range<llvm::opt::arg_iterator<llvm::opt::Arg* const*, 2> > llvm::opt::ArgList::filtered<llvm::opt::OptSpecifier, llvm::opt::OptSpecifier>(llvm::opt::OptSpecifier, llvm::opt::OptSpecifier) const
+llvm::itostr[abi:cxx11](long)
+llvm::json::ObjectKey::ObjectKey(llvm::StringRef)
+llvm::json::ObjectKey::ObjectKey(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >)
+llvm::json::ObjectKey::operator=(llvm::json::ObjectKey const&)
+llvm::json::ObjectKey::operator=(llvm::json::ObjectKey&&)
+llvm::json::ObjectKey::~ObjectKey()
+llvm::json::Value::Value(llvm::StringRef)
+llvm::json::Value::Value(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >)
+llvm::lto::Config::Config()
+llvm::lto::Config::~Config()
+llvm::maxnum(llvm::APFloat const&, llvm::APFloat const&)
+llvm::omp::OMPContext::matchesISATrait(llvm::StringRef) const
+llvm::omp::OMPContext::~OMPContext()
+llvm::omp::OMPContext::~OMPContext()
+llvm::operator&(llvm::APInt const&, llvm::APInt&&)
+llvm::operator+(llvm::Twine const&, llvm::Twine const&)
+llvm::operator+=(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, llvm::StringRef)
+llvm::operator-(llvm::APInt)
+llvm::operator^(llvm::APInt, llvm::APInt const&)
+llvm::operator~(llvm::APInt)
+llvm::opt::Arg* llvm::opt::ArgList::getLastArg<llvm::opt::OptSpecifier, llvm::opt::OptSpecifier>(llvm::opt::OptSpecifier, llvm::opt::OptSpecifier) const
+llvm::opt::Arg* llvm::opt::ArgList::getLastArg<llvm::opt::OptSpecifier>(llvm::opt::OptSpecifier) const
+llvm::opt::ArgList::MakeArgString(llvm::Twine const&) const
+llvm::opt::InputArgList::~InputArgList()
+llvm::opt::Option::getUnaliasedOption() const
+llvm::opt::PrecomputedOptTable::getPrefixesUnion() const
+llvm::opt::PrecomputedOptTable::~PrecomputedOptTable()
+llvm::orc::JITTargetMachineBuilder::operator=(llvm::orc::JITTargetMachineBuilder&&)
+llvm::orc::JITTargetMachineBuilder::~JITTargetMachineBuilder()
+llvm::orc::LLJIT::mangleAndIntern(llvm::StringRef) const
+llvm::orc::LLJITBuilderSetters<llvm::orc::LLJIT, llvm::orc::LLJITBuilder, llvm::orc::LLJITBuilderState>::create()
+llvm::orc::LLJITBuilderState::~LLJITBuilderState()
+llvm::orc::ThreadSafeModule::~ThreadSafeModule()
+llvm::parseDenormalFPAttribute(llvm::StringRef)
+llvm::raw_ostream::enable_colors(bool)
+llvm::raw_ostream::has_colors() const
+llvm::raw_ostream::is_displayed() const
+llvm::raw_ostream::operator<<(char const*)
+llvm::raw_ostream::operator<<(char)
+llvm::raw_ostream::operator<<(llvm::StringRef)
+llvm::raw_ostream::operator<<(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+llvm::raw_svector_ostream::reserveExtraSpace(unsigned long)
+llvm::remarks::parseHotnessThresholdOption(llvm::StringRef)
+llvm::scalbn(llvm::APFloat, int, llvm::RoundingMode)
+llvm::support::detail::HelperFunctions::consumeHexStyle(llvm::StringRef&)
+llvm::support::detail::format_adapter::~format_adapter()
+llvm::support::detail::provider_format_adapter<char const*&>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<char const*&>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<char const*>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<char const*>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<int>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<int>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<llvm::StringRef&>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<llvm::StringRef&>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<llvm::StringRef>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<llvm::StringRef>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<llvm::json::Value>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<llvm::json::Value>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<llvm::json::Value>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<long>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<long>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<unsigned int const&>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<unsigned int const&>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<unsigned int&>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<unsigned int&>::~provider_format_adapter()
+llvm::support::detail::provider_format_adapter<unsigned int>::format(llvm::raw_ostream&, llvm::StringRef)
+llvm::support::detail::provider_format_adapter<unsigned int>::~provider_format_adapter()
+llvm::sys::fs::directory_iterator::directory_iterator(llvm::Twine const&, std::error_code&, bool)
+llvm::toCABI(llvm::AtomicOrdering)::lookup
+llvm::toString[abi:cxx11](llvm::APInt const&, unsigned int, bool, bool, bool, bool)
+llvm::utohexstr[abi:cxx11](unsigned long, bool, unsigned int)
+llvm::utostr[abi:cxx11](unsigned long, bool)
+llvm::vfs::File::getName[abi:cxx11]()
+llvm::vfs::File::setPath(llvm::Twine const&)
+llvm::vfs::ProxyFileSystem::dir_begin(llvm::Twine const&, std::error_code&)
+llvm::vfs::ProxyFileSystem::getCurrentWorkingDirectory[abi:cxx11]() const
+llvm::vfs::ProxyFileSystem::isLocal(llvm::Twine const&, bool&)
+llvm::vfs::ProxyFileSystem::visitChildFileSystems(llvm::function_ref<void (llvm::vfs::FileSystem&)>)
+llvm::vfs::YAMLVFSWriter::setOverlayDir(llvm::StringRef)
+llvm::vfs::directory_iterator::~directory_iterator()
+llvm::yaml::isNumeric(llvm::StringRef)
+llvm::yaml::isNumeric(llvm::StringRef)::{lambda(llvm::StringRef)#1}::operator()(llvm::StringRef) const
+llvm::yaml::needsQuotes(llvm::StringRef, bool)
+std::_Function_base::_Base_manager<llvm::ThreadPoolInterface::asyncImpl<void>(std::function<void ()>, llvm::ThreadPoolTaskGroup*)::{lambda()#1}>::_M_manager(std::_Any_data&, std::_Any_data const&, std::_Manager_operation)
+std::_Function_handler<std::unique_ptr<std::__future_base::_Result_base, std::__future_base::_Result_base::_Deleter> (), std::__future_base::_Task_setter<std::unique_ptr<std::__future_base::_Result<void>, std::__future_base::_Result_base::_Deleter>, std::thread::_Invoker<std::tuple<std::function<voi
+std::_Function_handler<std::unique_ptr<std::__future_base::_Result_base, std::__future_base::_Result_base::_Deleter> (), std::__future_base::_Task_setter<std::unique_ptr<std::__future_base::_Result<void>, std::__future_base::_Result_base::_Deleter>, std::thread::_Invoker<std::tuple<std::function<voi
+std::_Function_handler<void (), llvm::ThreadPoolInterface::asyncImpl<void>(std::function<void ()>, llvm::ThreadPoolTaskGroup*)::{lambda()#1}>::_M_invoke(std::_Any_data const&)
+std::_Function_handler<void (), llvm::ThreadPoolInterface::asyncImpl<void>(std::function<void ()>, llvm::ThreadPoolTaskGroup*)::{lambda()#1}>::_M_manager(std::_Any_data&, std::_Any_data const&, std::_Manager_operation)
+std::_Function_handler<void (bool const&), llvm::cl::opt<bool, false, llvm::cl::parser<bool> >::{lambda(bool const&)#1}>::_M_invoke(std::_Any_data const&, bool const&)
+std::_Function_handler<void (bool const&), llvm::cl::opt<bool, false, llvm::cl::parser<bool> >::{lambda(bool const&)#1}>::_M_manager(std::_Any_data&, std::_Any_data const&, std::_Manager_operation)
+std::_Function_handler<void (std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&), llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::a
+std::_Function_handler<void (std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&), llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::a
+std::_Function_handler<void (std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&), llvm::cl::opt<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, false, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::a
+std::_Function_handler<void (std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&), llvm::cl::opt<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, false, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::a
+std::_Function_handler<void (unsigned int const&), llvm::cl::opt<unsigned int, false, llvm::cl::parser<unsigned int> >::{lambda(unsigned int const&)#1}>::_M_invoke(std::_Any_data const&, unsigned int const&)
+std::_Function_handler<void (unsigned int const&), llvm::cl::opt<unsigned int, false, llvm::cl::parser<unsigned int> >::{lambda(unsigned int const&)#1}>::_M_manager(std::_Any_data&, std::_Any_data const&, std::_Manager_operation)
+std::_Optional_payload_base<llvm::TargetLibraryInfoImpl>::_M_destroy()
+std::_Optional_payload_base<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::_M_copy_assign(std::_Optional_payload_base<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > const&)
+std::_Optional_payload_base<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::_M_move_assign(std::_Optional_payload_base<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >&&)
+std::_Rb_tree<int, int, std::_Identity<int>, std::less<int>, std::allocator<int> >::_M_erase(std::_Rb_tree_node<int>*)
+std::_Rb_tree<llvm::AssertingVH<llvm::BasicBlock const>, llvm::AssertingVH<llvm::BasicBlock const>, std::_Identity<llvm::AssertingVH<llvm::BasicBlock const> >, std::less<llvm::AssertingVH<llvm::BasicBlock const> >, std::allocator<llvm::AssertingVH<llvm::BasicBlock const> > >::_M_erase(std::_Rb_tree_
+std::_Rb_tree<llvm::MachO::PlatformType, llvm::MachO::PlatformType, std::_Identity<llvm::MachO::PlatformType>, std::less<llvm::MachO::PlatformType>, std::allocator<llvm::MachO::PlatformType> >::_M_erase(std::_Rb_tree_node<llvm::MachO::PlatformType>*)
+std::_Rb_tree<llvm::SmallString<32u>, llvm::SmallString<32u>, std::_Identity<llvm::SmallString<32u> >, std::less<void>, std::allocator<llvm::SmallString<32u> > >::_M_erase(std::_Rb_tree_node<llvm::SmallString<32u> >*)
+std::_Rb_tree<llvm::StringRef, llvm::StringRef, std::_Identity<llvm::StringRef>, std::less<llvm::StringRef>, std::allocator<llvm::StringRef> >::_M_erase(std::_Rb_tree_node<llvm::StringRef>*)
+std::_Rb_tree<llvm::StringRef, llvm::StringRef, std::_Identity<llvm::StringRef>, std::less<llvm::StringRef>, std::allocator<llvm::StringRef> >::_M_get_insert_hint_unique_pos(std::_Rb_tree_const_iterator<llvm::StringRef>, llvm::StringRef const&)
+std::_Rb_tree<llvm::StringRef, llvm::StringRef, std::_Identity<llvm::StringRef>, std::less<llvm::StringRef>, std::allocator<llvm::StringRef> >::_M_get_insert_unique_pos(llvm::StringRef const&)
+std::_Rb_tree<llvm::StringRef, llvm::StringRef, std::_Identity<llvm::StringRef>, std::less<llvm::StringRef>, std::allocator<llvm::StringRef> >::equal_range(llvm::StringRef const&)
+std::_Rb_tree<llvm::StringRef, llvm::StringRef, std::_Identity<llvm::StringRef>, std::less<llvm::StringRef>, std::allocator<llvm::StringRef> >::erase(llvm::StringRef const&)
+std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::_Identity<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::less<std::__cxx11::ba
+std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::_Identity<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::less<std::__cxx11::ba
+std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, llvm::RISCVISAUtils::ExtensionVersion>, std::_Select1st<std::pair<std::__cxx11::basic_string<char, std::char
+std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, std::vector<llvm::TypeIdOffsetVtableInfo, std::allocator<llvm::TypeIdOffsetVtableInfo> > >, std::_Select1st<
+std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<
+std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<
+std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<
+std::_Rb_tree<std::pair<llvm::MachO::PlatformType, llvm::VersionTuple>, std::pair<llvm::MachO::PlatformType, llvm::VersionTuple>, std::_Identity<std::pair<llvm::MachO::PlatformType, llvm::VersionTuple> >, std::less<std::pair<llvm::MachO::PlatformType, llvm::VersionTuple> >, std::allocator<std::pair<
+std::_Rb_tree<std::pair<llvm::MachO::PlatformType, llvm::VersionTuple>, std::pair<llvm::MachO::PlatformType, llvm::VersionTuple>, std::_Identity<std::pair<llvm::MachO::PlatformType, llvm::VersionTuple> >, std::less<std::pair<llvm::MachO::PlatformType, llvm::VersionTuple> >, std::allocator<std::pair<
+std::_Rb_tree<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, llvm::MachO::EncodeKind>, std::pair<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, llvm::MachO::EncodeKind> const, std::pair<std::__cxx11::basic_string
+std::_Rb_tree<std::vector<unsigned long, std::allocator<unsigned long> >, std::pair<std::vector<unsigned long, std::allocator<unsigned long> > const, llvm::WholeProgramDevirtResolution::ByArg>, std::_Select1st<std::pair<std::vector<unsigned long, std::allocator<unsigned long> > const, llvm::WholePro
+std::_Rb_tree<unsigned int, unsigned int, std::_Identity<unsigned int>, std::less<unsigned int>, std::allocator<unsigned int> >::_M_erase(std::_Rb_tree_node<unsigned int>*)
+std::_Rb_tree<unsigned long, std::pair<unsigned long const, llvm::GlobalValueSummaryInfo>, std::_Select1st<std::pair<unsigned long const, llvm::GlobalValueSummaryInfo> >, std::less<unsigned long>, std::allocator<std::pair<unsigned long const, llvm::GlobalValueSummaryInfo> > >::_M_erase(std::_Rb_tree
+std::_Rb_tree<unsigned long, std::pair<unsigned long const, llvm::WholeProgramDevirtResolution>, std::_Select1st<std::pair<unsigned long const, llvm::WholeProgramDevirtResolution> >, std::less<unsigned long>, std::allocator<std::pair<unsigned long const, llvm::WholeProgramDevirtResolution> > >::_M_e
+std::_Rb_tree<unsigned long, std::pair<unsigned long const, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::_Select1st<std::pair<unsigned long const, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >, std::less<unsigned long>,
+std::_Rb_tree<unsigned long, std::pair<unsigned long const, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::_Select1st<std::pair<unsigned long const, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >, std::less<unsigned long>,
+std::_Rb_tree<unsigned long, std::pair<unsigned long const, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, llvm::TypeIdSummary> >, std::_Select1st<std::pair<unsigned long const, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::alloca
+std::_Rb_tree<unsigned long, std::pair<unsigned long const, unsigned long>, std::_Select1st<std::pair<unsigned long const, unsigned long> >, std::less<unsigned long>, std::allocator<std::pair<unsigned long const, unsigned long> > >::_M_erase(std::_Rb_tree_node<std::pair<unsigned long const, unsigned
+std::_Rb_tree<unsigned long, unsigned long, std::_Identity<unsigned long>, std::less<unsigned long>, std::allocator<unsigned long> >::_M_erase(std::_Rb_tree_node<unsigned long>*)
+std::_Rb_tree_iterator<llvm::StringRef> std::_Rb_tree<llvm::StringRef, llvm::StringRef, std::_Identity<llvm::StringRef>, std::less<llvm::StringRef>, std::allocator<llvm::StringRef> >::_M_insert_unique_<llvm::StringRef const&, std::_Rb_tree<llvm::StringRef, llvm::StringRef, std::_Identity<llvm::Strin
+std::_Rb_tree_iterator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::_Identity<std:
+std::_Rb_tree_iterator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::_Identity<std:
+std::_Rb_tree_iterator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<
+std::_Rb_tree_iterator<std::pair<unsigned long const, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > std::_Rb_tree<unsigned long, std::pair<unsigned long const, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::_Select1st<std
+std::_Sp_counted_base<(__gnu_cxx::_Lock_policy)2>::_M_release_last_use_cold()
+std::_Sp_counted_base<(__gnu_cxx::_Lock_policy)2>::~_Sp_counted_base()
+std::_Sp_counted_deleter<llvm::MemoryBuffer*, std::default_delete<llvm::MemoryBuffer>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+std::_Sp_counted_deleter<llvm::MemoryBuffer*, std::default_delete<llvm::MemoryBuffer>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+std::_Sp_counted_deleter<llvm::MemoryBuffer*, std::default_delete<llvm::MemoryBuffer>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+std::_Sp_counted_deleter<llvm::MemoryBuffer*, std::default_delete<llvm::MemoryBuffer>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_deleter()
+std::_Sp_counted_ptr_inplace<llvm::BitCodeAbbrev, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+std::_Sp_counted_ptr_inplace<llvm::BitCodeAbbrev, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+std::_Sp_counted_ptr_inplace<llvm::BitCodeAbbrev, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+std::_Sp_counted_ptr_inplace<llvm::BitCodeAbbrev, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+std::_Sp_counted_ptr_inplace<llvm::Regex, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+std::_Sp_counted_ptr_inplace<llvm::Regex, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+std::_Sp_counted_ptr_inplace<llvm::Regex, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+std::_Sp_counted_ptr_inplace<llvm::Regex, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+std::_Sp_counted_ptr_inplace<llvm::orc::ThreadSafeContext::State, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+std::_Sp_counted_ptr_inplace<llvm::orc::ThreadSafeContext::State, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+std::_Sp_counted_ptr_inplace<llvm::orc::ThreadSafeContext::State, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+std::_Sp_counted_ptr_inplace<llvm::orc::ThreadSafeContext::State, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+std::_Sp_counted_ptr_inplace<llvm::sys::fs::detail::DirIterState, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+std::_Sp_counted_ptr_inplace<llvm::sys::fs::detail::DirIterState, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+std::_Sp_counted_ptr_inplace<llvm::sys::fs::detail::DirIterState, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+std::_Sp_counted_ptr_inplace<llvm::sys::fs::detail::DirIterState, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+std::_Sp_counted_ptr_inplace<std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+std::_Sp_counted_ptr_inplace<std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+std::_Sp_counted_ptr_inplace<std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+std::_Sp_counted_ptr_inplace<std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+std::_Sp_counted_ptr_inplace<std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+std::_Sp_counted_ptr_inplace<std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+std::_Sp_counted_ptr_inplace<std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+std::_Sp_counted_ptr_inplace<std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+std::_Sp_make_shared_tag::_S_ti()::__tag
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const* std::__find_if<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const*, __gnu_cxx::__ops::_Iter_equals_val<llvm::StringRef const> >(std::__cxx11::basic_string<char, std::char_traits<
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > llvm::detail::join_impl<__gnu_cxx::__normal_iterator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const*, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::alloc
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > llvm::detail::join_impl<__gnu_cxx::__normal_iterator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >*, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<c
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > llvm::detail::join_impl<llvm::StringRef*>(llvm::StringRef*, llvm::StringRef*, llvm::StringRef, std::forward_iterator_tag)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > llvm::detail::join_impl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const*>(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const*, std::__cxx11::basic_
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > llvm::detail::join_impl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >*>(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >*, std::__cxx11::basic_string<char,
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > std::__str_concat<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::value_type const*, std::__cxx11::basic_
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > std::operator+<char, std::char_traits<char>, std::allocator<char> >(char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > std::operator+<char, std::char_traits<char>, std::allocator<char> >(char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > std::operator+<char, std::char_traits<char>, std::allocator<char> >(char, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > std::operator+<char, std::char_traits<char>, std::allocator<char> >(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, char const*)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > std::operator+<char, std::char_traits<char>, std::allocator<char> >(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&&, char const*)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > std::operator+<char, std::char_traits<char>, std::allocator<char> >(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocat
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > std::operator+<char, std::char_traits<char>, std::allocator<char> >(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocat
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >& llvm::SmallVectorImpl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::emplace_back<llvm::StringRef&>(llvm::StringRef&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >& llvm::SmallVectorTemplateBase<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, false>::growAndEmplaceBack<llvm::StringRef&>(llvm::StringRef&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >& std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::emplace_back<llvm::StringR
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >& std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::emplace_back<llvm::StringR
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >& std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::emplace_back<std::__cxx11:
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >& std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::emplace_back<std::__cxx11:
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >* std::__do_uninit_copy<char const* const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >*>(char const* const*, char const* const*, std::__cxx11::basic_string<char, std::char_traits<char>
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >* std::__do_uninit_copy<char const**, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >*>(char const**, char const**, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<c
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >* std::__find_if<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >*, __gnu_cxx::__ops::_Iter_equals_val<llvm::StringRef const> >(std::__cxx11::basic_string<char, std::char_traits<char>, std::
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >* std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_allocate_and_copy<__gnu
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::_M_assign(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::_M_mutate(unsigned long, unsigned long, char const*, unsigned long)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::_M_replace(unsigned long, unsigned long, char const*, unsigned long)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::basic_string(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::basic_string<llvm::StringRef, void>(llvm::StringRef const&, std::allocator<char> const&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::basic_string<std::allocator<char> >(char const*, std::allocator<char> const&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::operator+=(char const*)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::operator+=(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::operator=(char const*)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::operator=(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::reserve(unsigned long)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::swap(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)
+std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::~basic_string()
+std::__cxx11::to_string(long)
+std::__cxx11::to_string(unsigned int)
+std::__detail::__synth3way
+std::__future_base::_Async_state_commonV2::_M_complete_async()
+std::__future_base::_Async_state_commonV2::~_Async_state_commonV2()
+std::__future_base::_Async_state_commonV2::~_Async_state_commonV2()
+std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::_Async_state_impl<std::function<void ()> >(std::function<void ()>&&)
+std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::_M_run()
+std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::~_Async_state_impl()
+std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::~_Async_state_impl()
+std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::_M_complete_async()
+std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::_M_is_deferred_future() const
+std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::~_Deferred_state()
+std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::~_Deferred_state()
+std::__future_base::_Result<void>::_M_destroy()
+std::__future_base::_Result<void>::~_Result()
+std::__future_base::_State_baseV2::_M_complete_async()
+std::__future_base::_State_baseV2::_M_do_set(std::function<std::unique_ptr<std::__future_base::_Result_base, std::__future_base::_Result_base::_Deleter> ()>*, bool*)
+std::__future_base::_State_baseV2::_M_is_deferred_future() const
+std::__future_base::_State_baseV2::~_State_baseV2()
+std::__future_base::_State_baseV2::~_State_baseV2()
+std::__shared_ptr<llvm::MemoryBuffer, (__gnu_cxx::_Lock_policy)2>::__shared_ptr<llvm::MemoryBuffer, std::default_delete<llvm::MemoryBuffer>, void>(std::unique_ptr<llvm::MemoryBuffer, std::default_delete<llvm::MemoryBuffer> >&&)
+std::array<std::vector<llvm::InstrProfValueSiteRecord, std::allocator<llvm::InstrProfValueSiteRecord> >, 3ul>::~array()
+std::default_delete<llvm::MCRegisterInfo>::operator()(llvm::MCRegisterInfo*) const
+std::default_delete<llvm::TargetLibraryInfoImpl>::operator()(llvm::TargetLibraryInfoImpl*) const
+std::enable_if<__and_<std::__not_<std::__is_tuple_like<llvm::BumpPtrAllocatorImpl<llvm::MallocAllocator, 4096ul, 4096ul, 128ul> > >, std::is_move_constructible<llvm::BumpPtrAllocatorImpl<llvm::MallocAllocator, 4096ul, 4096ul, 128ul> >, std::is_move_assignable<llvm::BumpPtrAllocatorImpl<llvm::MallocA
+std::enable_if<__and_v<std::__not_<std::is_same<std::optional<llvm::APInt>, std::remove_cv<std::remove_reference<llvm::APInt&>::type>::type> >, std::__not_<std::__and_<std::is_scalar<llvm::APInt>, std::is_same<llvm::APInt, std::decay<llvm::APInt&>::type> > >, std::is_constructible<llvm::APInt, llvm:
+std::enable_if<__and_v<std::__not_<std::is_same<std::optional<llvm::orc::JITTargetMachineBuilder>, std::remove_cv<std::remove_reference<llvm::orc::JITTargetMachineBuilder>::type>::type> >, std::__not_<std::__and_<std::is_scalar<llvm::orc::JITTargetMachineBuilder>, std::is_same<llvm::orc::JITTargetMa
+std::enable_if<__and_v<std::__not_<std::is_same<std::optional<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::remove_cv<std::remove_reference<char const (&) [1]>::type>::type> >, std::__not_<std::__and_<std::is_scalar<std::__cxx11::basic_string<char, std::char
+std::enable_if<__and_v<std::__not_<std::is_same<std::optional<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::remove_cv<std::remove_reference<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::type>::type> >, std::__not_<std::__
+std::enable_if<has_ScalarTraits<bool>::value, void>::type llvm::yaml::yamlize<bool>(llvm::yaml::IO&, bool&, bool, llvm::yaml::EmptyContext&)
+std::enable_if<has_ScalarTraits<int>::value, void>::type llvm::yaml::yamlize<int>(llvm::yaml::IO&, int&, bool, llvm::yaml::EmptyContext&)
+std::enable_if<has_ScalarTraits<llvm::StringRef>::value, void>::type llvm::yaml::yamlize<llvm::StringRef>(llvm::yaml::IO&, llvm::StringRef&, bool, llvm::yaml::EmptyContext&)
+std::enable_if<has_ScalarTraits<llvm::VersionTuple>::value, void>::type llvm::yaml::yamlize<llvm::VersionTuple>(llvm::yaml::IO&, llvm::VersionTuple&, bool, llvm::yaml::EmptyContext&)
+std::enable_if<has_ScalarTraits<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::value, void>::type llvm::yaml::yamlize<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >(llvm::yaml::IO&, std::__cxx11::basic_string<char, std::char_trai
+std::enable_if<has_ScalarTraits<unsigned int>::value, void>::type llvm::yaml::yamlize<unsigned int>(llvm::yaml::IO&, unsigned int&, bool, llvm::yaml::EmptyContext&)
+std::enable_if<has_SequenceTraits<std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > >::value, void>::type llvm::yaml::yamlize<std::vector<std::__cxx11::basic_
+std::enable_if<is_convertible<llvm::APFloat (*) [], llvm::APFloat (*) []>::value, void>::type std::default_delete<llvm::APFloat []>::operator()<llvm::APFloat>(llvm::APFloat*) const
+std::enable_if<is_hashable_data<unsigned int const>::value, llvm::hash_code>::type llvm::hashing::detail::hash_combine_range_impl<unsigned int const>(unsigned int const*, unsigned int const*)
+std::future<std::__invoke_result<std::decay<std::function<void ()> >::type>::type> std::async<std::function<void ()>>(std::launch, std::function<void ()>&&)
+std::map<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >, std::less<std::__
+std::mersenne_twister_engine<unsigned long, 32ul, 624ul, 397ul, 31ul, 2567483615ul, 11ul, 4294967295ul, 7ul, 2636928640ul, 15ul, 4022730752ul, 18ul, 1812433253ul>::operator()()
+std::once_flag::_Prepare_execution::_Prepare_execution<std::call_once<void (std::__future_base::_State_baseV2::*)(std::function<std::unique_ptr<std::__future_base::_Result_base, std::__future_base::_Result_base::_Deleter> ()>*, bool*), std::__future_base::_State_baseV2*, std::function<std::unique_pt
+std::once_flag::_Prepare_execution::_Prepare_execution<std::call_once<void (std::thread::*)(), std::thread*>(std::once_flag&, void (std::thread::*&&)(), std::thread*&&)::{lambda()#1}>(void (std::thread::*&)())::{lambda()#1}::__invoke()
+std::pair<llvm::DenseMapIterator<llvm::BasicBlock*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::BasicBlock*, void>, llvm::detail::DenseSetPair<llvm::BasicBlock*>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<llvm::BasicBlock*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::BasicB
+std::pair<llvm::DenseMapIterator<llvm::Constant*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Constant*, void>, llvm::detail::DenseSetPair<llvm::Constant*>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<llvm::Constant*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Constant*, voi
+std::pair<llvm::DenseMapIterator<llvm::Instruction*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Instruction*, void>, llvm::detail::DenseSetPair<llvm::Instruction*>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<llvm::Instruction*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::In
+std::pair<llvm::DenseMapIterator<llvm::Value*, llvm::Value*, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, llvm::Value*>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<llvm::Value*, llvm::Value*, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<
+std::pair<llvm::DenseMapIterator<llvm::Value*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseSetPair<llvm::Value*>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<llvm::Value*, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detai
+std::pair<llvm::DenseMapIterator<llvm::Value*, unsigned int, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<llvm::Value*, unsigned int>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<llvm::Value*, unsigned int, llvm::DenseMapInfo<llvm::Value*, void>, llvm::detail::DenseMapPair<
+std::pair<llvm::DenseMapIterator<unsigned int, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseSetPair<unsigned int>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<unsigned int, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned int, void>, llvm::detai
+std::pair<llvm::DenseMapIterator<unsigned int, unsigned int, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, unsigned int>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<unsigned int, unsigned int, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<
+std::pair<llvm::DenseMapIterator<unsigned int, unsigned int, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<unsigned int, unsigned int>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<unsigned int, unsigned int, llvm::DenseMapInfo<unsigned int, void>, llvm::detail::DenseMapPair<
+std::pair<llvm::DenseMapIterator<unsigned long, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseSetPair<unsigned long>, false>, bool> llvm::DenseMapBase<llvm::DenseMap<unsigned long, llvm::detail::DenseSetEmpty, llvm::DenseMapInfo<unsigned long, void>, llvm::
+std::pair<llvm::StringMapIterator<bool>, bool> llvm::StringMap<bool, llvm::MallocAllocator>::try_emplace_with_hash<>(llvm::StringRef, unsigned int)
+std::pair<llvm::StringMapIterator<bool>, bool> llvm::StringMap<bool, llvm::MallocAllocator>::try_emplace_with_hash<bool>(llvm::StringRef, unsigned int, bool&&)
+std::pair<llvm::StringMapIterator<llvm::Constant*>, bool> llvm::StringMap<llvm::Constant*, llvm::MallocAllocator>::try_emplace_with_hash<>(llvm::StringRef, unsigned int)
+std::pair<llvm::StringMapIterator<llvm::StringRef>, bool> llvm::StringMap<llvm::StringRef, llvm::MallocAllocator>::try_emplace_with_hash<>(llvm::StringRef, unsigned int)
+std::pair<llvm::StringMapIterator<llvm::StringRef>, bool> llvm::StringMap<llvm::StringRef, llvm::MallocAllocator>::try_emplace_with_hash<llvm::StringRef>(llvm::StringRef, unsigned int, llvm::StringRef&&)
+std::pair<llvm::StringMapIterator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, bool> llvm::StringMap<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, llvm::MallocAllocator>::try_emplace_with_hash<>(llvm::StringRef, unsigned int)
+std::pair<llvm::StringMapIterator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, bool> llvm::StringMap<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, llvm::MallocAllocator>::try_emplace_with_hash<std::__cxx11::basic_string<char, s
+std::pair<llvm::StringMapIterator<std::atomic<unsigned long> >, bool> llvm::StringMap<std::atomic<unsigned long>, llvm::MallocAllocator>::try_emplace_with_hash<int>(llvm::StringRef, unsigned int, int&&)
+std::pair<llvm::StringMapIterator<std::nullopt_t>, bool> llvm::StringMap<std::nullopt_t, llvm::MallocAllocator>::try_emplace_with_hash<>(llvm::StringRef, unsigned int)
+std::pair<llvm::StringMapIterator<unsigned int>, bool> llvm::StringMap<unsigned int, llvm::MallocAllocator>::try_emplace_with_hash<>(llvm::StringRef, unsigned int)
+std::pair<llvm::StringMapIterator<unsigned int>, bool> llvm::StringMap<unsigned int, llvm::MallocAllocator>::try_emplace_with_hash<unsigned int>(llvm::StringRef, unsigned int, unsigned int&&)
+std::pair<llvm::StringMapIterator<unsigned long>, bool> llvm::StringMap<unsigned long, llvm::MallocAllocator>::try_emplace_with_hash<>(llvm::StringRef, unsigned int)
+std::pair<llvm::Value*, llvm::Value*>& llvm::SmallVectorTemplateBase<std::pair<llvm::Value*, llvm::Value*>, true>::growAndEmplaceBack<llvm::Value*&, llvm::Value*&>(llvm::Value*&, llvm::Value*&)
+std::pair<std::_Rb_tree_iterator<llvm::SmallString<32u> >, bool> std::_Rb_tree<llvm::SmallString<32u>, llvm::SmallString<32u>, std::_Identity<llvm::SmallString<32u> >, std::less<void>, std::allocator<llvm::SmallString<32u> > >::_M_insert_unique<llvm::SmallString<32u> >(llvm::SmallString<32u>&&)
+std::pair<std::_Rb_tree_iterator<llvm::StringRef>, bool> std::_Rb_tree<llvm::StringRef, llvm::StringRef, std::_Identity<llvm::StringRef>, std::less<llvm::StringRef>, std::allocator<llvm::StringRef> >::_M_insert_unique<llvm::StringRef const&>(llvm::StringRef const&)
+std::pair<std::_Rb_tree_iterator<llvm::StringRef>, bool> std::_Rb_tree<llvm::StringRef, llvm::StringRef, std::_Identity<llvm::StringRef>, std::less<llvm::StringRef>, std::allocator<llvm::StringRef> >::_M_insert_unique<llvm::StringRef>(llvm::StringRef&&)
+std::pair<unsigned int, llvm::MDNode*>& llvm::SmallVectorTemplateBase<std::pair<unsigned int, llvm::MDNode*>, true>::growAndEmplaceBack<unsigned int&, llvm::MDNode*&>(unsigned int&, llvm::MDNode*&)
+std::pair<unsigned int, unsigned int>& llvm::SmallVectorTemplateBase<std::pair<unsigned int, unsigned int>, true>::growAndEmplaceBack<unsigned int&, unsigned int&>(unsigned int&, unsigned int&)
+std::piecewise_construct
+std::thread::_M_thread_deps_never_run()
+std::thread::_State_impl<std::thread::_Invoker<std::tuple<void (std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::*)(), std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>*> > >::_M_run()
+std::thread::_State_impl<std::thread::_Invoker<std::tuple<void (std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::*)(), std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>*> > >::~_State_impl
+std::vector<int, std::allocator<int> >::_M_default_append(unsigned long)
+std::vector<llvm::BitstreamWriter::Block, std::allocator<llvm::BitstreamWriter::Block> >::~vector()
+std::vector<llvm::BitstreamWriter::BlockInfo, std::allocator<llvm::BitstreamWriter::BlockInfo> >::clear()
+std::vector<llvm::BitstreamWriter::BlockInfo, std::allocator<llvm::BitstreamWriter::BlockInfo> >::~vector()
+std::vector<llvm::Function*, std::allocator<llvm::Function*> >::push_back(llvm::Function* const&)
+std::vector<llvm::Function*, std::allocator<llvm::Function*> >::push_back(llvm::Function*&&)
+std::vector<llvm::StringRef, std::allocator<llvm::StringRef> >::push_back(llvm::StringRef&&)
+std::vector<llvm::Triple, std::allocator<llvm::Triple> >::vector(std::vector<llvm::Triple, std::allocator<llvm::Triple> > const&)
+std::vector<llvm::Value*, std::allocator<llvm::Value*> >::push_back(llvm::Value* const&)
+std::vector<long, std::allocator<long> >::operator=(std::vector<long, std::allocator<long> > const&)
+std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_default_append(unsigned long)
+std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_erase(__gnu_cxx::__normal_iterator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocat
+std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::operator=(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std:
+std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::push_back(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&&)
+std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::reserve(unsigned long)
+std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::vector(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::al
+std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::~vector()
+std::vector<std::shared_ptr<llvm::BitCodeAbbrev>, std::allocator<std::shared_ptr<llvm::BitCodeAbbrev> > >::operator=(std::vector<std::shared_ptr<llvm::BitCodeAbbrev>, std::allocator<std::shared_ptr<llvm::BitCodeAbbrev> > > const&)
+std::vector<unsigned int, std::allocator<unsigned int> >::_M_default_append(unsigned long)
+std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_insert(__gnu_cxx::__normal_iterator<unsigned int*, std::vector<unsigned int, std::allocator<unsigned int> > >, unsigned long, unsigned int const&)
+std::vector<unsigned long, std::allocator<unsigned long> >::operator=(std::vector<unsigned long, std::allocator<unsigned long> > const&)
+unsigned int* std::_V2::__rotate<unsigned int*>(unsigned int*, unsigned int*, unsigned int*, std::random_access_iterator_tag)
+unsigned int* std::__rotate_adaptive<unsigned int*, unsigned int*, long>(unsigned int*, unsigned int*, unsigned int*, long, long, unsigned int*, long)
+unsigned long std::uniform_int_distribution<unsigned long>::operator()<std::mersenne_twister_engine<unsigned long, 32ul, 624ul, 397ul, 31ul, 2567483615ul, 11ul, 4294967295ul, 7ul, 2636928640ul, 15ul, 4022730752ul, 18ul, 1812433253ul> >(std::mersenne_twister_engine<unsigned long, 32ul, 624ul, 397ul, 
+unsigned long* llvm::SmallVectorImpl<unsigned long>::insert<char const*, void>(unsigned long*, char const*, char const*)
+void llvm::AArch64::ExtensionSet::toLLVMFeatureList<llvm::StringRef>(std::vector<llvm::StringRef, std::allocator<llvm::StringRef> >&) const
+void llvm::BitstreamWriter::EmitAbbreviatedField<unsigned char>(llvm::BitCodeAbbrevOp const&, unsigned char)
+void llvm::BitstreamWriter::EmitAbbreviatedField<unsigned int>(llvm::BitCodeAbbrevOp const&, unsigned int)
+void llvm::BitstreamWriter::EmitAbbreviatedField<unsigned long>(llvm::BitCodeAbbrevOp const&, unsigned long)
+void llvm::BitstreamWriter::EmitRecord<llvm::ArrayRef<unsigned int> >(unsigned int, llvm::ArrayRef<unsigned int> const&, unsigned int)
+void llvm::BitstreamWriter::EmitRecord<llvm::SmallVector<unsigned int, 2u> >(unsigned int, llvm::SmallVector<unsigned int, 2u> const&, unsigned int)
+void llvm::BitstreamWriter::EmitRecord<llvm::SmallVector<unsigned long, 64u> >(unsigned int, llvm::SmallVector<unsigned long, 64u> const&, unsigned int)
+void llvm::BitstreamWriter::EmitRecord<llvm::SmallVectorImpl<unsigned long> >(unsigned int, llvm::SmallVectorImpl<unsigned long> const&, unsigned int)
+void llvm::BitstreamWriter::EmitRecord<unsigned long [2]>(unsigned int, unsigned long const (&) [2], unsigned int)
+void llvm::BitstreamWriter::EmitRecordWithAbbrevImpl<unsigned int>(unsigned int, llvm::ArrayRef<unsigned int>, llvm::StringRef, std::optional<unsigned int>)
+void llvm::BitstreamWriter::EmitRecordWithAbbrevImpl<unsigned long>(unsigned int, llvm::ArrayRef<unsigned long>, llvm::StringRef, std::optional<unsigned int>)
+void llvm::BitstreamWriter::emitBlob<unsigned char>(llvm::ArrayRef<unsigned char>, bool)
+void llvm::BitstreamWriter::emitBlob<unsigned int>(llvm::ArrayRef<unsigned int>, bool)
+void llvm::BitstreamWriter::emitBlob<unsigned long>(llvm::ArrayRef<unsigned long>, bool)
+void llvm::ModuleSummaryIndex::collectDefinedGVSummariesPerModule<llvm::DenseMap<llvm::StringRef, llvm::DenseMap<unsigned long, llvm::GlobalValueSummary*, llvm::DenseMapInfo<unsigned long, void>, llvm::detail::DenseMapPair<unsigned long, llvm::GlobalValueSummary*> >, llvm::DenseMapInfo<llvm::StringR
+void llvm::SmallVectorImpl<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >::append<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const*, void>(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const*, s
+void llvm::cl::initializer<char [11]>::apply<llvm::cl::opt<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, false, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > >(llvm::cl::opt<std::__cxx11::basic_string<char, std
+void llvm::cl::initializer<char [3]>::apply<llvm::cl::opt<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, false, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > >(llvm::cl::opt<std::__cxx11::basic_string<char, std:
+void llvm::function_ref<void (llvm::Error)>::callback_fn<void (llvm::Error)>(long, llvm::Error)
+void llvm::yaml::IO::processKeyWithDefault<bool, llvm::yaml::EmptyContext>(char const*, std::optional<bool>&, std::optional<bool> const&, bool, llvm::yaml::EmptyContext&)
+void llvm::yaml::IO::processKeyWithDefault<llvm::StringRef, llvm::yaml::EmptyContext>(char const*, std::optional<llvm::StringRef>&, std::optional<llvm::StringRef> const&, bool, llvm::yaml::EmptyContext&)
+void llvm::yaml::IO::processKeyWithDefault<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, llvm::yaml::EmptyContext>(char const*, std::optional<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >&, std::optional<std::__cxx11::basic_strin
+void llvm::yaml::IO::processKeyWithDefault<unsigned int, llvm::yaml::EmptyContext>(char const*, std::optional<unsigned int>&, std::optional<unsigned int> const&, bool, llvm::yaml::EmptyContext&)
+void std::__adjust_heap<__gnu_cxx::__normal_iterator<llvm::StringRef*, std::vector<llvm::StringRef, std::allocator<llvm::StringRef> > >, long, llvm::StringRef, __gnu_cxx::__ops::_Iter_less_iter>(__gnu_cxx::__normal_iterator<llvm::StringRef*, std::vector<llvm::StringRef, std::allocator<llvm::StringRe
+void std::__insertion_sort<__gnu_cxx::__normal_iterator<llvm::StringRef*, std::vector<llvm::StringRef, std::allocator<llvm::StringRef> > >, __gnu_cxx::__ops::_Iter_less_iter>(__gnu_cxx::__normal_iterator<llvm::StringRef*, std::vector<llvm::StringRef, std::allocator<llvm::StringRef> > >, __gnu_cxx::_
+void std::__introsort_loop<__gnu_cxx::__normal_iterator<llvm::StringRef*, std::vector<llvm::StringRef, std::allocator<llvm::StringRef> > >, long, __gnu_cxx::__ops::_Iter_less_iter>(__gnu_cxx::__normal_iterator<llvm::StringRef*, std::vector<llvm::StringRef, std::allocator<llvm::StringRef> > >, __gnu_
+void std::__move_median_to_first<__gnu_cxx::__normal_iterator<llvm::StringRef*, std::vector<llvm::StringRef, std::allocator<llvm::StringRef> > >, __gnu_cxx::__ops::_Iter_less_iter>(__gnu_cxx::__normal_iterator<llvm::StringRef*, std::vector<llvm::StringRef, std::allocator<llvm::StringRef> > >, __gnu_
+void std::seed_seq::generate<unsigned int*>(unsigned int*, unsigned int*)
+void std::vector<llvm::BitstreamWriter::Block, std::allocator<llvm::BitstreamWriter::Block> >::_M_realloc_insert<unsigned int&, unsigned long&>(__gnu_cxx::__normal_iterator<llvm::BitstreamWriter::Block*, std::vector<llvm::BitstreamWriter::Block, std::allocator<llvm::BitstreamWriter::Block> > >, unsi
+void std::vector<llvm::BitstreamWriter::BlockInfo, std::allocator<llvm::BitstreamWriter::BlockInfo> >::_M_realloc_insert<>(__gnu_cxx::__normal_iterator<llvm::BitstreamWriter::BlockInfo*, std::vector<llvm::BitstreamWriter::BlockInfo, std::allocator<llvm::BitstreamWriter::BlockInfo> > >)
+void std::vector<llvm::NewArchiveMember, std::allocator<llvm::NewArchiveMember> >::_M_realloc_insert<llvm::NewArchiveMember>(__gnu_cxx::__normal_iterator<llvm::NewArchiveMember*, std::vector<llvm::NewArchiveMember, std::allocator<llvm::NewArchiveMember> > >, llvm::NewArchiveMember&&)
+void std::vector<llvm::SourceMgr::SrcBuffer, std::allocator<llvm::SourceMgr::SrcBuffer> >::_M_realloc_insert<llvm::SourceMgr::SrcBuffer>(__gnu_cxx::__normal_iterator<llvm::SourceMgr::SrcBuffer*, std::vector<llvm::SourceMgr::SrcBuffer, std::allocator<llvm::SourceMgr::SrcBuffer> > >, llvm::SourceMgr::
+void std::vector<llvm::json::Value, std::allocator<llvm::json::Value> >::_M_realloc_insert<llvm::StringRef const&>(__gnu_cxx::__normal_iterator<llvm::json::Value*, std::vector<llvm::json::Value, std::allocator<llvm::json::Value> > >, llvm::StringRef const&)
+void std::vector<llvm::json::Value, std::allocator<llvm::json::Value> >::_M_realloc_insert<llvm::json::Object>(__gnu_cxx::__normal_iterator<llvm::json::Value*, std::vector<llvm::json::Value, std::allocator<llvm::json::Value> > >, llvm::json::Object&&)
+void std::vector<llvm::json::Value, std::allocator<llvm::json::Value> >::_M_realloc_insert<llvm::json::Value>(__gnu_cxx::__normal_iterator<llvm::json::Value*, std::vector<llvm::json::Value, std::allocator<llvm::json::Value> > >, llvm::json::Value&&)
+void std::vector<llvm::json::Value, std::allocator<llvm::json::Value> >::_M_realloc_insert<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&>(__gnu_cxx::__normal_iterator<llvm::json::Value*, std::vector<llvm::json::Value, std::allocator<llvm::json::Value> > >, st
+void std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_range_initialize<std::_Rb_tree_const_iterator<std::__cxx11::basic_string<char, std::char_traits<cha
+void std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_range_initialize<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > co
+void std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_range_insert<__gnu_cxx::__normal_iterator<std::__cxx11::basic_string<char, std::char_traits<char>, 
+void std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_range_insert<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const*
+void std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_realloc_insert<llvm::StringRef&>(__gnu_cxx::__normal_iterator<std::__cxx11::basic_string<char, std:
+void std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_realloc_insert<llvm::StringRef>(__gnu_cxx::__normal_iterator<std::__cxx11::basic_string<char, std::
+void std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_realloc_insert<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >(__
+void std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_realloc_insert<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > cons
+void std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >::_M_realloc_insert<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&>(__
+void std::vector<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std
+void std::vector<std::shared_ptr<llvm::BitCodeAbbrev>, std::allocator<std::shared_ptr<llvm::BitCodeAbbrev> > >::_M_range_insert<__gnu_cxx::__normal_iterator<std::shared_ptr<llvm::BitCodeAbbrev>*, std::vector<std::shared_ptr<llvm::BitCodeAbbrev>, std::allocator<std::shared_ptr<llvm::BitCodeAbbrev> > 
+void std::vector<std::shared_ptr<llvm::BitCodeAbbrev>, std::allocator<std::shared_ptr<llvm::BitCodeAbbrev> > >::_M_realloc_insert<std::shared_ptr<llvm::BitCodeAbbrev> >(__gnu_cxx::__normal_iterator<std::shared_ptr<llvm::BitCodeAbbrev>*, std::vector<std::shared_ptr<llvm::BitCodeAbbrev>, std::allocato
+void std::vector<std::shared_ptr<llvm::orc::DefinitionGenerator>, std::allocator<std::shared_ptr<llvm::orc::DefinitionGenerator> > >::_M_realloc_insert<std::shared_ptr<llvm::orc::DefinitionGenerator> >(__gnu_cxx::__normal_iterator<std::shared_ptr<llvm::orc::DefinitionGenerator>*, std::vector<std::sh
+void std::vector<std::unique_ptr<llvm::ErrorInfoBase, std::default_delete<llvm::ErrorInfoBase> >, std::allocator<std::unique_ptr<llvm::ErrorInfoBase, std::default_delete<llvm::ErrorInfoBase> > > >::_M_realloc_insert<std::unique_ptr<llvm::ErrorInfoBase, std::default_delete<llvm::ErrorInfoBase> > >(__
+void std::vector<std::unique_ptr<llvm::detail::PassConcept<llvm::Function, llvm::AnalysisManager<llvm::Function>>, std::default_delete<llvm::detail::PassConcept<llvm::Function, llvm::AnalysisManager<llvm::Function>> > >, std::allocator<std::unique_ptr<llvm::detail::PassConcept<llvm::Function, llvm::
+void std::vector<std::unique_ptr<llvm::detail::PassConcept<llvm::Module, llvm::AnalysisManager<llvm::Module>>, std::default_delete<llvm::detail::PassConcept<llvm::Module, llvm::AnalysisManager<llvm::Module>> > >, std::allocator<std::unique_ptr<llvm::detail::PassConcept<llvm::Module, llvm::AnalysisMa
+void std::vector<std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >, std::allocator<std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::a
+void std::vector<unsigned int, std::allocator<unsigned int> >::_M_range_insert<unsigned int const*>(__gnu_cxx::__normal_iterator<unsigned int*, std::vector<unsigned int, std::allocator<unsigned int> > >, unsigned int const*, unsigned int const*, std::forward_iterator_tag)
+vtable for llvm::CachedFileStream
+vtable for llvm::ValueMapCallbackVH<llvm::Value const*, llvm::WeakTrackingVH, llvm::ValueMapConfig<llvm::Value const*, llvm::sys::SmartMutex<false> > >
+vtable for llvm::cl::OptionValue<bool>
+vtable for llvm::cl::OptionValue<unsigned int>
+vtable for llvm::cl::OptionValueCopy<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >
+vtable for llvm::cl::list<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, bool, llvm::cl::parser<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >
+vtable for llvm::detail::AnalysisPassModel<llvm::Function, llvm::TargetLibraryAnalysis, llvm::AnalysisManager<llvm::Function>::Invalidator>
+vtable for llvm::detail::AnalysisResultModel<llvm::Function, llvm::TargetLibraryAnalysis, llvm::TargetLibraryInfo, llvm::AnalysisManager<llvm::Function>::Invalidator, true>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::BoundsCheckingPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::EarlyCSEPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::GVNPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::InstCombinePass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::JumpThreadingPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::KCFIPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::LowerAllowCheckPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::MemProfilerPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::ObjCARCExpandPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::ObjCARCOptPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::PassManager<llvm::Function, llvm::AnalysisManager<llvm::Function>>, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Function, llvm::ThreadSanitizerPass, llvm::AnalysisManager<llvm::Function>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::AddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::DataFlowSanitizerPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::GCOVProfilerPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::HWAddressSanitizerPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::HipStdParAllocationInterpositionPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::InstrProfilingLoweringPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::LowerTypeTestsPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::MemorySanitizerPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::ModuleMemProfilerPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::ModuleThreadSanitizerPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::ModuleToFunctionPassAdaptor, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::NumericalStabilitySanitizerPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::ObjCARCAPElimPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::PrintModulePass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::RequireAnalysisPass<llvm::GlobalsAA, llvm::Module, llvm::AnalysisManager<llvm::Module>>, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::SanitizerBinaryMetadataPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::SanitizerCoveragePass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::detail::PassModel<llvm::Module, llvm::VerifierPass, llvm::AnalysisManager<llvm::Module>>
+vtable for llvm::format_object<char const*>
+vtable for llvm::format_object<double>
+vtable for llvm::format_object<long>
+vtable for llvm::format_object<unsigned char>
+vtable for llvm::format_object<unsigned int, unsigned int>
+vtable for llvm::format_object<unsigned int>
+vtable for llvm::format_object<unsigned long, unsigned long>
+vtable for llvm::format_object<unsigned long>
+vtable for llvm::omp::OMPContext
+vtable for llvm::opt::ArgList
+vtable for llvm::opt::PrecomputedOptTable
+vtable for llvm::support::detail::provider_format_adapter<char const*&>
+vtable for llvm::support::detail::provider_format_adapter<char const*>
+vtable for llvm::support::detail::provider_format_adapter<int>
+vtable for llvm::support::detail::provider_format_adapter<llvm::StringRef&>
+vtable for llvm::support::detail::provider_format_adapter<llvm::StringRef>
+vtable for llvm::support::detail::provider_format_adapter<llvm::json::Value>
+vtable for llvm::support::detail::provider_format_adapter<long>
+vtable for llvm::support::detail::provider_format_adapter<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >
+vtable for llvm::support::detail::provider_format_adapter<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&>
+vtable for llvm::support::detail::provider_format_adapter<unsigned int const&>
+vtable for llvm::support::detail::provider_format_adapter<unsigned int&>
+vtable for llvm::support::detail::provider_format_adapter<unsigned int>
+vtable for std::_Sp_counted_deleter<llvm::MemoryBuffer*, std::default_delete<llvm::MemoryBuffer>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>
+vtable for std::_Sp_counted_ptr_inplace<llvm::BitCodeAbbrev, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>
+vtable for std::_Sp_counted_ptr_inplace<llvm::Regex, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>
+vtable for std::_Sp_counted_ptr_inplace<llvm::orc::ThreadSafeContext::State, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>
+vtable for std::_Sp_counted_ptr_inplace<llvm::sys::fs::detail::DirIterState, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>
+vtable for std::_Sp_counted_ptr_inplace<std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>
+vtable for std::_Sp_counted_ptr_inplace<std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>
+vtable for std::__future_base::_Async_state_commonV2
+vtable for std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>
+vtable for std::__future_base::_Deferred_state<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>
+vtable for std::__future_base::_Result<void>
+vtable for std::__future_base::_State_baseV2
+vtable for std::thread::_State_impl<std::thread::_Invoker<std::tuple<void (std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>::*)(), std::__future_base::_Async_state_impl<std::thread::_Invoker<std::tuple<std::function<void ()> > >, void>*> > >

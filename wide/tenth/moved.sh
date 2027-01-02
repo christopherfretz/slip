@@ -25,7 +25,9 @@ cd "$B"
 grep -rlZ --include=build.make --include=link.txt -F /usr/bin/g++-13 . | xargs -0 -r sed -i "s|/usr/bin/g++-13|$here/kiln-cxx.py|g"
 # Only through Makefile2: see prebuild.sh.
 mk() { tm_build make -f CMakeFiles/Makefile2 -k --output-sync=target "$@"; }
-mk tools/clang/utils/TableGen/CMakeFiles/clang-tblgen.dir/all > "$W/tblgen.log" 2>&1; say "clang-tblgen: exit $?"
+# Both generators before the touch: a generator linked later writes its files again, from the .td files. One of them, Options.td, still
+# names TargetOptions, which an earlier rename made TargetOptions_clang in the generated file only.
+mk tools/clang/utils/TableGen/CMakeFiles/clang-tblgen.dir/all utils/TableGen/CMakeFiles/llvm-tblgen.dir/all > "$W/tblgen.log" 2>&1; say "the generators: exit $?"
 git ls-files . | xargs -d '\n' touch -c
 mk tools/clang/all > "$W/all.log" 2>&1; say "make -k tools/clang/all: exit $?"
 say "generated files that differ from the commit: $(git diff --name-only -- . | wc -l)"
