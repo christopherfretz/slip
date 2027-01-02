@@ -238,3 +238,11 @@ fn gap_wp1132_a_member_reading_in_one_unit_only() {
         run("member-in-one-unit", judgments).refused().leaves_unobserved("line.inc", "u.cpp");
     }
 }
+
+/// The same two units, but `u.cpp` reads the line once with a claim beside the member's reading,
+/// and not twice. One claim is an offer, so neither unit leaves the place unobserved. The member
+/// does not confirm it, which the equal outcome digest settles, as in the test above of one unit.
+#[test]
+fn wp1132_one_claim_beside_a_member_reading_in_another_unit_is_published() {
+    run("one-claim-beside-a-member", 5).published(1).prints("1 1 7\n");
+}
