@@ -2,7 +2,8 @@
 //! does not say that a body of its image is in no unit (WP-611), and it has no
 //! digest for a reflection (WP-772). One of before WP-1144 has an outcome digest
 //! that says where an `asm` statement is, and one of before WP-1151 can have an older
-//! value of an initializer that reads through a constant array of pointers.
+//! value of an initializer that reads through a constant array of pointers. One of before
+//! WP-1153 is of a front end that evaluated some initializers earlier.
 use super::*;
 use slip_model::digests::{Digests, SCHEME};
 
@@ -159,6 +160,40 @@ fn wp1151_an_older_store_of_a_read_through_an_array_is_refused() {
                 int f() { return b.v; }\n";
     for scheme in [None, Some(36)] {
         let f = Fixture::new(&format!("wp1151-older-array-{}", scheme.unwrap_or(0)));
+        f.both("a.cpp", text);
+        f.db(&["a.cpp"]);
+        let plan = f.parse();
+        let (observer, _) = f.observers(&plan)[0].clone();
+        let digests = f.shard(&plan, "map", 0, &observer).0.digests.unwrap();
+        if let Some(scheme) = scheme {
+            rewritten(&f, &plan, scheme, digests);
+        }
+        let mut s = Vec::new();
+        let out = f.verify(&plan, &image(&f, &mut s));
+        if scheme.is_none() {
+            assert_eq!(out.last_line(), "verdict verified", "{out:?}");
+        } else {
+            assert_eq!(out.last_line(), "verdict incomplete", "{out:?}");
+            assert!(out.stderr.contains("unknown digest scheme"), "{out:?}");
+        }
+    }
+}
+
+/// A store of scheme 37 is of a front end that read an object when its address was stored in
+/// another one, and this one reads it when its value is needed (WP-1153). Nothing is compared
+/// with it, although both images are one text.
+#[test]
+fn wp1153_an_older_store_of_objects_that_hold_addresses_is_refused() {
+    let text = "namespace x {\n\
+                const double d = 1;\n\
+                struct N { const N *a; int v; };\n\
+                extern const N n0, n1;\n\
+                const N n0 = {&n1, int(d)};\n\
+                const N n1 = {&n0, int(d) + 1};\n\
+                int f() { return n0.a->v; }\n\
+                }\n";
+    for scheme in [None, Some(37)] {
+        let f = Fixture::new(&format!("wp1153-older-addresses-{}", scheme.unwrap_or(0)));
         f.both("a.cpp", text);
         f.db(&["a.cpp"]);
         let plan = f.parse();
