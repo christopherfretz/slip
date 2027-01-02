@@ -4,7 +4,7 @@
 //! Where one differs or has no digest, nothing is published. What is published is the image
 //! of the first judgment, also where the run may have more.
 use super::conflict_resolutions::file;
-use super::wp438_judge::run_to_end;
+use super::wp438_judge::{run_text, run_to_end};
 use super::wp463_ladders::rows;
 use super::wp636_stays::same_value;
 use super::wp1088_directive_under_the_judge::{OPTIONS, judgments};
@@ -94,14 +94,25 @@ impl Ended {
 /// The program moves from `legacy` to `neu` with at most `limit` judgments and the options
 /// `also`. It has the value 0 before, and after if it is published.
 fn run(tag: &str, main: &str, files: Files<'_>, of: (&str, &str), also: &[&str]) -> Ended {
-    let (standard, limit) = of;
+    run_with("", tag, main, files, of, also)
+}
+
+/// The same with the steps file `steps`.
+fn run_with(
+    steps: &str,
+    tag: &str,
+    main: &str,
+    files: Files<'_>,
+    (standard, limit): (&str, &str),
+    also: &[&str],
+) -> Ended {
     let tag = format!("wp1128-{tag}-{limit}-{standard}");
     let root = test_root(&tag);
     let out = root.join("rounds");
     let out = ["--rounds-dir", out.to_str().unwrap(), "--from", "legacy", "--to", "neu"];
     let options = [&OPTIONS[..1], &out, also].concat();
     let (code, out, summary) =
-        run_to_end(&root, limit, main, "", files, (&options, standard), |_| {});
+        run_to_end(&root, limit, main, steps, files, (&options, standard), |_| {});
     same_value(standard, &root, &summary, 0);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     Ended { root, tag, code, out, summary, patch }
@@ -547,5 +558,58 @@ namespace legacy { inline int size() { char b[sizeof(Int)]; return sizeof b; } }
             assert!(patch.contains("char b[sizeof(::Int)];"), "{tag}: {patch}");
             assert!(ended.told().is_empty(), "{tag}: {out}");
         }
+    }
+}
+
+/// WP-1147. A line of the steps file is about the image that the whole search ends on, so with
+/// one the search does not end on the first image, though its end would accept that.
+///
+/// Mutants: `plain &&` dropped, and `may_end = true`, in `Engine::next_or_end`.
+#[test]
+fn wp1147_a_run_with_a_waiver_line_does_not_end_early() {
+    let line = "waive 0123456789abcdef 01234567 \"no such item\"\n";
+    for (standard, limit) in STANDARDS.iter().flat_map(|std| MORE.map(|limit| (*std, limit))) {
+        let root = test_root(&format!("wp1147-waives-{limit}-{standard}"));
+        let rounds = root.join("rounds");
+        let to = ["--rounds-dir", rounds.to_str().unwrap(), "--from", "legacy", "--to", "neu"];
+        let (options, files) = ([&OPTIONS[..], &to].concat(), [INT, ALIAS]);
+        let parse = (&*options, standard);
+        let (code, out) = run_text(&root, limit, ALIAS_MAIN, line, &files, parse, |_| {});
+        // The judge accepts the last image, so the line is about nothing.
+        assert!(code == 3 && out.contains("stale: the judge accepts every reader"), "{out}");
+        assert!(!root.join("final.patch").exists(), "{out}");
+        // Such a run has no summary, but a list for each judgment.
+        let judged = |n| rounds.join(format!("conflicts.judgment-{n}.json")).exists();
+        assert_eq!([1, 2, 3].map(judged), [true, true, false], "{limit} {standard}: {out}");
+    }
+}
+
+/// WP-1147. Nor does it where no image of the plan can be published: a call of a read-only
+/// macro has users on both sides (WP-1123).
+///
+/// Mutants: `can_publish` dropped, and `may_end = true`, in `Engine::next_or_end`.
+#[test]
+fn wp1147_a_plan_that_cannot_be_published_does_not_end_early() {
+    let topic = "#pragma once
+#define SET_TOPIC(NAME) namespace { const char *topic_slot(int) { return NAME; } }
+#define TOPIC() topic_slot(0)
+";
+    let util = "#include \"dep/topic.h\"
+namespace legacy { namespace rx {
+SET_TOPIC(\"UTIL\")
+int stays() { return TOPIC()[0]; }
+int moves() { return TOPIC()[0]; }
+} }
+";
+    let files = [INT, ALIAS, ("dep/topic.h", topic), ("u.cpp", util)];
+    for (standard, limit) in STANDARDS.iter().flat_map(|std| MORE.map(|limit| (*std, limit))) {
+        let of = (standard, limit);
+        let stay = "stay legacy::rx::stays()\n";
+        let ended = run_with(stay, "split", ALIAS_MAIN, &files, of, &OPTIONS[1..]);
+        let Ended { tag, code, out, summary, patch, .. } = &ended;
+        assert_eq!((*code, &**patch, judgments(summary)), (1, "", 2), "{tag}: {out}");
+        let listed = ended.listed();
+        assert_eq!(listed.len(), 1, "{tag}: {listed:?}");
+        assert!(listed[0].starts_with("spelling macro_locals_split "), "{tag}: {listed:?}");
     }
 }

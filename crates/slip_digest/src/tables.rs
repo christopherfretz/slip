@@ -115,6 +115,7 @@ pub(crate) mod walk_row {
     pub(crate) const BACKREF: u32 = 1537;
     pub(crate) const ENCLOSING: u32 = 1538;
     pub(crate) const PLACED: u32 = 1539;
+    pub(crate) const ARRAY_VALUE: u32 = 1540;
 }
 
 /// `kiln_ast::types::kinds::Quals`.
