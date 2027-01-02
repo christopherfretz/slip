@@ -643,6 +643,31 @@ mod tests {
         // the process, and the first lines need that none is.
         wp1119_an_odd_parse_is_for_nobody_else(opts);
         wp1119_a_later_attempt_parses_the_source_itself(opts);
+        wp1135_a_parse_without_the_option_is_for_no_ladder(opts);
+    }
+
+    /// `spec/landed/migrate/WP-1135.md` §1: what was kept of a parse without
+    /// `ParseOptions::odr_uses` is a miss for a job with it, and the other way round.
+    fn wp1135_a_parse_without_the_option_is_for_no_ladder(opts: ParseOptions<'_>) {
+        let f = Fixture::new("pre-odr");
+        f.store.enable_verify_pre().unwrap();
+        let mut ladder = opts;
+        ladder.decl_extents_only = true;
+        ladder.odr_uses = true;
+        f.check_run(opts, false);
+        f.check_run(opts, true);
+        f.check_recording(ladder, true, false);
+        f.check_recording(ladder, true, true);
+        f.check_run(opts, true);
+        // Nor does a parse that lacks the option alone have the key of one that has it.
+        let tool = crate::survey_key::running_image().unwrap();
+        let rules = f.params.declared.rules_id();
+        let mut without = ladder;
+        without.odr_uses = false;
+        assert_eq!(key(&f.observer, &f.pre, tool, rules, without, true), None);
+        let mut with = opts;
+        with.odr_uses = true;
+        assert_eq!(key(&f.observer, &f.pre, tool, rules, with, false), None);
     }
 
     /// `spec/landed/migrate/WP-1119.md` §1: no parse that R2 refuses is put in the cache.

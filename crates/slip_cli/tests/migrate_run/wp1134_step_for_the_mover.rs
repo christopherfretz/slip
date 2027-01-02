@@ -1,7 +1,7 @@
 //! WP-1134 (`spec/landed/migrate/WP-1134.md`). An error whose notes name a declaration that
 //! moves has the step that lets it stay, also where the name of the error has no late spelling.
 //! In each program `legacy` moves to `neu`, which has an entity in the read-only `dep/dep.h`.
-use super::conflict_list::{at, items, what};
+use super::conflict_list::{at, entities, items, what};
 use super::conflict_resolutions::{file, steps};
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
@@ -216,6 +216,62 @@ int main() { return legacy::f() - 2; }
     let want = [("stay", "stay legacy::f()"), ("stay", H)];
     one_call(&program.refused("5", ""), ("m.cpp", 3, 69), &want);
     program.published("5", &format!("{H}\n"));
+}
+
+/// The note is at the function that the error is in. The item names it once, as what is around
+/// the place, and its `stay` is the one step.
+#[test]
+fn wp1134_a_noted_unit_around_the_place_is_listed_once() {
+    let program = Program {
+        tag: "around",
+        dep: "namespace neu { inline int h(long){return 1;} }\n",
+        res: "#pragma once
+namespace legacy { inline int h(unsigned long long x) { using legacy::h; return x ? h(0) : 2; } struct Keep { int k = 0; }; }
+",
+        main: "#include \"dep/dep.h\"
+#include \"res.h\"
+int main() { legacy::Keep k; return legacy::h(1ull) - 2 + k.k; }
+",
+    };
+    let ran = program.refused("5", "");
+    one_call(&ran, ("res.h", 2, 85), &[("stay", H)]);
+    let list = ran.items();
+    let named = "legacy::h(unsigned long long)";
+    assert_eq!(entities(&items(&list)[0]), [[named, "enclosing", "moves"]], "{list:?}");
+    program.published("5", &format!("{H}\n"));
+}
+
+/// The first error is in no function that moves, and its note is at `h`. The second one is in
+/// `h`, so `h` is also what is near the errors of the reader. The first item names it once.
+#[test]
+fn wp1134_a_noted_unit_near_the_errors_is_listed_once() {
+    let program = Program {
+        tag: "near",
+        dep: "#pragma once
+namespace neu { inline int h(long) { return 1; } inline int g(long) { return 1; } }
+",
+        res: "#pragma once
+namespace legacy { int h(unsigned long long); inline int g(unsigned long long) { return 2; } struct Keep { int k = 0; }; }
+",
+        main: "#include \"dep/dep.h\"
+#include \"res.h\"
+namespace app { int f() { using legacy::h; legacy::Keep k; return h(0) + k.k; } }
+namespace legacy { int h(unsigned long long) { using legacy::g; return g(0); } }
+int main() { return app::f() - 2; }
+",
+    };
+    let ran = program.refused("5", "");
+    let list = ran.items();
+    let [first, second] = items(&list) else { panic!("{list:?}") };
+    let [h, g] = ["legacy::h(unsigned long long)", "legacy::g(unsigned long long)"];
+    assert_eq!(at(first), ("m.cpp", 3, 67), "{list:?}");
+    assert_eq!(entities(first), [[h, "subject", "moves"]], "{list:?}");
+    assert_eq!(lines(first), [("stay", H)], "{list:?}");
+    // What makes `h` near: the second error is in it.
+    assert_eq!(at(second), ("m.cpp", 4, 72), "{list:?}");
+    let both = [[g, "subject", "moves"], [h, "enclosing", "moves"]];
+    assert_eq!(entities(second), both, "{list:?}");
+    program.published("5", &format!("{H}\nstay {g}\n"));
 }
 
 /// (5) The notes are at two functions of the destination, in a read-only file. Neither moves, so
