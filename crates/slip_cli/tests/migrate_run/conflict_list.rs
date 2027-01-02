@@ -505,26 +505,27 @@ fn wp945_a_namespace_has_no_side() {
 
 /// The directive of a source file is in no plan either, and what it names is a
 /// namespace: another one in each of the two readers. What is gone and what is new is one
-/// item.
+/// item. Each reader's plan writes its own full name there, and the image has the first in
+/// the order of the texts (WP-1145): `::old::vend`, which both readers can parse.
 #[test]
 fn wp945_a_using_directive_has_no_side() {
-    let header = "#include \"dep/far.h\"\nnamespace old { namespace sub {\n\
+    let header = "#include \"dep/far.h\"\nnamespace old { namespace zub {\n\
                   using namespace vend;\ninline int h() { return v; }\n} }\n";
     let files = [
         ("dep/far.h", "#pragma once\nnamespace old { namespace vend { enum E { v = 1 }; } }\n"),
         (
             "dep/near.h",
-            "namespace old { namespace sub { namespace vend { enum N { v = 1 }; } } }\n",
+            "namespace old { namespace zub { namespace vend { enum N { v = 1 }; } } }\n",
         ),
         ("u.h", header),
-        ("b.cpp", "#include \"dep/near.h\"\n#include \"u.h\"\nint b() { return old::sub::h(); }\n"),
+        ("b.cpp", "#include \"dep/near.h\"\n#include \"u.h\"\nint b() { return old::zub::h(); }\n"),
     ];
-    let main = "#include \"u.h\"\nint m() { return old::sub::h(); }\n";
+    let main = "#include \"u.h\"\nint m() { return old::zub::h(); }\n";
     let (list, _) = found_by_records("wp945-directive", main, &files, 1);
     let kinds: Vec<_> = items(&list).iter().map(|item| get_str(item, "kind").unwrap()).collect();
     assert_eq!(kinds, ["using_directive", "Changed"], "{list:?}");
     let mut all = items(&list).iter().flat_map(|item| rows(item, "entities"));
-    let name = Some("old::sub::<using_directive old::sub::vend>");
+    let name = Some("old::zub::<using_directive old::zub::vend>");
     let removed = all.find(|e| get_str(e, "name") == name).unwrap();
     assert_eq!(get_str(removed, "kind"), Some("using_directive"));
     assert_eq!(get_str(removed, "side"), Some("unknown"));

@@ -70,6 +70,19 @@ fn wp1145_the_first_proposal_writes_the_full_name() {
     first("program", &[VEND, res], &simple("using namespace vend;"), FULL, CALL);
 }
 
+/// §1. Each name of the path is written, that of an inline namespace too.
+#[test]
+fn wp1145_the_full_name_has_the_inline_namespace() {
+    let vend = (
+        "dep/vend.h",
+        "#pragma once
+namespace legacy { inline namespace v1 { namespace vend { inline int pick(long) { return 1; } } } }\n",
+    );
+    let full = Some("using namespace ::legacy::v1::vend;");
+    let files = [vend, ("dep/res.h", "#pragma once\n")];
+    first("inline", &files, &simple("using namespace vend;"), full, None);
+}
+
 /// §1. The destination has a namespace with the first name of the path, so the name
 /// without `::` in front would be looked up in that one.
 #[test]
@@ -256,5 +269,55 @@ fn wp1145_the_search_without_a_judged_control_gets_the_same_proposal() {
     );
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
     assert_eq!(written(&run, "m.cpp")[1..3], [FULL.unwrap(), CALL.unwrap()], "{}", run.patch);
+    same_value("c++23", &run.root, &run.summary, 0);
+}
+
+/// §3, limit. In `b.cpp` a part of `legacy::vend` moves and a part stays. The judged control
+/// publishes the program at the first judgment. The search without it refuses the record of
+/// the directive, finds no site for it, and moves nothing.
+#[test]
+fn limit_wp1145_a_namespace_in_two_parts_moves_nothing_without_a_judged_control() {
+    let own =
+        "#pragma once\nnamespace legacy { namespace vend { inline int mine() { return 1; } } }\n";
+    let user = "#pragma once
+namespace legacy { namespace proj { using namespace vend; inline int use() { return 1; } } }\n";
+    let b = "#include \"dep/vend.h\"
+#include \"own.h\"
+#include \"u.h\"
+int b() { return legacy::proj::use() - 1; }\n";
+    let main = "#include \"dep/vend.h\"
+#include \"u.h\"
+int b();
+int main() { return legacy::proj::use() - 1 + b(); }\n";
+    let files = [VEND, ("own.h", own), ("u.h", user), ("b.cpp", b)];
+    let run = published("1145-parts", main, &files, "", 1);
+    let want = "namespace acme { namespace proj { using namespace ::legacy::vend; inline int use() { return 1; } } }";
+    assert_eq!(written(&run, "u.h"), [want], "{}", run.patch);
+
+    let (flags, ladders) = (["-std=c++23"], ["--site-ladders"]);
+    let run = migrate_limited("3", &flags, "wp1145-parts-ladders", main, &files, "", &ladders);
+    assert_eq!((run.stop(), run.patch.as_str()), ("base_verified", ""), "{:?}", run.summary);
+}
+
+/// §1. The directive of a header names another namespace in each of its two readers. The
+/// first image has one of the two full names, which the other reader does not declare. The
+/// second one has the other, and no use changed.
+#[test]
+fn wp1145_two_readers_that_name_two_namespaces_get_one_that_both_have() {
+    let far = "#pragma once\nnamespace legacy { namespace vend { enum E { v = 1 }; } }\n";
+    let near = "namespace legacy { namespace sub { namespace vend { enum N { v = 1 }; } } }\n";
+    let header = "#include \"dep/far.h\"
+namespace legacy { namespace sub {
+using namespace vend;
+inline int h() { return 1; }
+} }\n";
+    let b = "#include \"dep/near.h\"\n#include \"u.h\"\nint b() { return legacy::sub::h(); }\n";
+    let main = "#include \"u.h\"\nint b();\nint main() { return legacy::sub::h() - b(); }\n";
+    let files = [("dep/far.h", far), ("dep/near.h", near), ("u.h", header), ("b.cpp", b)];
+    let (tag, flags) = ("wp1145-two-names", ["-std=c++23"]);
+    let run = migrate_limited("3", &flags, tag, main, &files, "", &OPTIONS);
+    assert_eq!((run.stop(), judgments(&run.summary)), ("refusal_free", 2), "{:?}", run.summary);
+    let want = ["namespace acme { namespace sub {", "using namespace ::legacy::vend;"];
+    assert_eq!(written(&run, "u.h"), want, "{}", run.patch);
     same_value("c++23", &run.root, &run.summary, 0);
 }
