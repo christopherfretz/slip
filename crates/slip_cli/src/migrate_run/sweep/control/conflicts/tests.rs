@@ -1213,6 +1213,8 @@ struct Refused {
     more_of: fn(&mut Measured),
     table: Physical,
     movers: BTreeSet<Digest>,
+    /// `--outcome-digest only` (WP-1084).
+    only: bool,
 }
 
 const JUDGE: &str = "a judge";
@@ -1250,6 +1252,7 @@ fn with_refused<R>(
         more_of: |_| (),
         table: Physical::default(),
         movers: BTreeSet::new(),
+        only: false,
     };
     change(&mut of);
     let rows = judged_rows(&of.findings);
@@ -1299,7 +1302,7 @@ fn with_refused<R>(
             front_end: None,
             accepted: false,
             for_texts: &[],
-            digest_judges: false,
+            digest_judges: of.only,
             spaces: OnceCell::new(),
         };
         test(&judged, of.stop)
@@ -1690,15 +1693,21 @@ fn emitted(m: &mut Measured) {
 
 /// §1, of a reader that the compiled comparison refuses and that verify does not refuse:
 /// a row that is more than undecided, and a name that finds another entity, keep it refused.
+/// Also where the digest judges: it is not equal here (WP-1128).
 #[test]
 fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
-    let accepted = |more_of: fn(&mut Measured)| {
-        let change = |of: &mut Refused| of.more_of = more_of;
+    let accepted_by = |only, more_of: fn(&mut Measured)| {
+        let change = |of: &mut Refused| (of.only, of.more_of) = (only, more_of);
         with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
             Applied::Accepted(waived, _) => waived.readers() == BTreeSet::from([READER]),
             Applied::Refused(_, _, by_rule) => !by_rule.is_empty(),
             Applied::Wrong(_, why, _) => panic!("{why}"),
         })
+    };
+    let accepted = |more_of| {
+        let [first, only] = [false, true].map(|only| accepted_by(only, more_of));
+        assert_eq!(first, only);
+        first
     };
     assert!(accepted(emitted));
     assert!(!accepted(|m| {
@@ -1861,7 +1870,8 @@ fn wp990_a_finding_beside_the_texts_is_overruled_and_told() {
 }
 
 /// WP-979: a reader in which a name finds another entity is not offered to the line
-/// `waive-class name-text`, though only a name's text differs in its digest.
+/// `waive-class name-text`, though only a name's text differs in its digest. Also where the
+/// digest judges: it is not equal here (WP-1128).
 #[test]
 fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
     let named = |name: &str| {
@@ -1873,8 +1883,9 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
         )
     };
     let row = text_row(Components::NAME_TEXT);
-    let offered = |more_of: fn(&mut Measured)| {
+    let offered = |only, more_of: fn(&mut Measured)| {
         let change = |of: &mut Refused| {
+            of.only = only;
             of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
             of.table.names.extend([(MOVER, named("f")), (FOUND, named("f"))]);
             of.movers.insert(MOVER);
@@ -1889,8 +1900,90 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
             (collides, judged.changed_texts(READER, &index).unwrap().is_some())
         })
     };
-    assert_eq!(offered(|_| ()), (false, true));
-    assert_eq!(offered(|m| m.found.push(found(FOUND))), (true, false));
+    for only in [false, true] {
+        assert_eq!(offered(only, |_| ()), (false, true));
+        assert_eq!(offered(only, |m| m.found.push(found(FOUND))), (true, false));
+    }
+}
+
+/// `spec/landed/migrate/WP-1128.md` §1: where the digest judges, an equal one accepts a
+/// reader in which a name finds another entity of the same name, and says what it finds.
+/// Nothing else that speaks against the reader is settled by that.
+#[test]
+fn wp1128_an_equal_digest_settles_a_name_that_finds_another_entity() {
+    let named = |name: &str| {
+        let name = name.as_bytes().to_vec();
+        let of = Name::Identifier(name.clone());
+        (
+            vec![],
+            Designator { scope: vec![], name: of, spelling: name, how: DesignatorHow::Declared },
+        )
+    };
+    let finds = |only, change: Change<'_>| {
+        overruled(|of| {
+            of.only = only;
+            of.table.names.extend([(MOVER, named("f")), (FOUND, named("f"))]);
+            of.movers.insert(MOVER);
+            of.more_of = |m| m.found.push(Found { name: "neu::f".into(), ..found(FOUND) });
+            change(of);
+        })
+    };
+    let all = ["Changed f", "Changed g", "denotes_other neu::f"].map(str::to_owned);
+    assert_eq!(finds(true, &|_| ()), Ok(all.to_vec()));
+    let refused = |what: &str, only, change: Change<'_>, part: &str| {
+        let why = finds(only, change).expect_err(what);
+        assert!(why.contains(part), "{what}: {why}");
+    };
+    refused("another judge", false, &|_| (), "an item of class collision/binding");
+    refused("a row that is not written", true, &|of| of.more = 1, "not every row of it is");
+    refused("no verdict", true, &|of| of.lost = true, "it has no verdict");
+    refused("more than rows", true, &|of| of.by_rows = false, "more against it than rows");
+    refused("an image that is wrong", true, &|of| of.but_for = None, IMAGE);
+    let split: fn(&mut Measured) = |m| {
+        m.found.push(found(FOUND));
+        let (kind, place) = ((issues::SPLIT, None), Some(Place::Key(MOVER)));
+        m.rows.add(READER, OTHER, issues::SPLIT, Value::Null);
+        m.rows.place(OTHER, RowId { reader: READER, kind, place });
+    };
+    refused("a split unit", true, &|of| of.more_of = split, "more against it than rows");
+    // Two declarations of one name, and a spelling, are no such name.
+    let bars = |class| {
+        let change = |of: &mut Refused| {
+            of.only = true;
+            of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
+            of.over = second::tests::over(READER, UnitVerdict::Equal, None);
+        };
+        let row = Row::new(None, class, "a cause");
+        with_refused(change, |judged, _| judged.by_proof(READER, &[row]).unwrap().is_err())
+    };
+    assert!(!bars(Class::Binding));
+    for class in [Class::Declaration, Class::Spelling, Class::Unattributed] {
+        assert!(bars(class), "{}", class.name());
+    }
+    // Without a finding the name alone is what refuses the reader, and it is told.
+    let alone = finds(true, &|of| of.findings.retain(|f| f.kind == FindingKind::Indeterminate));
+    assert_eq!(alone, Ok(vec!["denotes_other neu::f".to_owned()]));
+    // A reader that verify accepts is no reader of its rows, and no row of it has to be
+    // written. The name is told of it too, and a split unit speaks against it as well.
+    let accept = |of: &mut Refused| {
+        (of.by_rows, of.more) = (false, 1);
+        of.over.as_mut().unwrap().by_records = false;
+    };
+    assert_eq!(finds(true, &accept), Ok(all.to_vec()));
+    let both = |of: &mut Refused| (accept(of), of.more_of = split).0;
+    refused("a split unit of an accepted reader", true, &both, "more against it than rows");
+    refused("another judge of an accepted reader", false, &accept, "of class collision/binding");
+    // But that it is refused for a name has to be recorded.
+    let unnamed = |of: &mut Refused| {
+        accept(of);
+        of.findings.retain(|f| f.kind == FindingKind::Indeterminate);
+        of.more_of = |_| ();
+    };
+    refused("no name of an accepted reader", true, &unnamed, "not every row of it is recorded");
+    for unit in [UnitVerdict::EqualInCore, UnitVerdict::Different, UnitVerdict::Unknown] {
+        let said = finds(true, &|of| of.over = second::tests::over(READER, unit, None));
+        assert_eq!(said, Ok(vec![]), "{unit:?}");
+    }
 }
 
 const THERE: Digest = Digest([0x13; 32]);

@@ -189,6 +189,8 @@ fn with_engine_and<R>(
         tried: conflicts::Tried::new(),
         turned: BTreeMap::new(),
         alone: BTreeMap::new(),
+        withheld: BTreeSet::new(),
+        ends_accepted: false,
     })
 }
 

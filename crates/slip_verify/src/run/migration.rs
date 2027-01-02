@@ -657,6 +657,14 @@ impl Report {
         bindings
     }
 
+    /// The spelling slots that some reader refutes without an entity that it finds
+    /// there (WP-1128).
+    pub fn migration_refuted_without_binding(&self) -> BTreeSet<u64> {
+        let rows = self.migration_observers.iter().flat_map(BTreeMap::values);
+        let failed = rows.filter_map(|row| row.spellings.as_ref()).flat_map(|s| &s.failed);
+        failed.filter(|failed| failed.found.is_none()).map(|failed| failed.index).collect()
+    }
+
     /// The primary error points, as `(overlay file index, post offset)`, of
     /// each reader whose post-image did not parse, from its bound parse.
     pub fn migration_error_points(&self) -> BTreeMap<Digest, Vec<(usize, u64)>> {

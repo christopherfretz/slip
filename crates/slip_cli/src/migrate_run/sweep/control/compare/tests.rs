@@ -182,3 +182,40 @@ fn wp1083_a_finding_where_a_lost_reader_reads_is_not_of_the_name() {
     // An error at the name is of the name, whoever reads it.
     assert_eq!(misnamed("diagnostic", &[at(10)]), itself);
 }
+
+/// WP-1128. The search ends on an image that is refused for readers of settled names alone. A
+/// reader with something else against it, or an image that is refused as a whole, goes on.
+#[test]
+fn wp1128_only_the_readers_of_settled_names_end_the_search() {
+    let other = Digest([7; 32]);
+    let p = projection();
+    let only = |but_for: Option<&[Digest]>, settled: &[(u64, Digest)]| {
+        let but_for = but_for.map(|readers| readers.iter().copied().collect());
+        let mut m = Measured { but_for, ..measured(&p, &[], &[]) };
+        for &(lo, reader) in settled {
+            m.settled.entry(at(lo)).or_default().insert(reader);
+        }
+        m.only_settled()
+    };
+    assert!(only(Some(&[READER]), &[(10, READER)]));
+    assert!(only(Some(&[READER, other]), &[(10, READER), (30, other)]));
+    assert!(!only(Some(&[READER, other]), &[(10, READER)]));
+    assert!(!only(Some(&[other]), &[(10, READER)]));
+    assert!(!only(None, &[(10, READER)]));
+}
+
+/// WP-1128. A place is settled for the readers of its name. Where another reader asks for a
+/// spelling there too, it steps, and so does one that has a later text.
+#[test]
+fn wp1128_a_place_that_another_reader_names_is_not_settled() {
+    let other = Digest([7; 32]);
+    let rows = protocol::Readers::from([[9; 32]]);
+    let places = || BTreeMap::from([(at(10), BTreeSet::from([READER]))]);
+    let asked = |readers: &[Digest]| -> Requests {
+        [(at(10), readers.iter().map(|id| (id.0, rows.clone())).collect())].into()
+    };
+    assert_eq!(settled(places(), &asked(&[READER]), |_| true), places());
+    assert_eq!(settled(places(), &Requests::new(), |_| true), places());
+    assert!(settled(places(), &asked(&[READER, other]), |_| true).is_empty());
+    assert!(settled(places(), &asked(&[READER]), |_| false).is_empty());
+}
