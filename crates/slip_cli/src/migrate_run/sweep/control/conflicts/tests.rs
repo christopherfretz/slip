@@ -251,6 +251,7 @@ fn with_judge<R>(
             accepted: false,
             for_texts: &[],
             digest_judges,
+            line: None,
             spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
@@ -617,6 +618,7 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
                 names: &names,
                 root: "old",
                 cxx20: false,
+                names_waived: false,
             };
             judged
                 .item(
@@ -664,6 +666,7 @@ fn fields(judged: &Judged<'_>, rows: Vec<Row>) -> Value {
         names: &names,
         root: "old",
         cxx20: false,
+        names_waived: false,
     };
     let of = (item, false, &LeftOut::default(), false);
     judged.item(of, &name, &told, &mut texts, &rules).0
@@ -697,6 +700,7 @@ fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
             names: &names,
             root: "old",
             cxx20: false,
+            names_waived: false,
         };
         judged
             .item(
@@ -945,6 +949,7 @@ fn wp945_a_bucket_names_its_witness() {
             names: &names,
             root: "old",
             cxx20: false,
+            names_waived: false,
         };
         judged
             .item(
@@ -1099,6 +1104,7 @@ fn wp974_an_item_has_the_equal_rows_of_its_witness() {
                 names: &names,
                 root: "old",
                 cxx20: false,
+                names_waived: false,
             };
             judged
                 .item((item, false, &left_out, false), &name, &BTreeMap::new(), &mut texts, &rules)
@@ -1167,6 +1173,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 accepted: false,
                 for_texts: &[],
                 digest_judges: false,
+                line: None,
                 spaces: OnceCell::new(),
             };
             let causes = judged.causes(&[], Default::default()).unwrap();
@@ -1300,6 +1307,7 @@ fn with_refused<R>(
             accepted: false,
             for_texts: &[],
             digest_judges: false,
+            line: None,
             spaces: OnceCell::new(),
         };
         test(&judged, of.stop)
@@ -1322,7 +1330,7 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
             };
             lines = causes.items.iter().map(line).collect();
         }
-        match judged.apply((&lines, None), stop) {
+        match judged.apply(&lines, stop) {
             Ok(Applied::Accepted(accepted, over)) => {
                 let readers: Vec<_> = accepted.each().map(waive::Waived::reader).collect();
                 assert_eq!(readers, [READER]);
@@ -1414,7 +1422,7 @@ fn overruled(change: impl FnOnce(&mut Refused)) -> std::result::Result<Vec<Strin
         change(of);
     };
     with_refused(change, |judged, stop| {
-        let (published, over) = match judged.apply((&[], None), stop).unwrap() {
+        let (published, over) = match judged.apply(&[], stop).unwrap() {
             Applied::Accepted(waived, over) => {
                 assert_eq!(waived.each().count(), 0);
                 (true, over)
@@ -1501,7 +1509,7 @@ fn wp1127_the_rows_of_an_equal_digest_go_only_where_something_else_is_listed() {
             let (refused, root) = (judged.refused.clone(), Root::default());
             let judged =
                 Judged { refused, root, digest_judges, spaces: OnceCell::new(), ..*judged };
-            let Applied::Refused((list, ..), ..) = judged.apply((&[], None), stop).unwrap() else {
+            let Applied::Refused((list, ..), ..) = judged.apply(&[], stop).unwrap() else {
                 panic!("it is accepted")
             };
             let items = list.get("items").and_then(Value::as_array).unwrap();
@@ -1577,7 +1585,7 @@ fn wp1127_a_line_for_a_row_that_another_reader_still_has_is_not_stale() {
             let causes = judged.causes(&[], judged.overruled(true).unwrap()).unwrap();
             let under = causes.under_equal.json();
             assert_eq!(under.get("readers").and_then(Value::as_u64), Some(1));
-            let said = match judged.apply((line.map_or(&[], std::slice::from_ref), None), stop) {
+            let said = match judged.apply(line.map_or(&[], std::slice::from_ref), stop) {
                 Ok(Applied::Wrong(_, why, _)) => why,
                 Ok(Applied::Refused(..)) => String::new(),
                 other => panic!("another end: {:?}", other.map(|_| ())),
@@ -1619,10 +1627,16 @@ fn text_row(components: Components) -> Arc<OutcomeRow> {
 
 /// `spec/landed/migrate/WP-982.md` §1: a reader that verify refuses for rows of the class
 /// `proof`, and in which only spelled texts differ, is accepted without a line. Anything
-/// else that speaks against the reader or the image keeps it refused, and it is not named
-/// as accepted then.
+/// else that speaks against the reader keeps it refused, and it is not named as accepted
+/// then. What is wrong with the image alone is no word against the reader: it is accepted,
+/// nothing is published, and the list has what holds the image
+/// (`spec/landed/migrate/WP-1146.md` §1).
 #[test]
 fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
+    let image_alone = std::cell::Cell::new(false);
+    let get_count = |item: &Value| {
+        item.get("readers").and_then(|of| of.get("count")).and_then(Value::as_u64).unwrap()
+    };
     let accepted = |components, change: Change<'_>| {
         let change = |of: &mut Refused| {
             of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
@@ -1630,7 +1644,7 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
             of.over = Some(Over { texts: [text_row(components)].into(), ..over });
             change(of);
         };
-        with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
+        with_refused(change, |judged, stop| match judged.apply(&[], stop).unwrap() {
             Applied::Accepted(waived, over) => {
                 // And its row is told (WP-990).
                 let told: Vec<_> = over.accepted.iter().map(|(id, of)| (*id, of.1.len())).collect();
@@ -1638,10 +1652,15 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
                 assert_eq!(waived.readers(), BTreeSet::from([READER]));
                 true
             }
-            Applied::Refused(_, over, by_rule) => {
-                assert!(over.accepted.is_empty() && by_rule.is_empty());
+            Applied::Refused((list, ..), over, by_texts) => {
+                let told: Vec<_> = over.accepted.keys().copied().collect();
+                assert_eq!(told, by_texts.by_texts().collect::<Vec<_>>());
                 // That list is of the digests that are equal.
                 assert!(over.refused.is_empty(), "{:?}", over.refused);
+                image_alone.set(!by_texts.is_empty());
+                let items = list.get("items").and_then(Value::as_array).unwrap();
+                assert!(!items.is_empty());
+                assert_eq!(items.iter().all(|item| get_count(item) == 0), image_alone.get());
                 false
             }
             Applied::Wrong(_, why, _) => panic!("{why}"),
@@ -1662,20 +1681,24 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
         m.rows.place(OTHER, RowId { reader: READER, kind, place });
     };
     let unread: fn(&mut Measured) = |m| m.unread.extend([(READER, RecheckFailure::Unavailable)]);
-    let refused: [(&str, Change<'_>); 9] = [
+    let refused: [(&str, Change<'_>); 6] = [
         ("an item of another class", &|of| of.more_of = spelling),
         ("a split unit", &|of| of.more_of = split),
         ("more than rows", &|of| of.by_rows = false),
         ("no verdict", &|of| of.lost = true),
         ("a place that nothing decided", &|of| of.more_of = unread),
-        ("an image that is wrong", &|of| of.but_for = None),
-        ("another answer", &|of| of.stop = protocol::Stop::ReaderRetryDisagreed),
-        ("a regression", &|of| of.stop = protocol::Stop::RegressionWithoutDifference),
         // The compiled comparison and `--hold-unseen-rows` leave no rows.
         ("no rows", &|of| of.over.as_mut().unwrap().texts = Arc::default()),
     ];
-    for (what, change) in refused {
+    let of_image: [(&str, Change<'_>); 3] = [
+        ("an image that is wrong", &|of| of.but_for = None),
+        ("another answer", &|of| of.stop = protocol::Stop::ReaderRetryDisagreed),
+        ("a regression", &|of| of.stop = protocol::Stop::RegressionWithoutDifference),
+    ];
+    let all = refused.map(|of| (of, false)).into_iter().chain(of_image.map(|of| (of, true)));
+    for ((what, change), image) in all {
         assert!(!accepted(spelled, change), "{what}");
+        assert_eq!(image_alone.get(), image, "{what}");
     }
 }
 
@@ -1694,7 +1717,7 @@ fn emitted(m: &mut Measured) {
 fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
     let accepted = |more_of: fn(&mut Measured)| {
         let change = |of: &mut Refused| of.more_of = more_of;
-        with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
+        with_refused(change, |judged, stop| match judged.apply(&[], stop).unwrap() {
             Applied::Accepted(waived, _) => waived.readers() == BTreeSet::from([READER]),
             Applied::Refused(_, _, by_rule) => !by_rule.is_empty(),
             Applied::Wrong(_, why, _) => panic!("{why}"),
@@ -1770,35 +1793,42 @@ fn wp984_an_accepted_class_in_each_row_of_the_table() {
                 with_refused(made, |judged, stop| {
                     let at = format!("{row}, {class:?}, the image is not wrong: {image}");
                     let wanted = Vec::from_iter(accepted.then_some((READER, class)));
-                    let by_line = judged.in_core(Some(&line)).unwrap().into_iter();
-                    let by_line: Vec<_> = by_line.map(|(id, class, _)| (id, class)).collect();
-                    assert_eq!(by_line, wanted, "{at}");
-                    // Told with its rows, whatever holds the image back (WP-990).
-                    let for_texts = judged.in_core(Some(&line)).unwrap();
-                    let refusing = for_texts.iter().any(|(.., rows)| !rows.is_empty());
-                    assert_eq!(refusing, row == "proof rows", "{at}");
-                    let (refused, root) = (judged.refused.clone(), Root::default());
-                    let judged = &Judged {
-                        refused,
-                        root,
-                        for_texts: &for_texts,
+                    let with = |line, for_texts| Judged {
+                        refused: judged.refused.clone(),
+                        root: Root::default(),
+                        line,
+                        for_texts,
                         spaces: OnceCell::new(),
                         ..*judged
                     };
-                    if let Applied::Refused(_, over, _) = judged.apply((&[], None), stop).unwrap() {
-                        let told = BTreeSet::from_iter(refusing.then_some(READER));
-                        assert_eq!(over.for_texts, told, "{at}");
-                    }
+                    let for_texts = with(Some(&line), &[]).in_core().unwrap();
+                    let by_line = for_texts.iter();
+                    let by_line: Vec<_> = by_line.map(|(id, class, _)| (*id, *class)).collect();
+                    assert_eq!(by_line, wanted, "{at}");
+                    // Told with its rows, whatever holds the image back (WP-990).
+                    let refusing = for_texts.iter().any(|(.., rows)| !rows.is_empty());
+                    assert_eq!(refusing, row == "proof rows", "{at}");
                     let by_rule = usize::from(accepted && !NAME);
-                    assert_eq!(judged.in_core(None).unwrap().len(), by_rule, "{at}");
-                    // The item that the line is about needs a reader of the plan, and the made
-                    // plan has none: runs show what the line accepts.
-                    if NAME {
-                        return;
+                    let without = with(None, &[]);
+                    assert_eq!(without.in_core().unwrap().len(), by_rule, "{at}");
+                    let published = |applied| match applied {
+                        Applied::Accepted(..) => true,
+                        Applied::Refused(_, over, by_texts) => {
+                            let told = BTreeSet::from_iter(refusing.then_some(READER));
+                            assert_eq!(over.for_texts, told, "{at}");
+                            // Accepted whatever is wrong with the image (WP-1146 §1).
+                            let readers = BTreeSet::from_iter(accepted.then_some(READER));
+                            assert_eq!(by_texts.readers(), readers, "{at}");
+                            false
+                        }
+                        Applied::Wrong(_, why, _) => panic!("{at}: {why}"),
+                    };
+                    let applied = with(Some(&line), &for_texts).apply(&[], stop).unwrap();
+                    assert_eq!(published(applied), accepted && image, "{at}");
+                    if !NAME {
+                        let applied = with(None, &for_texts).apply(&[], stop).unwrap();
+                        assert_eq!(published(applied), accepted && image, "{at}");
                     }
-                    let applied = judged.apply((&[], None), stop).unwrap();
-                    let published = matches!(applied, Applied::Accepted(..));
-                    assert_eq!(published, accepted && image, "{at}");
                 });
             }
         }
@@ -1816,7 +1846,7 @@ fn wp990_a_finding_beside_the_texts_is_overruled_and_told() {
         let change = |of: &mut Refused| {
             (of.findings, of.more, of.more_of) = (findings, more, more_of);
         };
-        with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
+        with_refused(change, |judged, stop| match judged.apply(&[], stop).unwrap() {
             Applied::Accepted(waived, over) => {
                 assert_eq!(waived.readers(), BTreeSet::from([READER]));
                 let texts: Vec<_> = over.accepted.keys().copied().collect();

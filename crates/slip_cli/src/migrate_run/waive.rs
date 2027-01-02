@@ -34,9 +34,6 @@ pub(super) struct Cause {
     pub readers: BTreeSet<Digest>,
     /// Why no `waive` accepts it, whatever its rows say.
     pub never: Option<&'static str>,
-    /// It is that the text of names differs in its readers, which only the line
-    /// `waive-class name-text` accepts.
-    pub name_text: bool,
     /// None is a reason that is no row of the records.
     pub rows: BTreeSet<Option<Row>>,
     pub place: String,
@@ -171,15 +168,24 @@ pub(super) struct Accepted {
 /// A reader accepted for its changed texts, with its name and its rows.
 type OfTexts = (Waived, String, TextRows);
 
-/// The readers of `refused` that are accepted without a line (`spec/landed/migrate/WP-982.md`
-/// §1), each given with its name, what is said of it, and whether nothing but its texts
-/// speaks against it.
-pub(super) fn by_rule(refused: impl Iterator<Item = (Digest, String, Refused, bool)>) -> Accepted {
-    let accepted = refused.filter_map(|(reader, name, said, alone)| {
-        let (waived, rows) = Waived::by_class(reader, &said, TextClass::Spelled, alone)?;
-        Some((waived, name, rows))
-    });
-    Accepted { spelled_text: accepted.collect(), ..Accepted::default() }
+/// The readers of `refused` that are accepted for their texts: without a line
+/// (`spec/landed/migrate/WP-982.md` §1), or by `line` (WP-963). Each is given with its name,
+/// what is said of it, and whether nothing but its texts speaks against it. Nothing is asked
+/// of the other readers (`spec/landed/migrate/WP-1146.md` §1).
+pub(super) fn by_texts(
+    refused: impl Iterator<Item = (Digest, String, Refused, bool)>,
+    line: Option<&ClassWaiver>,
+) -> Accepted {
+    let mut out = Accepted::default();
+    for (reader, name, said, alone) in refused {
+        let Some((class, waived, rows)) = for_class(reader, &said, alone, line) else { continue };
+        let of_class = match class {
+            TextClass::Name => &mut out.name_text,
+            TextClass::Spelled => &mut out.spelled_text,
+        };
+        of_class.push((waived, name, rows));
+    }
+    out
 }
 
 /// The class of the texts for which `reader` is accepted, whatever is said of the others:
@@ -190,9 +196,21 @@ pub(super) fn class_of(
     alone: bool,
     line: Option<&ClassWaiver>,
 ) -> Option<TextClass> {
+    for_class(reader, said, alone, line).map(|(class, ..)| class)
+}
+
+/// The same, with what accepts the reader and its rows.
+fn for_class(
+    reader: Digest,
+    said: &Refused,
+    alone: bool,
+    line: Option<&ClassWaiver>,
+) -> Option<(TextClass, Waived, TextRows)> {
     let classes = [Some(TextClass::Spelled), line.map(|_| TextClass::Name)];
-    let is = |class: &TextClass| Waived::by_class(reader, said, *class, alone).is_some();
-    classes.into_iter().flatten().find(is)
+    classes.into_iter().flatten().find_map(|class| {
+        let (waived, rows) = Waived::by_class(reader, said, class, alone)?;
+        Some((class, waived, rows))
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -238,11 +256,11 @@ fn named(line: &WaiverStep, why: &str) -> String {
     )
 }
 
-/// Applies `lines`, and the line `class`, to the list. `but_for` are the readers without which the image
+/// Applies `lines` to the list. `but_for` are the readers without which the image
 /// could be published, None if something else is wrong with it. An error is about
 /// a line that cannot be applied, and then nothing is published.
 pub(super) fn decide(
-    (lines, class): (&[WaiverStep], Option<&ClassWaiver>),
+    lines: &[WaiverStep],
     causes: &[Cause],
     refused: &BTreeMap<Digest, Refused>,
     but_for: Option<&BTreeSet<Digest>>,
@@ -255,16 +273,9 @@ pub(super) fn decide(
         check(cause, line, refused).map_err(|why| named(line, &why))?;
         of.insert(&*cause.id, line);
     }
-    let (mut readers, mut name_text) = (Vec::new(), Vec::new());
-    for (reader, said) in refused {
+    let mut readers = Vec::new();
+    for reader in refused.keys() {
         let own = || causes.iter().filter(|cause| cause.readers.contains(reader));
-        let mut causes = own();
-        let alone = causes.next().is_some_and(|cause| cause.name_text) && causes.next().is_none();
-        let by_line = class.and_then(|_| Waived::by_class(*reader, said, TextClass::Name, alone));
-        if let Some((waived, rows)) = by_line {
-            name_text.push((waived, name(reader), rows));
-            continue;
-        }
         let lines = own().filter_map(|cause| Some((cause, *of.get(&*cause.id)?)));
         let lines: Vec<_> = lines.collect();
         let Some((_, line)) = lines.first().filter(|_| lines.len() == own().count()) else {
@@ -274,31 +285,16 @@ pub(super) fn decide(
         let why = |why| named(line, &format!("not waivable for {}: {why}", name(reader)));
         readers.push(accepted.map_err(why)?);
     }
-    let of_class: BTreeSet<_> = name_text.iter().map(|(waived, ..)| waived.reader()).collect();
-    let covered = |cause: &&Cause| {
-        let by_class = cause.name_text && cause.readers.is_subset(&of_class);
-        of.contains_key(&*cause.id) || by_class && !cause.readers.is_empty()
-    };
-    let all =
-        readers.len() + name_text.len() == refused.len() && causes.iter().all(|c| covered(&c));
-    if !all || lines.is_empty() && name_text.is_empty() {
+    let covered = |cause: &&Cause| of.contains_key(&*cause.id);
+    let all = readers.len() == refused.len() && causes.iter().all(|c| covered(&c));
+    if !all || lines.is_empty() {
         let waived = causes.iter().filter(covered).map(|cause| cause.id.clone()).collect();
         return Ok(Decision::Some(waived));
     }
-    let mut accepted = of_class;
-    accepted.extend(readers.iter().map(Waived::reader));
+    let accepted: BTreeSet<_> = readers.iter().map(Waived::reader).collect();
     if accepted.is_empty() || !but_for.is_some_and(|readers| readers.is_subset(&accepted)) {
         let why = "not waivable: the image is refused for more than its readers";
-        let of_class = |line: &ClassWaiver| {
-            format!(
-                "migrate run: `{} {}` in line {} of the steps file: {why}; nothing is published",
-                ClassWaiver::DIRECTIVE,
-                ClassWaiver::CLASS,
-                line.line
-            )
-        };
-        let line = lines.first().map(|line| named(line, why)).or(class.map(of_class));
-        return Err(line.unwrap_or_else(|| why.into()));
+        return Err(lines.first().map_or_else(|| why.into(), |line| named(line, why)));
     }
     let items = causes.iter().filter(|cause| of.contains_key(&*cause.id)).map(|cause| Item {
         id: cause.id.clone(),
@@ -309,7 +305,7 @@ pub(super) fn decide(
         reason: of[&*cause.id].reason.clone(),
     });
     let items = items.collect();
-    Ok(Decision::All(Accepted { readers, items, name_text, ..Accepted::default() }))
+    Ok(Decision::All(Accepted { readers, items, ..Accepted::default() }))
 }
 
 /// The count of the output and of the summary.
@@ -324,9 +320,10 @@ impl Accepted {
         self.name_text.iter().chain(&self.spelled_text)
     }
 
-    /// With the readers that `rule` accepts without a line.
-    pub fn beside(self, rule: Self) -> Self {
-        Self { spelled_text: rule.spelled_text, ..self }
+    /// The readers that `waive` lines accept, with those that `texts` accepts for their texts.
+    pub fn beside(self, texts: Self) -> Self {
+        let Self { name_text, spelled_text, .. } = texts;
+        Self { name_text, spelled_text, ..self }
     }
 
     pub fn readers(&self) -> BTreeSet<Digest> {
@@ -341,6 +338,11 @@ impl Accepted {
     /// How many readers a `waive` line accepts.
     pub fn by_item(&self) -> usize {
         self.readers.len()
+    }
+
+    /// The readers that the line `waive-class name-text` accepts.
+    pub fn by_line(&self) -> impl Iterator<Item = Digest> {
+        self.name_text.iter().map(|(waived, ..)| waived.reader())
     }
 
     /// The readers that are accepted for their changed texts.
@@ -517,7 +519,6 @@ mod tests {
             evidence: "ab".repeat(32),
             readers: BTreeSet::from([d(1)]),
             never: None,
-            name_text: false,
             rows: BTreeSet::from([row]),
             place: "a.h:1:2".into(),
             message: "a row".into(),
@@ -587,7 +588,7 @@ mod tests {
         let run = |second, but_for: Option<&BTreeSet<Digest>>| {
             let refused = BTreeMap::from([(d(1), equal_code()), (d(2), second)]);
             let causes = std::slice::from_ref(&cause);
-            decide((&[line()], None), causes, &refused, but_for, &|id| id.to_string())
+            decide(&[line()], causes, &refused, but_for, &|id| id.to_string())
         };
         let error = run(Refused { equal_by: None, ..equal_code() }, Some(&both)).unwrap_err();
         assert!(error.contains(NOT_COMPARED), "{error}");
@@ -609,7 +610,7 @@ mod tests {
         let readers = BTreeSet::from([d(1)]);
         let causes = [first, second];
         let name = |id: &Digest| id.to_string();
-        let decision = decide((&[line()], None), &causes, &refused, Some(&readers), &name);
+        let decision = decide(&[line()], &causes, &refused, Some(&readers), &name);
         let Decision::Some(waived) = decision.unwrap() else { panic!() };
         assert_eq!(waived, BTreeSet::from([ID.to_owned()]));
     }
@@ -644,18 +645,14 @@ mod tests {
     /// no other, and the report has each of its rows.
     #[test]
     fn wp963_the_line_accepts_a_reader_of_the_class_alone() {
-        let own = Cause { name_text: true, never: Some("its line"), ..cause(None) };
         let of_class = || Refused { judged: true, texts: name_text(), ..Refused::default() };
-        let readers = BTreeSet::from([d(1)]);
         let line = class_line();
-        let run = |line: Option<&ClassWaiver>, causes: &[Cause], said: Refused, but_for| {
-            let refused = BTreeMap::from([(d(1), said)]);
-            decide((&[], line), causes, &refused, but_for, &|_| "m.cpp".into())
+        let run = |line: Option<&ClassWaiver>, said: Refused, alone| {
+            by_texts([(d(1), "m.cpp".into(), said, alone)].into_iter(), line)
         };
-        let own = std::slice::from_ref(&own);
-        let decided = run(Some(&line), own, of_class(), Some(&readers)).unwrap();
-        let Decision::All(accepted) = decided else { panic!() };
-        assert_eq!((accepted.readers(), accepted.by_item()), (readers.clone(), 0));
+        let accepted = run(Some(&line), of_class(), true);
+        assert_eq!((accepted.readers(), accepted.by_item()), (BTreeSet::from([d(1)]), 0));
+        assert_eq!(accepted.by_line().collect::<Vec<_>>(), [d(1)]);
         assert!(accepted.lines().is_empty() && accepted.json().is_none());
         let said = ByTexts::name(&line, Some(&accepted));
         assert_eq!(said.count().unwrap(), "waived_name_text 1 readers / 3 rows");
@@ -667,45 +664,34 @@ mod tests {
         ];
         assert_eq!(said.lines().collect::<Vec<_>>(), want);
 
-        let some = |decided: Result<Decision, String>, waived: &[&str]| {
-            let Ok(Decision::Some(of)) = decided else { panic!("published, or an error") };
-            assert_eq!(of.iter().map(|id| &**id).collect::<Vec<_>>(), waived);
-        };
-        some(run(None, own, of_class(), Some(&readers)), &[]);
-        let not_of_class = Refused { texts: TextRows::default(), ..of_class() };
-        some(run(Some(&line), own, not_of_class, Some(&readers)), &[]);
-        some(run(Some(&line), own, Refused { judged: false, ..of_class() }, Some(&readers)), &[]);
-        // Another cause of the reader, and a cause of another class.
-        let second = Cause { id: "f".repeat(16), ..cause(Some(Row::Equal)) };
-        some(run(Some(&line), &[own[0].clone(), second.clone()], of_class(), Some(&readers)), &[]);
-        some(run(Some(&line), &[second], of_class(), Some(&readers)), &[]);
-        // Something else is wrong with the image.
-        let error = run(Some(&line), own, of_class(), None).unwrap_err();
-        assert!(error.contains("`waive-class name-text` in line 4") && error.contains("more than"));
+        let none = |accepted: Accepted, what: &str| assert!(accepted.is_empty(), "{what}");
+        none(run(None, of_class(), true), "no line");
+        // So is one with a row that is no text (`texts` of `second/digests.rs`).
+        let other = Refused { texts: TextRows::default(), ..of_class() };
+        none(run(Some(&line), other, true), "no rows");
+        none(run(Some(&line), Refused { judged: false, ..of_class() }, true), "no verdict");
+        none(run(Some(&line), of_class(), false), "something else speaks against it");
     }
 
-    /// §2: a reader that is refused for something else keeps the image from being
-    /// published, and the item of the first has the state `waived`.
+    /// `spec/landed/migrate/WP-1146.md` §1: the line accepts its reader whatever is said of
+    /// another one. With a `waive` for the other both are accepted, and each is told in its
+    /// place.
     #[test]
-    fn wp963_each_reader_needs_what_accepts_it() {
-        let own = Cause { name_text: true, never: Some("its line"), ..cause(None) };
-        let other = Cause { id: "f".repeat(16), readers: BTreeSet::from([d(2)]), ..own.clone() };
-        let open = Cause { name_text: false, rows: BTreeSet::from([Some(Row::Equal)]), ..other };
-        let open = Cause { never: None, ..open };
+    fn wp1146_each_reader_needs_only_what_accepts_it() {
         let of_class = Refused { judged: true, texts: name_text(), ..Refused::default() };
-        let refused = BTreeMap::from([(d(1), of_class), (d(2), equal_code())]);
-        let both = BTreeSet::from([d(1), d(2)]);
-        let causes = [own, open.clone()];
         let class = class_line();
-        let run = |lines: &[WaiverStep]| {
-            decide((lines, Some(&class)), &causes, &refused, Some(&both), &|_| "m.cpp".into())
-        };
-        let Decision::Some(waived) = run(&[]).unwrap() else { panic!() };
-        assert_eq!(waived, BTreeSet::from([ID.to_owned()]));
-        // With a `waive` for the other both are accepted, and each is told in its place.
-        let waive = WaiverStep { id: open.id, ..line() };
-        let Decision::All(accepted) = run(&[waive]).unwrap() else { panic!() };
-        assert_eq!((accepted.readers(), accepted.by_item()), (both.clone(), 1));
+        let both = [(d(1), of_class), (d(2), equal_code())];
+        let both = both.map(|(id, said)| (id, "m.cpp".to_owned(), said, true));
+        let texts = by_texts(both.into_iter(), Some(&class));
+        assert_eq!(texts.readers(), BTreeSet::from([d(1)]));
+
+        let open = Cause { readers: BTreeSet::from([d(2)]), ..cause(Some(Row::Equal)) };
+        let refused = BTreeMap::from([(d(2), equal_code())]);
+        let left = BTreeSet::from([d(2)]);
+        let decided = decide(&[line()], &[open], &refused, Some(&left), &|_| "m.cpp".into());
+        let Decision::All(accepted) = decided.unwrap() else { panic!() };
+        let accepted = accepted.beside(texts);
+        assert_eq!((accepted.readers(), accepted.by_item()), (BTreeSet::from([d(1), d(2)]), 1));
         assert_eq!(accepted.lines()[0], "waived_uncertified 1 reader(s), 1 item(s)");
         assert_eq!(accepted.by_texts().collect::<Vec<_>>(), [d(1)]);
     }
@@ -722,7 +708,9 @@ mod tests {
     /// of a name asks for the line.
     #[test]
     fn wp982_the_rule_accepts_a_reader_of_spelled_texts_alone() {
-        let run = |said: Refused, alone| by_rule([(d(1), "m.cpp".into(), said, alone)].into_iter());
+        let run = |said: Refused, alone| {
+            by_texts([(d(1), "m.cpp".into(), said, alone)].into_iter(), None)
+        };
         let accepted = run(of_rows([SPELLED; 3]), true);
         assert_eq!((accepted.readers(), accepted.by_item()), (BTreeSet::from([d(1)]), 0));
         assert!(accepted.lines().is_empty() && accepted.json().is_none());
@@ -755,19 +743,18 @@ mod tests {
     /// the rows with a text of it: one with both is told twice.
     #[test]
     fn wp982_beside_a_name_the_line_accepts_and_both_are_counted() {
-        let own = Cause { name_text: true, never: Some("its line"), ..cause(None) };
-        let refused = BTreeMap::from([(d(1), of_rows([SPELLED, BOTH, Components::NAME_TEXT]))]);
-        let (line, readers) = (class_line(), BTreeSet::from([d(1)]));
-        let run = |line| {
-            let causes = std::slice::from_ref(&own);
-            decide((&[], line), causes, &refused, Some(&readers), &|_| "m.cpp".into()).unwrap()
-        };
-        assert!(matches!(run(None), Decision::Some(waived) if waived.is_empty()));
-        let Decision::All(accepted) = run(Some(&line)) else { panic!() };
+        let line = class_line();
         // With one that the rule accepts in the same image.
-        let rule = [(d(2), "n.cpp".into(), of_rows([SPELLED; 3]), true)];
-        let accepted = accepted.beside(by_rule(rule.into_iter()));
+        let run = |line| {
+            let beside =
+                (d(1), "m.cpp".into(), of_rows([SPELLED, BOTH, Components::NAME_TEXT]), true);
+            let alone = (d(2), "n.cpp".into(), of_rows([SPELLED; 3]), true);
+            by_texts([beside, alone].into_iter(), line)
+        };
+        assert_eq!(run(None).readers(), BTreeSet::from([d(2)]));
+        let accepted = run(Some(&line));
         assert_eq!(accepted.readers(), BTreeSet::from([d(1), d(2)]));
+        assert_eq!(accepted.by_line().collect::<Vec<_>>(), [d(1)]);
         let count = |of: ByTexts<'_>| of.count().unwrap();
         let name = count(ByTexts::name(&line, Some(&accepted)));
         assert_eq!(name, "waived_name_text 1 readers / 2 rows");

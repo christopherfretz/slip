@@ -46,7 +46,7 @@ mod stays;
 pub(super) mod worse;
 use macro_locals::is_of_kept;
 pub(super) use macro_locals::splits;
-use overrule::UnderEqual;
+use overrule::{Spoken, UnderEqual};
 use resolutions::{Cause, Names, RERUN, Resolution, Rules, Side};
 use spaces::Spaces;
 pub(super) use stays::SPREADS;
@@ -97,6 +97,8 @@ const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
 /// makes from names (`spec/landed/migrate/WP-963.md`).
 const NAME_TEXT: &str = "change/name_text";
+/// How many of the accepted readers the line `waive-class name-text` accepts.
+const BY_LINE: &str = "waived_name_text";
 /// The kind of the item for a place of a macro where two readings want different text
 /// (`spec/landed/migrate/WP-1055.md`).
 const READ_TWO_WAYS: &str = "place_read_two_ways";
@@ -1194,6 +1196,9 @@ pub(super) struct Judged<'a> {
     pub for_texts: &'a [overrule::InCore],
     /// The digest is the judge of the readers (WP-1084).
     pub digest_judges: bool,
+    /// The line `waive-class name-text` of the steps file. It is asked of each reader by
+    /// itself, in every list (`spec/landed/migrate/WP-1146.md` §1).
+    pub line: Option<&'a ClassWaiver>,
     /// What owned files open, once an error of a namespace asks for it (WP-997).
     pub spaces: OnceCell<Spaces>,
 }
@@ -2602,18 +2607,19 @@ impl Judged<'_> {
     }
 
     /// The causes, with the lines `waivers` that the steps file has for them, and
-    /// without the readers that the digest accepts: those of `over`, and `by_rule`.
+    /// without the readers that the digest accepts, equal or for their texts.
     fn causes(
         &self,
         waivers: &[WaiverStep],
-        (over, by_rule): (Overruled, waive::Accepted),
+        Spoken { over, by_texts, image_refused }: Spoken,
     ) -> Result<Causes> {
         let name = |id: &Digest| self.main(id);
         let mut refused = self.refused();
-        let texts = by_rule.readers();
+        let texts = by_texts.readers();
         refused.retain(|reader| !over.is(*reader) && !texts.contains(reader));
-        let by_digest = !over.accepted.is_empty() || !by_rule.is_empty();
-        let accepted = self.accepted || refused.is_empty() && by_digest;
+        let by_digest = !over.accepted.is_empty() || !by_texts.is_empty();
+        // Without a refused reader the list still says what is wrong with the image.
+        let accepted = self.accepted || refused.is_empty() && by_digest && !image_refused;
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
         let group_all = |all: &BTreeMap<Digest, All>| -> Result<Causes> {
             let mut rows = Vec::new();
@@ -2677,7 +2683,8 @@ impl Judged<'_> {
                 told,
                 all: BTreeMap::new(),
                 over: Overruled::default(),
-                by_rule: waive::Accepted::default(),
+                by_texts: waive::Accepted::default(),
+                image_refused,
                 unchecked: false,
             })
         };
@@ -2694,7 +2701,7 @@ impl Judged<'_> {
         }
         let told = self.can_be_told(waivers, &causes.items).count() == waivers.len();
         let unchecked = self.basis.steps_unchecked || !told;
-        Ok(Causes { all, over, by_rule, unchecked, ..causes })
+        Ok(Causes { all, over, by_texts, unchecked, ..causes })
     }
 
     fn all(&self, id: Digest) -> Result<All> {
@@ -2762,7 +2769,6 @@ impl Judged<'_> {
             evidence: item.evidence(),
             readers: item.readers.clone(),
             never: item.never(),
-            name_text: item.row.class == Class::NameText,
             rows: item.records.clone(),
             place: match place(item.row.at.as_ref(), None, &self.root, &mut texts) {
                 Value::Null => "no known place".into(),
@@ -2806,8 +2812,14 @@ impl Judged<'_> {
             names: &names,
             root: from.rsplit("::").next().unwrap_or_default().trim(),
             cxx20: self.basis.selected.iter().any(cxx20),
+            names_waived: self.line.is_some(),
         };
         let mut fields = self.header(causes);
+        if self.line.is_some() {
+            // They are among the accepted ones.
+            let readers = causes.by_texts.by_line().count();
+            fields.push((BY_LINE, json_u64(readers as u64)));
+        }
         fields.push(("equal_uncertified", left_out.json()));
         if self.digest_judges {
             fields.push((UNDER_EQUAL, causes.under_equal.json()));
@@ -2832,11 +2844,12 @@ impl Judged<'_> {
 
     /// The list of a run that has no image.
     pub fn unjudged(&self) -> Result<Listed> {
-        let causes = self.causes(&[], (Overruled::default(), waive::Accepted::default()))?;
+        let causes = self.causes(&[], Spoken::default())?;
         self.list(&causes, &BTreeSet::new())
     }
 
-    /// The list of this image, whoever accepts it and whatever a steps file says (WP-1091).
+    /// The list of this image, whoever accepts it (WP-1091). No `waive` line is asked, for
+    /// each is about an item of the image that the run ends on.
     pub fn by_itself(&self) -> Result<Listed> {
         let mut causes = self.causes(&[], self.overruled(true)?)?;
         self.list_left(&mut causes, &BTreeSet::new())
@@ -2852,26 +2865,23 @@ impl Judged<'_> {
     /// The end with a refused reader left, and the items `waived`.
     fn left(&self, mut causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
         let list = self.list_left(&mut causes, waived)?;
-        Ok(Applied::Refused(list, causes.over, causes.by_rule))
+        Ok(Applied::Refused(list, causes.over, causes.by_texts))
     }
 
-    /// What the lines `waivers` of the steps file accept, and its line `class`. If a
+    /// What the lines `waivers` of the steps file accept beside [`Self::line`]. If a
     /// refused reader is left, the answer has the list. A line that cannot be applied
     /// fails the run, and the list is there for the one who corrects it.
-    pub fn apply(
-        &self,
-        (waivers, class): (&[WaiverStep], Option<&ClassWaiver>),
-        stop: protocol::Stop,
-    ) -> Result<Applied> {
+    pub fn apply(&self, waivers: &[WaiverStep], stop: protocol::Stop) -> Result<Applied> {
         // With such an end two answers for one reader disagree.
         let agree = !matches!(
             stop,
             protocol::Stop::ReaderRetryDisagreed | protocol::Stop::RegressionWithoutDifference
         );
-        let mut causes = self.causes(waivers, self.overruled(agree)?)?;
-        let by_digest = !causes.over.accepted.is_empty() || !causes.by_rule.is_empty();
+        let causes = self.causes(waivers, self.overruled(agree)?)?;
+        let by_digest = !causes.over.accepted.is_empty() || !causes.by_texts.is_empty();
+        let accepted = causes.refused.is_empty() && by_digest && !causes.image_refused;
         // Nobody else refuses it. A line about it would have no item.
-        if causes.refused.is_empty() && by_digest && waivers.is_empty() {
+        if accepted && waivers.is_empty() {
             // No plan that looks past a collision is published, none with a gap (WP-992),
             // and no image with stays that nobody declared (WP-980).
             if self.p.trace.past.plans > 0
@@ -2881,10 +2891,10 @@ impl Judged<'_> {
             {
                 return self.left(causes, &BTreeSet::new());
             }
-            return Ok(Applied::Accepted(causes.by_rule, causes.over));
+            return Ok(Applied::Accepted(causes.by_texts, causes.over));
         }
         let waivers: Vec<_> = self.can_be_told(waivers, &causes.items).cloned().collect();
-        if waivers.is_empty() && class.is_none() {
+        if waivers.is_empty() {
             return self.left(causes, &BTreeSet::new());
         }
         let items = self.for_waivers(&causes);
@@ -2897,29 +2907,18 @@ impl Judged<'_> {
             return Ok(Applied::Wrong(list, why, causes.refused));
         }
         let but_for = self.m.but_for.as_ref().filter(|_| agree).map(|readers| {
-            let texts = causes.by_rule.readers();
+            let texts = causes.by_texts.readers();
             let left = readers.iter().filter(|id| !causes.over.is(**id) && !texts.contains(id));
             left.copied().collect::<BTreeSet<_>>()
         });
         let name = |id: &Digest| self.main(id);
-        Ok(
-            match waive::decide(
-                (&waivers, class),
-                &items,
-                &self.said(&causes),
-                but_for.as_ref(),
-                &name,
-            ) {
-                Ok(waive::Decision::All(accepted)) => {
-                    self.overruled_by_line(&mut causes.over, &accepted)?;
-                    Applied::Accepted(accepted.beside(causes.by_rule), causes.over)
-                }
-                Ok(waive::Decision::Some(waived)) => self.left(causes, &waived)?,
-                Err(why) => {
-                    Applied::Wrong(self.list(&causes, &BTreeSet::new())?, why, causes.refused)
-                }
-            },
-        )
+        Ok(match waive::decide(&waivers, &items, &self.said(&causes), but_for.as_ref(), &name) {
+            Ok(waive::Decision::All(accepted)) => {
+                Applied::Accepted(accepted.beside(causes.by_texts), causes.over)
+            }
+            Ok(waive::Decision::Some(waived)) => self.left(causes, &waived)?,
+            Err(why) => Applied::Wrong(self.list(&causes, &BTreeSet::new())?, why, causes.refused),
+        })
     }
 }
 
@@ -3116,8 +3115,10 @@ struct Causes {
     all: BTreeMap<Digest, All>,
     /// The readers that verify refuses and whose digest is equal (WP-979).
     over: Overruled,
-    /// Those that are accepted for the spelled texts that differ in them (WP-982).
-    by_rule: waive::Accepted,
+    /// Those that are accepted for the texts that differ in them (WP-963, WP-982).
+    by_texts: waive::Accepted,
+    /// Nobody is refused, and the image is, for something else.
+    image_refused: bool,
     /// Whether a line of the steps file is about something that only a refused reader may
     /// have (WP-1007).
     unchecked: bool,
@@ -3357,6 +3358,9 @@ fn words(list: &Value) -> String {
         counts(&classes),
         counts(&decided),
     );
+    if let Some(readers) = list.get(BY_LINE).and_then(Value::as_u64) {
+        let _ = writeln!(out, "accepted by the line `waive-class name-text`: {readers} reader(s)");
+    }
     let left_out = of(list, "equal_uncertified");
     if left_out.get("rows").and_then(Value::as_u64).is_some_and(|rows| rows > 0) {
         let _ = writeln!(
