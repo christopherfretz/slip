@@ -46,6 +46,8 @@ pub(super) fn add(
     options.overlay = &buffers;
     // What a file is owned by depends on how it is included.
     (options.pp_record, options.resolve_skipped_includes) = (true, true);
+    // The image that gave the rows is parsed with ladders (WP-1135).
+    options.odr_uses = true;
     let parse = |unit: &slip_kiln::Unit<'_>, subject: &dyn Fn(&[u8]) -> Vec<u8>| {
         if unit.errors() == 0 { ruled(unit, subject, &wanted, &of) } else { Vec::new() }
     };

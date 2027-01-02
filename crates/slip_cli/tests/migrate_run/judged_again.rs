@@ -232,36 +232,66 @@ const KO2: &str = "struct S { int m[3]; };\n\
     template <class T> int f(T, S *s) { const int &n = s->m[1]; return n; }\n\
     constexpr int a[3] = {1, 2, 3};\n";
 
-/// Today's behaviour. The judge's parse evaluates `n` and so meets `int[3]` before `a`, and the
-/// map's does not. The front end names the type in the value of `a` after the first. Each
-/// attempt has the same odd value, so judging again does not help. With KO2 answered the reader
-/// is accepted, and this test turns into that.
+/// `spec/landed/migrate/WP-1135.md` §1. The judge's parse evaluates `n` and so meets `int[3]`
+/// before `a`. The front end names the type in the value of `a` after the first, so the map
+/// has the judge's digests only if its parse evaluates `n` too.
 #[test]
-fn gap_wp1119_const_array_type_by_order() {
+fn wp1135_a_reader_whose_const_array_the_judge_evaluates_second_has_a_verdict() {
     let reader = [KO2, C].concat();
-    let ran = run("ko2", &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
-    assert_eq!(ran.code, 1, "{}", ran.said);
-    assert!(!ran.root.join("final.patch").exists(), "{}", ran.said);
-    let judged = judgments(&ran);
-    assert_eq!(counted(&ran), Some([1, 2 * judged, 1]));
-    let line =
-        |k| format!("c.cpp, its pre-image digests were not the map's (derived c.cpp; attempt {k})");
-    let lines: Vec<_> = (0..judged).flat_map(|_| (1..=2).map(line)).collect();
-    assert_eq!(again(&ran), lines);
-    let files = evidence(&ran);
-    assert_eq!(files.len() as u64, 3 * judged);
-    for text in files.values() {
-        // Also in the second judgment: no attempt reads what R2 refused in the first.
-        assert!(text.starts_with("the parse is of this job\n"), "{text}");
-        assert_eq!(text.matches("\ngroup ").count(), 1, "{text}");
-        assert!(text.contains("a second walk of this parse gives the same"), "{text}");
-        assert!(text.contains(" a::<value>\n"), "{text}");
+    // The same reader without the template has no reference to evaluate.
+    let plain = reader.replace(KO2.lines().nth(1).unwrap(), "");
+    for (tag, reader) in [("ko2", reader), ("ko2-plain", plain)] {
+        let ran = run(tag, &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+        ran.published("c++17");
+        assert_eq!((counted(&ran), again(&ran).len(), evidence(&ran).len()), (None, 0, 0));
     }
+}
 
-    // The same reader without the template, whose reference the judge's option evaluates.
-    let template = KO2.lines().nth(1).unwrap();
-    let reader = reader.replace(template, "");
-    let ran = run("ko2-plain", &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+/// The whole program of the request, in the namespace that moves.
+#[test]
+fn wp1135_the_same_declarations_move() {
+    let program = [
+        "namespace legacy {\n",
+        KO2,
+        "int g(int i) { return a[i]; }\n}\nint c(){return legacy::g(1);}\n",
+    ]
+    .concat();
+    let ran = run("ko2-moves", &[("b.cpp", B), ("c.cpp", &program)], None, &[]);
     ran.published("c++17");
     assert_eq!(counted(&ran), None);
+}
+
+/// The limit of `spec/landed/migrate/WP-1135.md` §3. With `X` in `acme` the call finds the
+/// template there too, whose default argument evaluates an `S`. So the image meets `int[3]`
+/// before `a`, and the source `const int[3]`. Nothing of `a` changed, and the reader is
+/// refused for it: no image is published. With KO2 answered it is, and this test turns into
+/// that.
+#[test]
+fn gap_wp1135_an_edit_exchanges_two_evaluations() {
+    let program = |value: &str| {
+        format!(
+            "struct S {{ int m[3]; }};\n\
+             namespace acme {{ template <class T, int N = {value}> int pick(T, long) {{ return N; }} }}\n\
+             namespace legacy {{ struct X {{}}; inline int pick(X, int) {{ return 1; }} }}\n\
+             int u() {{ return pick(legacy::X{{}}, 0); }}\n\
+             constexpr int a[3] = {{1, 2, 3}};\n\
+             int c() {{ return u() * a[1]; }}\n"
+        )
+    };
+    let other = program("sizeof(T)");
+    run("no-exchange", &[("b.cpp", B), ("c.cpp", &other)], None, &[]).published("c++17");
+
+    let exchanged = program("S{{sizeof(T) == 1, 2, 3}}.m[1]");
+    let ran = run("exchange", &[("b.cpp", B), ("c.cpp", &exchanged)], None, &[]);
+    assert_eq!(ran.code, 1, "{}", ran.said);
+    assert!(!ran.root.join("final.patch").exists(), "{}", ran.said);
+    // It has a verdict: both sides of the source are parsed alike.
+    assert_eq!(counted(&ran), None);
+    let list = ran.list();
+    let counts = get_field(&list, "readers").unwrap();
+    let counts = ["refused", "no_verdict"].map(|name| get_u64(counts, name));
+    assert_eq!(counts, [Some(1), Some(0)], "{list:?}");
+    let [item] = items(&list) else { panic!("{list:?}") };
+    let said = get_str(item, "message").unwrap();
+    assert!(said.ends_with("1 live row(s) are not equal, first variable `a` different"), "{said}");
 }
