@@ -2,6 +2,9 @@
 //! and the name that it writes finds its namespace no more from the new place. The first
 //! proposal used to leave it as written, and the second one wrote its full name. Now the
 //! first one does, and the digest judges what each use finds.
+use super::conflict_list::{at, items, what};
+use super::conflict_resolutions::file;
+use super::wp438_judge::run_to_end;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 use super::wp1088_directive_under_the_judge::{
@@ -184,6 +187,33 @@ fn wp1145_a_resident_that_takes_an_unwritable_use_is_refused() {
             let reader: [Item; 1] = [(DIGEST, "m.cpp", 5)];
             refused(&format!("1145-{tag}"), &files, &main, (rounds, 1), &reader);
         }
+    }
+}
+
+/// §2. `g` stays and found `impl::f(int)` through the directive, which moves away from it.
+/// Its call finds `f(long)` in the image, whatever the directive is written as.
+#[test]
+fn wp1145_a_template_that_the_directive_leaves_is_refused() {
+    let main = "namespace legacy { namespace impl { inline int f(int) { return 1; } } }
+namespace legacy { using namespace impl; inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g(1) - 1 + legacy::unrelated(); }
+";
+    let steps = "stay legacy::impl::f\n";
+    for rounds in ["1", "3"] {
+        let root = test_root(&format!("wp1145-left-{rounds}"));
+        let out = root.join("rounds");
+        let options = [&OPTIONS[..], &["--rounds-dir", out.to_str().unwrap()]].concat();
+        let (code, said, summary) =
+            run_to_end(&root, rounds, main, steps, &[], (&options, "c++23"), |_| {});
+        assert_eq!((code, judgments(&summary)), (1, 1), "{said}");
+        assert!(!root.join("final.patch").exists(), "{said}");
+        let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
+        let listed: Vec<_> = items(&list).iter().map(|i| (what(i), at(i))).collect();
+        let [([class, kind, label, _], (path, line, _))] = listed[..] else { panic!("{list:?}") };
+        assert_eq!(([class, kind, label], path, line), (DIGEST, "m.cpp", 3), "{list:?}");
     }
 }
 

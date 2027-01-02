@@ -231,6 +231,7 @@ fn visibility_site(
 /// instead (WP-1145), where the projection shows that the written name does not name the
 /// nominee from its place in the image: as written it is no proposal, and the
 /// judge reads what the full name finds.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn settle_unwritten_moved_targets(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -302,17 +303,7 @@ pub(super) fn settle_unwritten_moved_targets(
                 && let Some(full) = full_name(unit, ns_cache, primary)
                 && found(&full, true) == Some(nominee)
             {
-                builder.push_replace(
-                    range.file,
-                    u64::from(range.lo),
-                    u64::from(range.hi),
-                    new_nomination(unit, &full),
-                    Vec::new(),
-                    tiers::T0,
-                    None,
-                    files,
-                )?;
-                builder.add_counter("m4.rq.udir.edits.full_name", 1);
+                push_full_name(unit, range, &full, builder, files)?;
                 continue;
             }
         }
@@ -876,6 +867,21 @@ fn new_nomination(unit: &Unit<'_>, path: &[Symbol]) -> Vec<Piece> {
             ]
         })
         .collect()
+}
+
+/// Writes `full` from the global namespace over the nomination at `whole`.
+fn push_full_name(
+    unit: &Unit<'_>,
+    whole: FileRange,
+    full: &[Symbol],
+    builder: &mut MigrateClaimBuilder,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+) -> Result<(), String> {
+    let (lo, hi) = (u64::from(whole.lo), u64::from(whole.hi));
+    let pieces = new_nomination(unit, full);
+    builder.push_replace(whole.file, lo, hi, pieces, Vec::new(), tiers::T0, None, files)?;
+    builder.add_counter("m4.rq.udir.edits.full_name", 1);
+    Ok(())
 }
 
 /// The names from the global namespace to `namespace`, if each has one.
