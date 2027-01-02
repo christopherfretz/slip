@@ -1,7 +1,7 @@
 //! Two owned units that no reader reads together, each with an entity of one name: one in the
 //! namespace that moves and one in the destination (WP-1152, `spec/landed/migrate/WP-1152.md`).
-//! Each program is a directory in `two_units_one_name/`, all of it owned, and each `.cpp` of it is a
-//! unit. Every run but one judges by the outcome digest alone. In the tests of WP-1152 that is equal
+//! Each program is a directory in `two_units_one_name/`, all of it owned but a `dep.h`, and each
+//! `.cpp` of it is a unit. Every run but one judges by the outcome digest alone. In the tests of WP-1152 that is equal
 //! in each reader; WP-1154 has readers of both names, for which it does not speak.
 use super::conflict_list::{entities, items, readers, strings, what};
 use super::conflict_resolutions::{shell, steps};
@@ -47,6 +47,10 @@ fn run_from(tag: &str, from: &Path, steps: &str, judge: &[&str]) -> Ran {
     args.extend(os(&["--judged-control", "--judge-rounds", "40"]));
     args.extend(os(judge));
     args.extend(os(&["--placement-assumptions", "--unlisted-readonly"]));
+    let dep = src.join("dep.h");
+    if dep.exists() {
+        args.extend(["--readonly".into(), dep.into()]);
+    }
     for (flag, path) in [
         ("--db", db),
         ("--steps", lines),
@@ -108,11 +112,16 @@ impl Ran {
 }
 
 /// `name` is both entities of `program` without their namespaces, as a message has it, and `kind`
-/// that of a line of the steps file. `column` is that of the other one in `n.cpp`.
-fn clash(program: &str, (name, kind): (&str, &str), (line, column): (u64, u64)) {
+/// that of a line of the steps file. `column` is that of the other one in `n.cpp`. `under` rows of
+/// `m.cpp` are no items, as its digest is equal: what verify's records find there, and that the
+/// name finds the other entity (`spec/landed/migrate/WP-1152.md` §3).
+fn clash(program: &str, (name, kind): (&str, &str), (line, column): (u64, u64), under: u64) {
     let ran = run(program);
-    let found = ran.refused();
-    let [item] = &found[..] else { panic!("{found:?}") };
+    let list = ran.list();
+    let counted = get_field(&list, "rows_under_an_equal_digest").unwrap();
+    assert_eq!(["readers", "rows"].map(|key| get_u64(counted, key)), [Some(1), Some(under)]);
+    let found = items(&list);
+    let [item] = found else { panic!("{found:?}") };
     assert_eq!(what(item), ["collision/declaration", "ownership_merge", "conflict", "refused"]);
     let (mover, other) = (format!("legacy::{name}"), format!("acme::{name}"));
     let both = [[&*mover, "subject", "moves"], [&*other, "other", "destination"]];
@@ -155,22 +164,22 @@ fn renamed(program: &str, ran: &Ran, bare: &str, kind: &str, expected: &str) {
 
 #[test]
 fn wp1152_two_inline_functions_of_one_name_are_not_joined() {
-    clash("functions", ("k()", "function"), (1, 29));
+    clash("functions", ("k()", "function"), (1, 29), 4);
 }
 
 #[test]
 fn wp1152_two_variables_of_one_name_are_not_joined() {
-    clash("variables", ("k", "variable"), (1, 22));
+    clash("variables", ("k", "variable"), (1, 22), 6);
 }
 
 #[test]
 fn wp1152_two_inline_variables_of_one_name_are_not_joined() {
-    clash("inline-variables", ("k", "variable"), (1, 29));
+    clash("inline-variables", ("k", "variable"), (1, 29), 6);
 }
 
 #[test]
 fn wp1152_two_inline_tables_of_one_name_are_not_joined() {
-    clash("inline-tables", ("tab", "variable"), (2, 42));
+    clash("inline-tables", ("tab", "variable"), (2, 42), 6);
 }
 
 /// An overload is another function after the move too.
@@ -245,6 +254,47 @@ fn wp1154_a_third_reader_of_both_has_one_item() {
     of_a_reader("third-reader", "/p.cpp", "5 9 95\n");
 }
 
+/// That unit is refused because the digest does not speak for it, so what its records say stays: the
+/// name of `legacy::k()` in it finds the other one.
+#[test]
+fn wp1154_the_row_of_a_reader_the_digest_does_not_speak_for_stays() {
+    let found = run("third-reader").refused();
+    let bound: Vec<_> = found.iter().filter(|item| what(item)[1] == "denotes_other").collect();
+    let [item] = bound[..] else { panic!("{found:?}") };
+    assert_eq!(what(item), ["collision/binding", "denotes_other", "conflict", "refused"]);
+    let message = "the name of legacy::k() is bound to acme::k()";
+    assert_eq!(get_str(item, "message"), Some(message));
+    let first = strings(readers(item), "first");
+    assert!(first.len() == 1 && first[0].ends_with("/p.cpp"), "{first:?}");
+}
+
+/// The items of `functions` without `--outcome-digest only`: class, kind and message.
+const FIVE: [[&str; 3]; 5] = [
+    ["collision/binding", "denotes_other", "the name of legacy::k() is bound to acme::k()"],
+    [
+        "collision/declaration",
+        "ownership_merge",
+        "ownership_merge: `acme::k()` is declared in n.cpp too",
+    ],
+    ["proof", "Added", "Added: acme"],
+    ["proof", "Added", "Added: acme::k()"],
+    ["proof", "Removed", "Removed: legacy::k()"],
+];
+
+/// Where the outcome digest is not the only judge, the row stays beside the item of the two
+/// declarations, as what else the records of `m.cpp` say.
+#[test]
+fn wp1154_without_the_digest_alone_the_row_stays_beside_the_item() {
+    let sources = Path::new(PROGRAMS).join("functions");
+    let found = run_from("functions-by-records", &sources, "", &[]).refused();
+    let mut all: Vec<_> = found
+        .iter()
+        .map(|item| [what(item)[0], what(item)[1], get_str(item, "message").unwrap()])
+        .collect();
+    all.sort();
+    assert_eq!(all, FIVE, "{all:#?}");
+}
+
 /// The same clash of `k()`, and one of `j()` that no reader has: each has its item.
 #[test]
 fn wp1154_two_pairs_keep_two_items() {
@@ -257,4 +307,55 @@ fn wp1154_two_pairs_keep_two_items() {
         ("ownership_merge", pair("legacy::j()", "acme::j()")),
     ];
     assert_eq!(named, want);
+}
+
+/// This states a LIMIT. The two entities of each program can be one, and the program would print
+/// the same after the move: an alias of one type, a concept of one text, a class that no unit
+/// defines, and unnamed enumerations that a shared name of an enumerator makes one. The fold asks
+/// for none of that and refuses them. A narrower fold turns this test.
+#[test]
+fn wp1154_limit_right_code_that_is_refused() {
+    for (program, name) in [
+        ("limit-alias", "T"),
+        ("limit-concept", "Small"),
+        ("limit-forward-class", "Opaque"),
+        ("limit-unnamed-enum", "(anonymous enum)"),
+    ] {
+        let found = collisions(&run(program));
+        let [item] = &found[..] else { panic!("{program}: {found:?}") };
+        let refused = ["collision/declaration", "ownership_merge", "conflict", "refused"];
+        assert_eq!(what(item), refused, "{program}");
+        let (mover, other) = (format!("legacy::{name}"), format!("acme::{name}"));
+        let both = [[&*mover, "subject", "moves"], [&*other, "other", "destination"]];
+        assert_eq!(entities(item), both, "{program}");
+        let offered: Vec<_> = steps(item).into_iter().map(|[step, ..]| step).collect();
+        assert!(offered.contains(&Some("stay")), "{program}: {offered:?}");
+    }
+}
+
+/// This states a LIMIT (`spec/landed/migrate/WP-1154.md` §2). `n.cpp` has both declarations, and
+/// the other one is in a file that is not owned. The refusal of its move has no key for it, so
+/// nothing tells that the item of the fold is of the same two, and both are listed.
+#[test]
+fn wp1154_limit_a_read_only_declaration_has_two_items() {
+    let found = collisions(&run("limit-read-only"));
+    let mut kinds: Vec<_> = found.iter().map(|item| what(item)[1]).collect();
+    kinds.sort();
+    assert_eq!(kinds, ["digest_unknown", "ownership_merge"]);
+    let both = [["legacy::k()", "subject", "moves"], ["acme::k()", "other", "read_only"]];
+    for item in &found {
+        assert_eq!(entities(item), both);
+    }
+}
+
+/// This states a LIMIT (the same section). `n.cpp` has a `static acme::k` of its own beside the
+/// mover, and the `acme::k` of `o.cpp` is another function. Both have one key in the list, so the
+/// two clashes are one item.
+#[test]
+fn wp1154_limit_a_static_namesake_shares_the_item() {
+    let found = collisions(&run("limit-static-namesake"));
+    let [item] = &found[..] else { panic!("{found:?}") };
+    assert_eq!(what(item)[1], "digest_unknown");
+    let both = [["legacy::k()", "subject", "moves"], ["acme::k()", "other", "destination"]];
+    assert_eq!(entities(item), both);
 }

@@ -640,6 +640,7 @@ mod tests {
             let entry = found.iter().find(|(name, is, _)| name == "acme::j()" && *is == as_);
             entry.unwrap_or_else(|| panic!("{found:?}")).2
         };
-        assert_eq!((of(FixedAs::T), of(FixedAs::M)), (None, Some(0)));
+        // The table has the rule for the shorter name first.
+        assert_eq!((of(FixedAs::T), of(FixedAs::M)), (None, Some(1)));
     }
 }

@@ -243,12 +243,14 @@ impl Judged<'_> {
 
     /// Whether a row says that a name finds the entity with which the image joins its own, in a
     /// reader for which an equal digest speaks. The item of the two declarations has all that
-    /// such a row says (`spec/landed/migrate/WP-1152.md` §3).
+    /// such a row says (`spec/landed/migrate/WP-1152.md` §3). The other rows with two rivals
+    /// are of an error in the image and of a move that the digest refuses. Neither is in a
+    /// reader with an equal digest, so none needs the kind of the row.
     pub(super) fn joined_names<'o>(&self, over: &'o Overruled) -> impl Fn(&Row) -> bool + use<'o> {
         let issues = self.m.verdict.issues.iter().filter(|_| self.digest_judges);
         let pairs: BTreeSet<_> =
             issues.filter_map(|issue| self.merged(issue)).map(|row| row.rivals).collect();
-        move |row| row.kind == DENOTES_OTHER && pairs.contains(&row.rivals) && speaks_for(over, row)
+        move |row| pairs.contains(&row.rivals) && speaks_for(over, row)
     }
 
     /// The refused readers that are accepted for the texts in their digests, with the class
