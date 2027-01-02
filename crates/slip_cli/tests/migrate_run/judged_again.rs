@@ -315,13 +315,19 @@ fn units(ran: &Ran, args: &[&str]) -> (Option<i32>, String, String) {
     (out.status.code(), text(out.stdout), text(out.stderr))
 }
 
-/// The run of the program of KO2 in the namespace that moves, and the key of the value of `a`.
+/// The run of a program with the array of KO2 and a constant pointer to it, in the namespace
+/// that moves, and the key of the value of the pointer. That value has the type of the array
+/// that was evaluated first (`spec/landed/migrate/WP-1130.md` §2), so a parse without the option
+/// gives it another digest. The value of the array itself has one digest in both.
 fn replayed(tag: &str) -> (Ran, String) {
-    let ran = run(tag, &[("b.cpp", B), ("c.cpp", &moving())], None, &[]);
+    let uses = "constexpr const void *p = &a;\nconst void *q() { return p; }\n\
+        int g(int i) { return a[i]; }\n}\nint c(){return legacy::g(1);}\n";
+    let reader = ["namespace legacy {\n", KO2, uses].concat();
+    let ran = run(tag, &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
     assert_eq!(ran.code, 0, "{}", ran.said);
     let (code, listed, err) = units(&ran, &[]);
     assert_eq!(code, Some(0), "{err}");
-    let value = listed.lines().find(|line| line.ends_with("\tlegacy::a::<value>"));
+    let value = listed.lines().find(|line| line.ends_with("\tlegacy::p::<value>"));
     let key = value.unwrap_or_else(|| panic!("{listed}")).split('\t').nth(1).unwrap().to_owned();
     (ran, key)
 }
