@@ -104,7 +104,8 @@ fn records_with_addresses(n: usize, array: bool, read: &str) -> String {
     let (members, [open, close]) = if array {
         (format!("const N *o[{}]; ", n - 1), ["{", "}"])
     } else {
-        (["a", "b", "c"][..n - 1].iter().map(|m| format!("const N *{m}; ")).collect(), ["", ""])
+        let members = ["a", "b", "c"][..n - 1].join("; const N *");
+        (format!("const N *{members}; "), ["", ""])
     };
     let names: Vec<_> = (0..n).map(|i| format!("n{i}")).collect();
     let mut objects = String::new();
