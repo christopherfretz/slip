@@ -3,7 +3,9 @@
 use super::super::case_scratch;
 use super::super::emitted_images::ABSENT;
 use super::super::emitted_rows::clang_for_images;
+use super::super::wp1088_directive_under_the_judge::judgments;
 use super::*;
+use std::collections::BTreeSet;
 
 const LINE: &str = "waive-class name-text \"names in the log # only\"\n";
 const FIRST: &str = "first";
@@ -389,7 +391,7 @@ fn wp963_the_answer_of_another_compiler_does_not_count() {
 }
 
 /// One reader is of the class, and the other has a position that changes: nothing is
-/// published, and the item of the first says that the line accepts it.
+/// published, and the first has no item (`spec/landed/migrate/WP-1146.md` §1).
 #[test]
 fn wp963_another_reader_that_is_refused_keeps_all_back() {
     let other = "#include \"dep/lib.h\"\nnamespace legacy { inline int g() { return 7; }\n\
@@ -401,8 +403,209 @@ fn wp963_another_reader_that_is_refused_keeps_all_back() {
         let items = program.refused("");
         assert_eq!(states(&items), ["open", "open"], "{items:?}");
         let items = program.refused(LINE);
-        let mut said: Vec<_> = items.iter().map(|i| (text(i, "class"), text(i, "state"))).collect();
-        said.sort_unstable();
-        assert_eq!(said, [("change/name_text", "waived"), ("proof", "open")]);
+        let said: Vec<_> = items.iter().map(|i| (text(i, "class"), text(i, "state"))).collect();
+        assert_eq!(said, [("proof", "open")]);
+    }
+}
+
+/// A moved name meets one of the destination in this unit, which nothing of the class is in.
+const COLLIDES: [(&str, &str); 3] = [
+    ("dep/lay.h", "#pragma once\nnamespace acme::lib { class Shape { public: int n = 2; }; }\n"),
+    (
+        "mock.h",
+        "#pragma once\n#include \"dep/lay.h\"\nnamespace legacy {\n\
+         namespace lib { class Shape; }\n\
+         namespace proj { struct Mock { const lib::Shape *p = nullptr; int k = 1; }; }\n}\n",
+    ),
+    (
+        "b.cpp",
+        "#include \"mock.h\"\n\
+         namespace legacy::proj { int get(const Mock &m) { return m.k; } }\n\
+         int b() { legacy::proj::Mock m; acme::lib::Shape l; return legacy::proj::get(m) + l.n; }\n",
+    ),
+];
+
+/// The list of the run's end and then those of its judgments.
+fn lists(root: &Path) -> Vec<Value> {
+    let dir = root.join("rounds");
+    let read = |name: &str| fs::read(dir.join(name)).ok();
+    let judged = (1..).map_while(|k| read(&format!("conflicts.judgment-{k}.json")));
+    let all: Vec<_> = read("conflicts.json").into_iter().chain(judged).collect();
+    all.iter().map(|list| json::parse(list).unwrap()).collect()
+}
+
+/// The main files of the readers of `item`, without their directory.
+fn mains(item: &Value) -> Vec<&str> {
+    let readers = get_field(item, "readers").unwrap();
+    let first = rows(readers, "first").iter();
+    first.map(|main| main.as_str().unwrap().rsplit('/').next().unwrap()).collect()
+}
+
+/// How many readers each of the lists accepts, and how many of them by the line.
+fn accepted(list: &Value) -> (Option<u64>, Option<u64>) {
+    let readers = get_field(list, "readers").unwrap();
+    (get_u64(readers, "accepted"), get_u64(list, "waived_name_text"))
+}
+
+fn summary_of(root: &Path) -> Value {
+    json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap()
+}
+
+/// `spec/landed/migrate/WP-1146.md` §1: another reader is refused, and the line accepts its
+/// own all the same, in each judgment and at the end.
+#[test]
+fn wp1146_the_line_accepts_its_reader_whatever_refuses_another() {
+    for digest in MODES {
+        let root = test_root(&format!("wp1146-two-{digest}"));
+        let mut program = program(&root, "c++23", digest, JOB);
+        program.files.extend(COLLIDES.map(|(path, text)| (path, text.to_owned())));
+        let without = program.refused("");
+        for list in lists(&root) {
+            assert_eq!(accepted(&list), (Some(0), None), "{list:?}");
+            let of_class = rows(&list, "items").iter().filter(|item| what(item) == CLASS);
+            assert_eq!(of_class.map(mains).collect::<Vec<_>>(), [["m.cpp"]], "{list:?}");
+        }
+        let said = [what(&without[0])[0], what(&without[0])[1], text(&without[0], "state")];
+        assert_eq!(said, ["collision/binding", "denotes_other", "open"]);
+        assert_eq!(get_field(&summary_of(&root), "waived_name_text"), None);
+
+        let (code, out) = program.run(LINE);
+        assert_eq!(code, 1, "{out}");
+        program.nothing(&out);
+        // What is left is what the other reader had.
+        let left = without.iter().filter(|item| what(item) != CLASS);
+        assert_eq!(program.items().iter().collect::<Vec<_>>(), left.collect::<Vec<_>>());
+        let lists = lists(&root);
+        assert!(lists.len() > 1, "{out}");
+        for list in &lists {
+            assert_eq!(accepted(list), (Some(1), Some(1)), "{list:?}");
+            for item in rows(list, "items") {
+                assert_eq!(mains(item), ["b.cpp"], "{item:?}");
+                let steps = rows(item, "resolutions").iter();
+                let mut lines = steps.filter_map(|step| get_str(step, "line"));
+                assert!(!lines.any(|line| line.starts_with("waive-class")), "{item:?}");
+            }
+        }
+        let count = "\nwaived_name_text 1 readers / 1 rows: \"names in the log # only\"\n";
+        assert!(out.contains(count), "{out}");
+        assert!(out.contains(&format!("\nname text of {ROW} at ")), "{out}");
+        let table = "; 1 accepted for the texts in their outcome digests; 1 refused\n";
+        assert!(out.contains(table), "{out}");
+        assert!(!out.lines().any(|line| line.contains("not confirmed")), "{out}");
+        let summary = summary_of(&root);
+        let (counts, items) = waived(&summary);
+        assert_eq!((counts, items.len()), ([1, 1], 1));
+        assert!(text(&items[0], "reader").ends_with("src/m.cpp"));
+    }
+}
+
+/// §1, MUST NOT ACT: beside the text of a name one more row of the reader differs, in one
+/// reader the callee of a function and in another one a position. Under the line each is
+/// refused with the items it has without it.
+#[test]
+fn wp1146_one_more_row_keeps_a_reader_refused_beside_an_accepted_one() {
+    let callee = "#pragma once\nstruct B { };\nconstexpr int hit(const B &) { return 1; }\n\
+                  namespace acme { template <class T> constexpr int hit(const T &) { return 2; } }\n\
+                  template <class T> int asks(T t) { return hit(t); }\n";
+    let c = "#include \"dep/lib.h\"\n#include \"dep/x.h\"\n\
+             namespace legacy { struct C { int n; }; struct E : B { int v; };\n\
+             int c(Ptr<C> p) { return p->n + asks(E{}); } }\n";
+    let d = "#include \"dep/lib.h\"\nnamespace legacy { struct D { int n; };\n\
+             inline int g() { return 7; }\n\
+             int d(Ptr<D> p) { return p->n + legacy::g() + __builtin_COLUMN(); } }\n";
+    for digest in MODES {
+        let root = test_root(&format!("wp1146-more-{digest}"));
+        let mut program = program(&root, "c++17", digest, JOB);
+        let more = [("dep/x.h", callee), ("c.cpp", c), ("d.cpp", d)];
+        program.files.extend(more.map(|(path, text)| (path, text.to_owned())));
+        let without = program.refused("");
+        let with = program.refused(LINE);
+        let left = without.iter().filter(|item| what(item) != CLASS);
+        assert_eq!(with.iter().collect::<Vec<_>>(), left.collect::<Vec<_>>());
+        for list in lists(&root) {
+            assert_eq!(accepted(&list), (Some(1), Some(1)), "{list:?}");
+            let named: BTreeSet<_> = rows(&list, "items").iter().flat_map(mains).collect();
+            assert_eq!(named, BTreeSet::from(["c.cpp", "d.cpp"]), "{list:?}");
+        }
+        assert_eq!(waived(&summary_of(&root)).0, [1, 1]);
+    }
+}
+
+/// §1: the rule about spelled texts, which needs no line, has always counted for each reader.
+/// The output no longer calls such a reader not confirmed where the run publishes nothing.
+#[test]
+fn wp1146_a_reader_of_spelled_texts_is_accepted_beside_a_refused_one() {
+    let main = "void fail(const char *) {}\n#define CHECK(x) ((x) ? 0 : (fail(#x), 1))\n\
+                namespace legacy { inline int g() { return 7; } }\n\
+                int main() { return CHECK(legacy::g() == 7); }\n";
+    for digest in MODES {
+        let root = test_root(&format!("wp1146-spelled-{digest}"));
+        let mut program = program(&root, "c++23", digest, main);
+        program.files.extend(COLLIDES.map(|(path, text)| (path, text.to_owned())));
+        let (code, out) = program.run("");
+        assert_eq!(code, 1, "{out}");
+        for list in lists(&root) {
+            assert_eq!(accepted(&list), (Some(1), None), "{list:?}");
+            assert!(rows(&list, "items").iter().all(|item| mains(item) == ["b.cpp"]), "{list:?}");
+        }
+        let summary = summary_of(&root);
+        let told = get_field(&summary, "accepted_spelled_text").unwrap();
+        assert_eq!(get_u64(told, "readers"), Some(1), "{out}");
+        assert!(!out.lines().any(|line| line.contains("not confirmed")), "{out}");
+    }
+}
+
+/// §1: the image is refused for what no reader has: the moved `hook` would become the one that
+/// a read-only header declares. The reader of the class is accepted, and the list has the item
+/// of the image.
+#[test]
+fn wp1146_an_image_that_is_refused_for_itself_leaves_the_reader_accepted() {
+    let hook = "#pragma once\nnamespace acme { int hook(int); }\n";
+    let main = JOB.replace(
+        "int main() {",
+        "namespace legacy { int hook(int x) { return x; } }\nint main() {",
+    );
+    for digest in MODES {
+        let root = test_root(&format!("wp1146-image-{digest}"));
+        let mut program = program(&root, "c++17", digest, &main);
+        program.files.push(("dep/there.h", hook.to_owned()));
+        program.files.push(("b.cpp", "#include \"dep/there.h\"\n".to_owned()));
+        let items = program.refused(LINE);
+        let kinds: Vec<_> = items.iter().map(|item| text(item, "kind")).collect();
+        assert_eq!(kinds, ["ownership_merge"]);
+        for list in lists(&root) {
+            assert_eq!(accepted(&list), (Some(2), Some(1)), "{list:?}");
+        }
+        assert_eq!(waived(&summary_of(&root)).0, [1, 1]);
+    }
+}
+
+/// §1, with WP-1128: in one unit the digest settles a name that finds another declaration, and
+/// the line accepts another unit. The end accepts both, so the search ends on the first image.
+/// Without the line nothing is published.
+#[test]
+fn wp1146_the_search_ends_on_an_image_that_the_line_and_a_settled_name_accept() {
+    let main = "#include \"res.h\"\nusing namespace legacy;\nusing namespace legacy::inner;\n\
+                int main() { Here h; Int i; Other o; return i.v + o.i.v; }\n";
+    let res = "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy { struct Here {};\n\
+               namespace inner { using Int = acme::Int; struct Other { Int i; }; } }\n";
+    let dep = "#pragma once\nnamespace acme { struct Int { int v = 0; }; }\n";
+    let job = JOB.replace("int main()", "int job()");
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp1146-settled-{standard}"));
+        let mut program = program(&root, standard, ONLY, main);
+        let more = [("dep/dep.h", dep), ("res.h", res), ("job.cpp", &*job)];
+        program.files.extend(more.map(|(path, text)| (path, text.to_owned())));
+        let items = program.refused("");
+        assert_eq!(items.iter().map(mains).collect::<Vec<_>>(), [["job.cpp"]]);
+        assert_eq!(what(&items[0]), CLASS);
+
+        let (out, summary) = program.published(LINE);
+        assert_eq!(judgments(&summary), 1, "{out}");
+        assert_eq!(waived(&summary).0, [1, 1]);
+        let told = rows(&summary, "overruled_records").iter();
+        let told: Vec<_> = told.map(|by| get_str(by, "reader").unwrap()).collect();
+        assert!(matches!(told[..], [main] if main.ends_with("/m.cpp")), "{out}");
+        assert_eq!(program.values(), [0, 0]);
     }
 }

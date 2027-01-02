@@ -215,10 +215,11 @@ fn wp1091_without_a_rounds_directory_nothing_is_written() {
     assert!(!ran.said.contains("conflicts.judgment"), "{}", ran.said);
 }
 
-/// (6), MUST NOT ACT: a line accepts the text of `c.cpp` at the end of the search. The list of
-/// a judgment has the item as it is without the line, and nothing is accepted for it.
+/// (6): a line accepts the text of `c.cpp`. It counts in each judgment as at the end
+/// (`spec/landed/migrate/WP-1146.md` §1): no list has the item, and each has the other items as
+/// they are without the line.
 #[test]
-fn wp1091_the_list_of_a_judgment_accepts_nothing() {
+fn wp1091_the_list_of_a_judgment_applies_the_line() {
     let main = main_of(AMBIGUOUS, " + b() + c()", 9);
     let files = [PICK, TAKEN, NAMED];
     let root = test_root("wp1091-waived");
@@ -231,16 +232,15 @@ fn wp1091_the_list_of_a_judgment_accepts_nothing() {
         fs::remove_dir_all(root.join("store")).unwrap();
     }
     let [(plain, end), (judged, waived)] = &lists[..] else { unreachable!() };
-    for (plain, judged) in plain.iter().zip(judged) {
-        assert_eq!(items(plain), items(judged), "{judged:?}");
-        assert!(mains(judged).concat().contains(&"c.cpp"), "{judged:?}");
+    let accepted = |list| get_u64(get_field(list, "readers").unwrap(), "accepted").unwrap();
+    for (plain, judged) in plain.iter().chain([end]).zip(judged.iter().chain([waived])) {
+        let (of_text, left): (Vec<_>, Vec<_>) =
+            items(plain).iter().partition(|item| what(item)[1] == "name_text");
+        assert_eq!(of_text.len(), 1, "{plain:?}");
+        assert_eq!(items(judged).iter().collect::<Vec<_>>(), left, "{judged:?}");
+        assert!(!mains(judged).concat().contains(&"c.cpp"), "{judged:?}");
+        assert_eq!(accepted(judged), accepted(plain) + 1, "{judged:?}");
     }
-    // The final list applies the line.
-    let state = |list: &Value| {
-        let of_text = items(list).iter().find(|item| what(item)[1] == "name_text");
-        get_str(of_text.unwrap(), "state").unwrap().to_owned()
-    };
-    assert_eq!([end, waived, &judged[1]].map(state), ["open", "waived", "open"]);
 
     // Alone, the line publishes, once the search has ended.
     let root = test_root("wp1091-waived-alone");

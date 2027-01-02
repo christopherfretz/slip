@@ -165,6 +165,13 @@ impl Said {
         self.asked.iter().filter(move |reader| !refused(reader))
     }
 
+    /// The readers that are accepted for the texts in their digests and by nothing else
+    /// (`spec/landed/migrate/WP-1146.md` §2).
+    fn texts_alone(&self) -> usize {
+        let accepted: BTreeSet<_> = self.accepted_readers().collect();
+        self.for_texts.iter().filter(|id| !self.is_over(**id) && !accepted.contains(id)).count()
+    }
+
     /// Takes in a reader that verify refuses and something else accepts, with what its
     /// compiler says if that was asked.
     fn ask_over(&mut self, reader: Digest, answer: Option<Answer>) {
@@ -217,13 +224,13 @@ impl Said {
         let [decided, accepted_undecided, by_compiler] = self.accepted();
         let own = accepted_undecided - by_compiler;
         let over = self.overruled();
-        let refused = self.readers - decided - accepted_undecided - over;
-        let digest = match over {
-            0 => String::new(),
-            n => format!("; {n} accepted by the outcome digest over the records"),
-        };
+        let texts = self.texts_alone();
+        let refused = self.readers - decided - accepted_undecided - over - texts;
+        let part = |n, by| if n == 0 { String::new() } else { format!("; {n} accepted {by}") };
+        let over = part(over, "by the outcome digest over the records");
+        let texts = part(texts, "for the texts in their outcome digests");
         let line = format!(
-            "{} reader(s): {} decided by the records, {own} of them although a row stayed undecided; {by_compiler} accepted by the compiled comparison{digest}; {refused} refused",
+            "{} reader(s): {} decided by the records, {own} of them although a row stayed undecided; {by_compiler} accepted by the compiled comparison{over}{texts}; {refused} refused",
             self.readers,
             decided + own,
         );
@@ -1743,6 +1750,10 @@ impl Images {
         observers: &'a [Observer],
     ) -> impl Iterator<Item = (&'a Observer, &'a Doubt, &'static str)> {
         let said = image.or(self.last).and_then(|image| self.said.get(&image));
+        // One that is accepted for its texts in the image of the list holds nothing back
+        // (`spec/landed/migrate/WP-1146.md` §2).
+        let ends_on = image.or(self.end).and_then(|image| self.said.get(&image));
+        let for_texts = |id| ends_on.is_some_and(|said| said.for_texts.contains(id));
         let mut readers: Vec<_> = observers
             .iter()
             .filter_map(|observer| {
@@ -1773,7 +1784,7 @@ impl Images {
                     },
                 };
                 let stays = !doubt.named.is_empty() || !doubt.held.is_empty();
-                let refused = matches!(now, "refused" | "undecided");
+                let refused = matches!(now, "refused" | "undecided") && !for_texts(&observer.id);
                 (stays || !published && refused).then_some((observer, doubt, now))
             })
             .collect();
@@ -1906,15 +1917,16 @@ impl Images {
     }
 
     /// The counts for the summary, and as a line of the output: those of
-    /// `image`, or of the last one if the run ends with none. An image that
-    /// changes no file of any reader gets no line. `observers` are all readers.
+    /// `image`, or if the run publishes none of the one that its search ended on
+    /// (`spec/landed/migrate/WP-1146.md` §2), or of the last one without a search. An
+    /// image that changes no file of any reader gets no line. `observers` are all readers.
     pub fn readers(
         &self,
         image: Option<Digest>,
         records_only: bool,
         observers: &[Observer],
     ) -> (Value, Option<String>) {
-        let image = image.or(self.last);
+        let image = image.or(self.end).or(self.last);
         if records_only {
             return self.records(image);
         }

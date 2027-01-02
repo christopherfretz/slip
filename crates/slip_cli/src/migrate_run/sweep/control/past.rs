@@ -30,12 +30,16 @@ pub(in super::super::super) struct LookPast {
     refused: Option<String>,
 }
 
-/// What drags others stays first, as the list has it (WP-1068).
-fn order(item: &Value) -> (bool, u64, Reverse<u64>) {
+/// What drags others stays first, as the list has it (WP-1068), and the open places come
+/// after each other item of their order (WP-1133).
+fn order(item: &Value) -> (bool, u64, bool, Reverse<u64>) {
     let count = item.get("readers").and_then(|r| r.get("count")).and_then(Value::as_u64);
+    let open = word(item, "kind") == conflicts::slots::SLOT;
+    // The readers of an open place are not refused for it.
+    let count = count.filter(|_| !open);
     let order = item.get("order").and_then(Value::as_u64).unwrap_or_default();
     let other = word(item, "kind") != conflicts::SPREADS;
-    (other, order, Reverse(count.unwrap_or_default()))
+    (other, order, open, Reverse(count.unwrap_or_default()))
 }
 
 fn word<'a>(item: &'a Value, key: &str) -> &'a str {
@@ -224,26 +228,44 @@ impl Projection {
 mod tests {
     use super::*;
 
+    fn item(id: &str, kind: &str, readers: u64) -> Value {
+        json_obj(vec![
+            ("id", Value::Str(id.into())),
+            ("kind", Value::Str(kind.into())),
+            ("order", json_u64(1)),
+            ("readers", json_obj(vec![("count", json_u64(readers))])),
+        ])
+    }
+
+    /// The ids of the list that the items of `plans` make, one plan after the other.
+    fn merged(plans: Vec<Vec<Value>>) -> Vec<String> {
+        let mut past = LookPast::default();
+        for items in plans {
+            let list = json_obj(vec![("items", Value::Array(items))]);
+            past.add(list, conflicts::Steps::default());
+        }
+        let items = take_items(past.list.as_mut().unwrap());
+        items.iter().map(|item| word(item, "id").to_owned()).collect()
+    }
+
     /// WP-1068: what a later plan adds comes after the stays that others follow, which keep
     /// their own order.
     #[test]
     fn wp1068_a_later_plan_leaves_the_stays_that_others_follow_first() {
-        let item = |id: &str, kind: &str, readers: u64| {
-            json_obj(vec![
-                ("id", Value::Str(id.into())),
-                ("kind", Value::Str(kind.into())),
-                ("order", json_u64(1)),
-                ("readers", json_obj(vec![("count", json_u64(readers))])),
-            ])
-        };
-        let list = |items: Vec<Value>| json_obj(vec![("items", Value::Array(items))]);
         let stays = [item("many", conflicts::SPREADS, 0), item("few", conflicts::SPREADS, 0)];
         let first = [&stays[..], &[item("one", "sema_redefinition", 1)]].concat();
-        let mut past = LookPast::default();
-        past.add(list(first), conflicts::Steps::default());
-        past.add(list(vec![item("more", "sema_redefinition", 9)]), conflicts::Steps::default());
-        let items = take_items(past.list.as_mut().unwrap());
-        let ids: Vec<_> = items.iter().map(|item| word(item, "id")).collect();
+        let ids = merged(vec![first, vec![item("more", "sema_redefinition", 9)]]);
         assert_eq!(ids, ["many", "few", "more", "one"]);
+    }
+
+    /// `spec/landed/migrate/WP-1133.md` §2: open places come after each other root, also after
+    /// one that a later plan adds and that has no refused reader.
+    #[test]
+    fn wp1133_a_root_of_a_later_plan_comes_before_the_open_places() {
+        let open = item("open", conflicts::slots::SLOT, 3);
+        let first = vec![item("clash", "sema_redefinition", 1), open];
+        let later =
+            vec![item("unwritten", "opening_not_written", 0), item("name", "denotes_other", 2)];
+        assert_eq!(merged(vec![first, later]), ["name", "clash", "unwritten", "open"]);
     }
 }
