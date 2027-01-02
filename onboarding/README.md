@@ -17,6 +17,8 @@ Scripts used by the procedures are in this folder:
 |---|---|
 | `mkdb.py` | writes a changed copy of a compilation database (`--add=WORD` puts a word into every command) |
 | `mkwhich.py`, `which.cpp` | show which standard library the front end reads |
+| `added-units.py` | writes source files that only include a linked library's headers, so that a run sees the library's names |
+| `same-names.py` | lists the symbols that your objects and the libraries you link both define, and those that the move added |
 | `gxx-wrapper.sh` | removes the front end’s GCC directory option before calling the build compiler |
 | `counts.py` | prints the counts of a census and of a run, and the times of a run's steps, with no path, name or source text |
 | `counts_test.py` | checks that |
@@ -43,6 +45,18 @@ cargo build --release -p slip_cli --bin slip
 ./target/release/slip --version
 git rev-parse HEAD
 ```
+
+**Two parts for v0.19, added 2027-01-01 (late): "Declare what you link" and "The symbol after-check" in
+[up-front.md](up-front.md)**, with the scripts `added-units.py` and `same-names.py`. No source of the tool
+changed: `git pull --ff-only` for the files, and **do not rebuild** a build of v0.19. They are for a move into a
+namespace that libraries you link already use: a library whose headers no unit of the database reads is
+invisible to a run, and a moved entity can then get the name of one of its entities without any diagnostic.
+The first part shows the run those headers (as units that nothing compiles and nothing moves), so that such a
+name is listed with a `rename` step. The second is a check of the built objects after every published result.
+`same-names.py` was tried on real objects. The four commands of the first part were tried with another
+compiler in the place of `slip`; the run of them with `slip` is being made, and a correction, if one is
+needed, comes as a commit on top: if a command of that part does not do what its sentence says, report the
+command and what it printed.
 
 **v0.19, 2027-01-01.** Update as above (the front end's revision is that of v0.18, so the
 `git submodule update` line changes nothing), rebuild, and use a new output directory with a new `--store`.

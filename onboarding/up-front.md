@@ -62,6 +62,78 @@ The database must cover every build in scope: the tool answers for the builds th
 other. Since v0.16 that is its only behaviour, and the option `--closed-world` that asked for it is gone:
 a command that still passes it is refused as an unknown option.
 
+### Declare what you link
+
+The run answers only for what the database shows. A library that a program links, and whose headers no unit of
+the database reads, is invisible to it. If the move gives one of your entities the qualified name of an entity
+of such a library, the program has two different things with one name. **The run then publishes, and the
+program is wrong without any diagnostic**: the linker can take one definition for both. This was seen in a
+large program: it published, it linked, and it crashed when optimized.
+
+The cure is to declare those headers with **added units**. An added unit is a source file that holds only
+`#include` lines, one for each header of one directory. It is in the database, it is not owned, nothing in it
+moves, and no build compiles it. With it the run sees both names and lists a `collision/declaration` with a
+`rename` step.
+
+**Which libraries.** Every static library or object that is linked into a program of the database, and whose
+headers no unit reads already. Begin with the libraries that have names under `NEW`. Include a library's
+private headers if you have them: their names clash in the same way. If you are not sure that a header is
+read, add it: a header that two units read does no harm.
+
+1. Write one unit for each header, alone, and parse them. `--like` names a source file of the database whose
+   command can parse these headers (a unit of the library itself, or one that includes the library). For
+   another library give `--like <header directory>=<source file>` as well. `--out` must be outside every owned
+   directory.
+
+   ```bash
+   LIB=(--headers /path/to/library/include --db db-b.json --like /path/to/source.cpp)   # --headers can be repeated
+   about() {   # the headers that the refused units of an error file are about
+     grep -E '^slip: (diagnosed|rejected|failed|crashed|timed out|lost|killed)' "$1" |
+       grep -oE '/[^ :]*/see-[^ :]*\.cpp' | sort -u |
+       while IFS= read -r f; do tail -n 1 "$f"; done | sed -n 's/^#include "\(.*\)"$/\1/p'
+   }
+   python3 "$K/added-units.py" "${LIB[@]}" --each --out "$OUT/see1" --add-db "$OUT/see1.json"
+   "$S" parse --db "$OUT/see1.json" --store "$OUT/store-see" -j "$JOBS" > "$OUT/see1.out" 2> "$OUT/see1.err"
+   about "$OUT/see1.err" > "$OUT/alone"
+   ```
+
+2. Some headers parse only after the others of their directory. Try each header that failed in that place.
+   What fails again is dropped. If `$OUT/alone` is empty, make an empty `$OUT/drop` and go on with 3.
+
+   ```bash
+   python3 "$K/added-units.py" "${LIB[@]}" --each --last "$OUT/alone" --out "$OUT/see2" --add-db "$OUT/see2.json"
+   "$S" parse --db "$OUT/see2.json" --store "$OUT/store-see" -j "$JOBS" > "$OUT/see2.out" 2> "$OUT/see2.err"
+   about "$OUT/see2.err" > "$OUT/drop"
+   ```
+
+3. Write the units of the run, one for each directory, and parse them. **Every one must be `ok`**: a unit that
+   does not parse stops the pass. If one is not, add the header that its message is about to `$OUT/drop`, and
+   do this step again.
+
+   ```bash
+   python3 "$K/added-units.py" "${LIB[@]}" --last "$OUT/alone" --drop "$OUT/drop" --out "$OUT/see" --add-db "$OUT/see.json"
+   "$S" parse --db "$OUT/see.json" --store "$OUT/store-see" -j "$JOBS" > "$OUT/see.out" 2> "$OUT/see.err"
+   ```
+
+4. Append them to the run's database. Every later command then uses `db-b.json` as it is written here.
+
+   ```bash
+   cp db-b.json db-own.json
+   python3 -c 'import json; print(json.dumps(sum((json.load(open(f)) for f in __import__("sys").argv[1:]), []), indent=1))' \
+     db-own.json "$OUT/see.json" > db-b.json
+   ```
+
+Keep `$OUT/see` where it is for as long as you use the database. Do not add it to `owned` or `ownership`. The
+added units count as translation units and as readers in every figure: report their number apart.
+
+**The cost is small.** One measurement: 100 added units with 1,792 headers, beside 1,242 units of the code that
+moved, took about 2 % of the run's CPU time. There 46 headers did not parse alone, 13 of them parsed after the
+others of their directory, and 33 were dropped.
+
+**What this cannot cover**: a library whose headers you do not have, and a header that does not parse. Keep
+`$OUT/drop`, and report the number of its lines. For these, "The symbol after-check" in Step 4 is the only
+net.
+
 ## Step 1: the one pass
 
 ```bash
@@ -439,6 +511,11 @@ Then rebuild the component, run its tests, look at `git diff`, and commit. Regen
 rename touched what they are made from. A rename changes the text of `typeid(T).name()` for a renamed class,
 and for a class in a renamed namespace.
 
+**A generator's input is not read.** A rename edits the files that units read. If the renamed name also stands in
+what a build step turns into a header (a table, a template, an interface description), rename it there by hand
+in the same commit. Otherwise the next rebuild writes the old name back, and the build fails. Search the
+inputs of your generators for the old name after each rename, and log the edit as a hand edit.
+
 If the refusal is `name_taken`, choose another name. If it is `not_owned`, a file you may not edit uses the
 name: that entity has a reason to stay, so use `stay`. `subject_read_only` says the same of a declaration: a
 file you may not edit declares the entity, or opens the namespace, that you want to rename. Any other
@@ -532,6 +609,47 @@ differs. It needs the wrapper and the `compilers` array, and it costs two compil
 the digest refuses stays refused whatever the compiler says. The procedure does not need it: your build of the
 patched copy, with its link and its tests, is the check. If you run it and it refuses a reader, report that
 first, with the kind of the item.
+
+### The symbol after-check
+
+Do this for every published result, also when the build and the tests are good. It looks for what the run was not
+able to see ("Declare what you link"): a symbol that your objects and a library that you link both define.
+
+Save the state of the **unmoved** build once, before the patch is applied and after the last rename. Then
+compare the moved build with it. Use the same compiler and options for both builds.
+
+```bash
+OURS=(--ours /path/to/build/component)                       # what the build makes from the owned code
+THEIRS=(--theirs /path/to/libone.a --theirs /path/to/lib)    # what the programs link and the run did not own
+python3 "$K/same-names.py" "${OURS[@]}" "${THEIRS[@]}" --save "$OUT/names.json" > "$OUT/names.before"     # unmoved
+python3 "$K/same-names.py" "${OURS[@]}" "${THEIRS[@]}" --before "$OUT/names.json" > "$OUT/names.added"    # moved
+echo "exit $?"
+```
+
+Exit status 0: the move added no such symbol. 1: it did, and the output lists them by entity. 2: an error, and
+nothing was checked. A file must not be on both sides.
+
+| Class | Meaning |
+|---|---|
+| `weak` | both definitions are weak. The linker takes one of them for both and says nothing |
+| `mixed` | one is strong and one is weak. The linker takes the strong one for both and says nothing |
+| `strong` | both are strong. The link fails; or it takes the one that it finds first, or only one is linked into each program |
+
+Before the move many symbols are `weak` on both sides, and that is right: they are inline functions and
+templates of a header that both sides read. So only what the move **added** counts. For each entity of that
+list, find its two declarations:
+
+- **Two entities with one name: rename yours.** Go back to the commit before the patch, run `slip rename` (Step
+  3), add the library's header to the added units, and run the pass again. This holds for all three classes, and
+  also when every test passes. **It is never waived**, and a `stay` is not the way out. If the entity is a
+  template of another library, look at the types in its arguments: the clash can be the name of one of them.
+- **One entity, from one header that both sides read**: nothing is wrong. Of what the move added, this is
+  possible only when the other side was built from your moved headers. Write down why for each, and count them.
+
+**This is a net below the added units, and it does not replace them.** It sees only symbols that the compiler
+emitted. Two classes of one name whose members were all inlined leave no symbol and are not found, and another
+compiler or another optimization level can emit them. The script reads static libraries and objects, and no
+shared libraries.
 
 ## Known limits of this version
 
@@ -632,6 +750,11 @@ first, with the kind of the item.
     look: they are among the units that do not parse, with an error about an incomplete type. Report the
     count. For a handful, a patch of the source is the way: declare the destructor, or the member function that
     needs `X`, in the class and define it out of line after `X` is complete. Log it as a hand edit.
+20. **What you link is part of the closed world.** The names of a library whose headers no unit of the database
+    reads are not seen. A move onto such a name is published, and the program then has two entities with one
+    name, without a diagnostic. Cover it on both sides of the pass: "Declare what you link" in "Before you
+    start", and "The symbol after-check" in Step 4. What neither sees is a clash with a header that was not
+    declared, when one side emits no symbol for it.
 
 ## A whole code base: measure first
 
@@ -788,6 +911,8 @@ The lines that begin with `conflicts` are:
    and, apart from those, **the defects of the tool that you edited around** (for each: class and kind of the
    item, the minimized program).
 5. The end: published, or where it stopped. If published: build, link and tests of the patched copy.
+   Also the symbol after-check: its exit status, the symbols and entities that the move added for each class,
+   and what they were (two entities, or one). And the added units: units, headers in, headers dropped.
 6. The gaps, with their programs.
 7. Every place where this procedure was wrong or unclear, with the form that worked.
 
