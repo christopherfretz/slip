@@ -197,6 +197,13 @@ impl<'a> Keys<'a> {
         self.w.owned(d)
     }
 
+    /// Whether the body of a read-only macro spells the name of `d`, in an owned opening,
+    /// and only this translation unit knows its unit (`spec/verify.md` §2.1, WP-1075).
+    /// Valid as [`Self::owned`] is.
+    pub fn local_of_read_only_macro(&mut self, d: DeclId) -> bool {
+        self.w.local_in_owned_openings(d)
+    }
+
     /// Whether non-namespace entity `e` of key kind `kind` is program-wide
     /// (`spec/verify.md` §2.1, WP-144), evaluated on `Walk::representative(e)`
     /// exactly as the digest walk does.

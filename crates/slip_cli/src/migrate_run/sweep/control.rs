@@ -8,7 +8,7 @@
 //! Only with `--back-out` do the moving units that the rejection names stay,
 //! and the next search starts from a new plan (`stay`).
 use super::*;
-use crate::migrate_run::one_pass::NOT_WRITTEN;
+use crate::migrate_run::one_pass::{MACRO_SPLIT, NOT_WRITTEN};
 use crate::migrate_run::{protocol, spelling_query, waive};
 use protocol::{Delta, Unit};
 use std::cell::OnceCell;
@@ -430,9 +430,10 @@ pub(super) fn run(
             let accepted = result.stop == protocol::Stop::Published;
             // Such an image has stays that nobody declared (WP-980). A plan with a gap
             // ends as one, whatever else is not written (WP-992).
-            let publishes = accepted && !lists && p.trace.gaps.is_empty();
+            let split = conflicts::splits(&p, basis, plan).next().is_some();
+            let publishes = accepted && !lists && p.trace.gaps.is_empty() && !split;
             if accepted && !publishes && !lists {
-                stop = NOT_WRITTEN;
+                stop = if split { MACRO_SPLIT } else { NOT_WRITTEN };
                 set_stop(&mut trace, stop);
             }
             if let Some(why) = waive::no_list(&driver.waivers).filter(|_| publishes) {

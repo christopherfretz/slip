@@ -2,15 +2,21 @@
 //! own, and what stays only because it is tied to one of them.
 
 use super::Physical;
-use crate::fold::{FoldOutput, StayWhy, unordered_link};
+use crate::fold::{FoldOutput, StayWhy, macro_locals, unordered_link};
 use slip_model::Digest;
 use slip_model::migrate::StayReason;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The arms of the ties along which the fixed point goes from one stay to the next.
-const TIES: [&str; 4] =
-    ["primary_to_dependent", "dependent_to_primary", "physical_friend", "ordinary_lookup"];
+const TIES: [&str; 6] = [
+    "primary_to_dependent",
+    "dependent_to_primary",
+    "physical_friend",
+    "ordinary_lookup",
+    macro_locals::LOCAL,
+    macro_locals::USER,
+];
 /// An entity that its unit's text writes. It is no unit, and nothing is tied to it.
 const UNIT_TEXT: &str = "unit_text";
 
@@ -51,9 +57,11 @@ impl FoldOutput {
             if seen.contains(key) {
                 continue;
             }
-            // A tie has no direction, so the roots that ties join have the same followers.
+            // These ties have no direction, so the roots that they join have the same
+            // followers.
             let all = table.close([*key]);
-            let followers: BTreeSet<_> = all.intersection(&tied).copied().collect();
+            let followers: BTreeSet<_> =
+                table.close_forward(&all).intersection(&tied).copied().collect();
             for why in all.iter().filter_map(|key| own.get(key)) {
                 let owned = || {
                     let dependency = why.rule == Some(StayReason::S1Dependency);
@@ -75,6 +83,27 @@ impl FoldOutput {
 }
 
 impl Physical {
+    /// Those of `among` that stay with `key`, as [`FoldOutput::stay_roots`] counts them.
+    #[must_use]
+    pub fn followers_of(&self, key: &Digest, among: &BTreeSet<Digest>) -> BTreeSet<Digest> {
+        self.close_forward(&self.close([*key])).intersection(among).copied().collect()
+    }
+
+    /// All that stays with `keys`, which the ties without a direction have closed: along
+    /// those with one too.
+    fn close_forward(&self, keys: &BTreeSet<Digest>) -> BTreeSet<Digest> {
+        let mut all = keys.clone();
+        let mut todo: Vec<_> = keys.iter().copied().collect();
+        while let Some(key) = todo.pop() {
+            for &to in self.follows.get(&key).into_iter().flat_map(BTreeMap::keys) {
+                let more = self.close([to]);
+                todo.extend(more.difference(&all));
+                all.extend(more);
+            }
+        }
+        all
+    }
+
     /// Those of `among` that are tied to `key` without another between them, with the
     /// kind of the tie, by name and then by place. The facts mark the tie of a friend line
     /// that defines the friend, or of a friend whose every declaration is a friend line. The
@@ -91,6 +120,9 @@ impl Physical {
         for &to in self.links.get(key).into_iter().flatten() {
             let kind = self.edge_kinds.get(&unordered_link(*key, to)).copied();
             ties.insert(to, kind.unwrap_or("other"));
+        }
+        for (&to, &tie) in self.follows.get(key).into_iter().flatten() {
+            ties.entry(to).or_insert(tie);
         }
         let bodies = self.bodies.sites.values();
         for body in bodies.filter(|body| body.reason.is_none() && body.subjects.contains(key)) {
