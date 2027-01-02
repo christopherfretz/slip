@@ -218,6 +218,7 @@ gives each as a constant of `walk_row`.
 | 1537 | `backref` | in place of a statement or expression node that the stream has written already in the same state: `tag 1537`, then `uv` the node's count (digest §4.3 "Back-references"); the node's rows and children are not written again |
 | 1538 | `enclosing` | at the end of the stream of a unit at namespace scope (§5.1 item 6): what the entity takes from its enclosing namespaces other than their names (rule below) |
 | 1539 | `placed` | in front of the tag of a statement that is no `DeclStmt` and declares classes inside itself: `tag 1539`, `count`, then each class as `decl` (§6 "Placed classes"); also behind the parameters of a function whose noexcept-specifier declares classes (§5.4 `FunctionData`) |
+| 1540 | `array_value` | in place of the type of a constant image (§8 `ByteImage.ty`) that is an array of known bound: `tag 1540`, `count`, then `uv` each bound, outermost first, then `type` of the innermost element, without its top-level qualifiers; bounds and element are the answer of Kiln's `consts::record_type`, and for a type without bounds the row is not written (WP-1130) |
 
 The row `enclosing` is written for the unit (not a declaration walked
 in place, §2.4) of every entity that is not a namespace, not
@@ -5285,7 +5286,7 @@ rule 8) the rows are written as the table says.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `ty` | type | in | type |  |
+| `ty` | type | in | type | that of an array is written as `array_value` (§1.7): which qualifiers the recorded type has on the element can depend on what was evaluated first |
 | `bytes` | value | in | bytes | the object representation in target layout; relocated and padding bytes are zero in it |
 | `relocs` | value | in | record Reloc* | sorted by offset, as stored |
 | `padding` | value | in | record ByteRange* | bytes that hold no value; an uninitialised subobject is among them, so the list is not a function of the type alone |
