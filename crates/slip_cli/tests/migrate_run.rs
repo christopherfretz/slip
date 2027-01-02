@@ -3064,6 +3064,8 @@ mod dependent_callee;
 mod destructor_qualifier;
 #[path = "migrate_run/empty_parts.rs"]
 mod empty_parts;
+#[path = "migrate_run/equal_digest_rows.rs"]
+mod equal_digest_rows;
 #[path = "migrate_run/expansion_error_place.rs"]
 mod expansion_error_place;
 #[path = "migrate_run/friend_block_5751.rs"]
@@ -3191,3 +3193,9 @@ mod wp1122_untried_spelling;
 
 #[path = "migrate_run/wp1121_verify_estimate.rs"]
 mod wp1121_verify_estimate;
+
+#[path = "migrate_run/wp1123_macro_locals_go_with_their_users.rs"]
+mod wp1123_macro_locals_go_with_their_users;
+
+#[path = "migrate_run/wp1126_error_at_a_kept_name.rs"]
+mod wp1126_error_at_a_kept_name;

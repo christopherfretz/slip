@@ -148,9 +148,9 @@ fn relative_qualifier(
 }
 
 /// One reference to resolve: a written entry, or one specialisation's row of it.
-struct Use {
-    entry: WrittenRefId,
-    entity: DeclId,
+pub(super) struct Use {
+    pub entry: WrittenRefId,
+    pub entity: DeclId,
     found: Option<DeclId>,
     how: RefLookup,
     /// Kiln's using-directive path of the row (`spec/ast.md` §18.16.4; WP-245).
@@ -167,7 +167,7 @@ struct Use {
 /// an entity (not a built-in candidate) and each specialization's row, with its lookup
 /// kind (the default one when Kiln left it `None`), its using-directive path, and
 /// whether Kiln recorded a lookup-route set on the row.
-fn written_uses(ast: &Ast) -> impl Iterator<Item = Use> + '_ {
+pub(super) fn written_uses(ast: &Ast) -> impl Iterator<Item = Use> + '_ {
     let refs = &ast.written_refs;
     let entries = refs.iter().filter_map(move |(id, e)| {
         let entity = e.entity?;

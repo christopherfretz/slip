@@ -162,3 +162,28 @@ fn wp1068_the_place_is_that_of_the_longest_declaration() {
     let places = table.places(&BTreeSet::from([key(1), key(2)]));
     assert_eq!(places, BTreeMap::from([(key(1), (&b"/b.h"[..], 20))]));
 }
+
+/// A tie with one direction leads from the unit to what follows it, and on from there. The
+/// roots of two such units are not joined by it.
+#[test]
+fn wp1123_what_a_macro_writes_follows_its_user_and_not_the_other_way() {
+    let local = (StayReason::S7Primary, macro_locals::LOCAL);
+    let user = (StayReason::S7Primary, macro_locals::USER);
+    let stays = [stay(1, PIN), stay(2, local), stay(3, user), stay(4, TIE), stay(5, PIN)];
+    let mut out = plan(&stays, &[(3, 4)]);
+    let table = out.physical.as_mut().unwrap();
+    table.follow(key(1), key(2), macro_locals::LOCAL);
+    table.follow(key(5), key(2), macro_locals::LOCAL);
+    table.follow(key(2), key(3), macro_locals::USER);
+    assert_eq!(counted(&out), (vec![(1, 3), (5, 3)], 3));
+    let of = out.stay_roots().unwrap();
+    assert_eq!(of.followers, [2, 3, 4].map(key).into());
+    let held = |n, among: &[u8]| {
+        let among = among.iter().copied().map(key).collect();
+        out.physical.as_ref().unwrap().followers_of(&key(n), &among)
+    };
+    assert_eq!(held(1, &[2, 4, 9]), [2, 4].map(key).into());
+    assert_eq!(held(3, &[1, 2, 4]), [4].map(key).into());
+    let tied = out.physical.as_ref().unwrap().directly_tied(&key(1), &of.followers);
+    assert_eq!(tied, [(key(2), macro_locals::LOCAL)]);
+}

@@ -24,6 +24,8 @@ pub struct Physical {
     /// the same subjects. Used to join a primary to a body specialisation.
     pub root_names: BTreeSet<Range>,
     links: Links,
+    /// The ties with one direction (WP-1123): what stays for each unit, and by which tie.
+    follows: BTreeMap<Digest, BTreeMap<Digest, &'static str>>,
     edge_kinds: BTreeMap<(Digest, Digest), &'static str>,
     /// Owned declarations grouped by the physical root whose name (or
     /// leading cut) moves them. A refused opening remains in this inventory.
@@ -343,6 +345,11 @@ impl Physical {
     pub fn tie(&mut self, primary: Digest, dependent: Digest) {
         self.links.entry(primary).or_default().insert(dependent);
         self.links.entry(dependent).or_default().insert(primary);
+    }
+
+    /// Record that `key` stays because `by` does, which says nothing of `by`.
+    pub(super) fn follow(&mut self, by: Digest, key: Digest, tie: &'static str) {
+        self.follows.entry(by).or_default().insert(key, tie);
     }
 
     /// Whether a same-side constraint joins the two directly.
