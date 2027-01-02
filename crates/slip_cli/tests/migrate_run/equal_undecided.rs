@@ -480,7 +480,8 @@ fn wp794_a_part_of_the_database_publishes_nothing() {
             for (options, left) in [(&["--only=/m.cpp"][..], 1), (&[], 0)] {
                 let options = [&[mode], options].concat();
                 let (_, said, ran) = case.run_beside(&compiler, "c++23", &options, "\"-c\"", &[]);
-                let line = "not compared: 1 reader(s) that --only or --limit leaves out\n";
+                let line = "not compared: 1 reader(s) that --only or --limit leaves out; \
+                            a clash with what they declare is not seen\n";
                 assert_eq!(said.contains(line), left == 1, "{}: {said}", ran.at);
                 assert_eq!(rows(&ran.summary, "not_selected").len(), left, "{}", ran.at);
                 if left == 1 {

@@ -3196,3 +3196,9 @@ mod wp1123_macro_locals_go_with_their_users;
 
 #[path = "migrate_run/wp1126_error_at_a_kept_name.rs"]
 mod wp1126_error_at_a_kept_name;
+
+#[path = "migrate_run/wp1129_clash_with_a_unit_of_the_database.rs"]
+mod wp1129_clash_with_a_unit_of_the_database;
+
+#[path = "migrate_run/wp1134_step_for_the_mover.rs"]
+mod wp1134_step_for_the_mover;

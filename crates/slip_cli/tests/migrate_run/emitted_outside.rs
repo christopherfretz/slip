@@ -395,7 +395,8 @@ fn wp713_the_readers_that_only_leaves_out_are_named() {
         let left = program.run(&root, (mode, "c++20"), only, |_| {});
         assert_eq!(left.code, 0, "{}", left.said);
         assert_eq!(left.patch.contains("namespace acme"), count == 0, "{}", left.said);
-        let line = "not compared: 2 reader(s) that --only or --limit leaves out\n";
+        let line = "not compared: 2 reader(s) that --only or --limit leaves out; \
+                    a clash with what they declare is not seen\n";
         assert_eq!(left.said.contains(line), count == 2, "{}", left.said);
         let listed = match left.summary().get("not_selected") {
             Some(Value::Array(listed)) => listed.clone(),
