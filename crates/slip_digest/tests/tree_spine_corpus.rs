@@ -84,6 +84,7 @@ fn with_side_parsed<R>(
         defines: &defines,
         undefines: &[],
         subst_keys_off: false,
+        odr_uses: false,
     };
     let errors_ok = head.errors;
     let r = parse_with_tables(&snippet, &extra, |p| {

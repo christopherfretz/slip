@@ -18,6 +18,8 @@ use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite}
 use std::collections::VecDeque;
 use std::os::unix::ffi::OsStringExt as _;
 
+mod settled;
+
 const ENTITY: Digest = Digest([1; 32]);
 /// The one reader of `publication_tests::checked`.
 pub(super) const READER: Digest = Digest([1; 32]);
@@ -189,6 +191,8 @@ fn with_engine_and<R>(
         tried: conflicts::Tried::new(),
         turned: BTreeMap::new(),
         alone: BTreeMap::new(),
+        withheld: BTreeSet::new(),
+        ends_accepted: false,
     })
 }
 
@@ -196,6 +200,16 @@ fn with_engine_and<R>(
 fn with_unedited<R>(
     basis: &Basis<'_>,
     unit: Digest,
+    test: impl FnOnce(&mut Engine<'_, '_>, Prepared) -> R,
+) -> R {
+    let fold = fold_with_movers(&[unit]);
+    with_unedited_of(projection(), &Basis { fold: &fold, ..*basis }, test)
+}
+
+/// [`with_unedited`] with the places of `p`, for the plan of `basis`.
+pub(super) fn with_unedited_of<R>(
+    p: Projection,
+    basis: &Basis<'_>,
     test: impl FnOnce(&mut Engine<'_, '_>, Prepared) -> R,
 ) -> R {
     let rule = Rule {
@@ -229,14 +243,13 @@ fn with_unedited<R>(
         observers: 0,
         first: vec![],
     }];
-    let fold = fold_with_movers(&[unit]);
-    let basis = Basis { fold: &fold, ordinary: &ordinary, ..*basis };
+    let basis = Basis { ordinary: &ordinary, ..*basis };
     let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
         let kept = applied.iter().copied().collect();
         let declared = Declared::new(vec![rule.clone()], vec![], vec![], vec![]).unwrap();
         Ok(declared.with_kept(kept).unwrap().with_files(Some(files.clone())))
     };
-    with_engine_over(&basis, &[unit], projection(), &kept, |engine| {
+    with_engine_over(&basis, &basis.fold.mover_units, p, &kept, |engine| {
         let image = engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap();
         test(engine, image)
     })

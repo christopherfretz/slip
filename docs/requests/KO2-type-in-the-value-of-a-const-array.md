@@ -1,7 +1,10 @@
 # Kiln request KO2 — the type in the recorded value of a `const` array is that of the array the evaluator met first
 
 - Filed by: WP-1119
-- Read at Kiln `4e74e6cc8194` (Slip's pin)
+- Status: answered for the value of an array, by Kiln's WP-7012; stands for the type that a pointer designates ("The
+  answer")
+- Read at Kiln `4e74e6cc8194`; the answer at `af9825978045`, in Slip's pin since WP-1130 (the pin is `42ee45baba3e`
+  since WP-1144)
 - Kiln text: `ByteImage::ty` (`kiln_ast/src/consts/value.rs:592`): "The aggregate's canonical, cv-unqualified type", and
   above it that the form is canonical so "that equal values have equal images"; `spec/ast.md` §29.6, of `odr_uses`: the
   option turns a recording on.
@@ -53,8 +56,31 @@ the two parses equal. Is anything else that stays in the unit able to change by 
 
 Slip digests the value of a constant with its type. The judge parses a reader with `odr_uses`, for the directives that it
 proposes, and compares it with a map that was made without. A reader with both of the above is so without a verdict
-in every run (`gap_wp1119_const_array_type_by_order`). The outcome digest writes the same type (`kiln_sema/src/outcome/value.rs:120`).
+in every run until WP-1135. The outcome digest writes the same type (`kiln_sema/src/outcome/value.rs:120`).
 The edit of a migration can also exchange the two evaluations, and then a unit that did not change reads as changed. Both only refuse: no wrong
 acceptance is known.
 
+Since WP-1135 a run makes the map with `odr_uses` too, so Slip no longer compares across the option there.
+
 Slip has no workaround: it does not repair the type.
+
+## The answer
+
+The recorded type is as it was: `ByteImage::ty` is one of the array types that differ in the qualifiers of their elements, and which one can depend on
+the order. Kiln's `consts::record_type` gives the bounds and the innermost element without its top-level qualifiers, the same for all of them. Kiln's outcome
+digest writes that for the type of an aggregate value, and so does Slip's digest (WP-1130, `spec/landed/migrate/WP-1130.md` §1). The exchanged evaluations have a
+verdict (`wp1130_an_edit_that_exchanges_two_evaluations_has_a_verdict`).
+
+**What stands.** `Scalar::Pointer::designated` of a constant `void *` that points to an array has the same dependence, and both digests write it as it is
+recorded: it is part of the name of a template argument, and two template parameter objects can differ in nothing else. In
+
+```cpp
+struct S { int m[3]; };
+constexpr S s = {{1, 2, 3}};
+constexpr int a[3] = {1, 2, 3};
+constexpr const void *p = &a;
+```
+
+the value of `p` has `int[3]`, and with the second and third line exchanged `const int[3]`. An edit that exchanges them refuses a unit that did not change
+(`gap_wp1130_a_pointer_that_designates_an_array_is_by_order`). Expected: the type of the object that the pointer was made from, whatever was evaluated
+before.

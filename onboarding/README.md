@@ -1,6 +1,6 @@
 # Onboarding: procedures for trying Slip on a code base
 
-This branch is Slip's `main` of 2027-01-01 (every unit reviewed on its own) plus this folder.
+This branch is Slip's `main` of 2027-01-02 (every unit reviewed on its own) plus this folder.
 Start with [first-look.md](first-look.md) to build and try it. To run a migration, go on with
 [up-front.md](up-front.md).
 
@@ -46,6 +46,46 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.20, 2027-01-02.** Update as above (**the front end's revision changed**: do not skip the
+`git submodule update` line), rebuild, and use a new output directory with a new `--store` (a store of an
+older version is not read as equal). **No option is new, removed or renamed, and no default changed**: the
+commands and the steps file are those of v0.19.
+
+What a run does differently:
+
+- **A reader that had no verdict in every run.** Two parses of one translation unit could record the value of
+  a constant array with two types that differ only in `const` (`int[3]`, `const int[3]`), by the order in
+  which they evaluated. Such a reader ended as `gap unattributed (no_verdict)` however often it was judged
+  again. The value is now digested by its bounds and its element, and the parses that are compared have the
+  same options. Left, as a refusal and never as a wrong acceptance: a constant pointer that designates such
+  an array.
+- **An `asm` statement that the move only shifts** is no longer a difference (`digest_different`, `equal in
+  core but for position`). Left: an `asm` operand that is its own line number.
+- **A `using namespace` inside a namespace that moves, whose written name no longer finds its namespace from
+  the new place**, is written with the full name (`using namespace ::old::inner;`) in the first proposal.
+  Before, the image did not parse once, and the directive cost a judgment. Known limit: two readers of one
+  header beside a namespace of that name that the destination already has can still need a second judgment
+  (a list with `--judge-rounds 1`, published with 2).
+- **`waive-class name-text` counts for each reader.** The line was applied once, at the end, and only if the
+  lines of the steps file accepted every refused reader: with one other reader refused, each reader of the
+  class kept its item and the item offered the line that the file already had. Now a reader that the line
+  accepts is accepted when it is judged, in every judgment, and the list has only what is left.
+- **The open places are in the list.** Where each reader accepts what it reads and the image as a whole is
+  refused, the places that no reader's record answers are items now (`proof`, `slot`), one for each file
+  and answer, also beside other items: the number of places, the first lines, the names with their counts,
+  and the readers. The first line of `conflicts.txt` ends with their count, and `summary.json` has them
+  under `conflicts.open_places`. Such an item offers no step: it is a hand edit, and the smallest program
+  that shows it is what to send back. The one known cause, a place in an included list file that one
+  translation unit reads twice, is **still in this version**; its cure is in review and comes as the next
+  update.
+- **Every reader of an item is in the JSON.** `conflicts.json` and each `conflicts.judgment-<n>.json` have
+  `readers.all_readers`, sorted, beside the count and the first names. The text of a list is unchanged. The
+  items of open places do not have the key yet.
+- **A step for a mover that only the notes of an error name.** Where the move makes a call ambiguous or
+  lets it find another function, and the name of the call has no other spelling, the item now offers
+  `stay` for each moving declaration that a note of the error is at (marked `workaround`, after the item's
+  other steps). Before, such an item could be without any step.
+
 **Two parts for v0.19, added 2027-01-01 (late): "Declare what you link" and "The symbol after-check" in
 [up-front.md](up-front.md)**, with the scripts `added-units.py` and `same-names.py`. No source of the tool
 changed: `git pull --ff-only` for the files, and **do not rebuild** a build of v0.19. They are for a move into a
@@ -53,10 +93,8 @@ namespace that libraries you link already use: a library whose headers no unit o
 invisible to a run, and a moved entity can then get the name of one of its entities without any diagnostic.
 The first part shows the run those headers (as units that nothing compiles and nothing moves), so that such a
 name is listed with a `rename` step. The second is a check of the built objects after every published result.
-`same-names.py` was tried on real objects. The four commands of the first part were tried with another
-compiler in the place of `slip`; the run of them with `slip` is being made, and a correction, if one is
-needed, comes as a commit on top: if a command of that part does not do what its sentence says, report the
-command and what it printed.
+`same-names.py` was tried on real objects. The four commands of the first part were run with `slip` as they are
+written, with the tool of v0.20: each does what its sentence says.
 
 **v0.19, 2027-01-01.** Update as above (the front end's revision is that of v0.18, so the
 `git submodule update` line changes nothing), rebuild, and use a new output directory with a new `--store`.
@@ -102,10 +140,10 @@ Two things to know when you read a list of this version:
 
 - **A wall of record rows, or a list whose head says that each reader accepts what it reads and the image
   as a whole is refused.** That is most likely ONE known gap: a place in an included list file (a `.def` or
-  `.inc` section) that one translation unit reads twice, through two headers or two macros. The places are
-  not in the list: they are in `summary.json`, `unpublished.slots`. Send back the line `why the search
-  stopped: …` of the list's head and the count of `unpublished.slots`, and by count the files that they
-  are in. A hand edit that gives each reading a section of its own cures it; the tool's own cure is under
+  `.inc` section) that one translation unit reads twice, through two headers or two macros. From v0.20 the
+  places are items of the list (above); in v0.19 they are only in `summary.json`, `unpublished.slots`. Send
+  back the line `why the search stopped: …` of the list's head and the count of the places, and by count
+  the files that they are in. A hand edit that gives each reading a section of its own cures it; the tool's own cure is under
   way.
 - **Keep only the stays that are truly yours.** A `stay` line taken from an older list to get past a gap
   holds its entity back, and everything tied to it (`stay_spreads`). Start this version's run with the

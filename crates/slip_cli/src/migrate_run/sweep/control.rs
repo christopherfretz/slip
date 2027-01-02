@@ -60,6 +60,10 @@ struct Engine<'a, 'b> {
     /// Those of them that write the new name of a pair alone ([`Engine::new_alone`]), with a reader
     /// that asks for it.
     alone: BTreeMap<Delta, Option<Digest>>,
+    /// The places that step for nobody now: the digest settles what they find (WP-1128).
+    withheld: BTreeSet<Site>,
+    /// The search ended on an image that its end accepts ([`Engine::next_or_end`]).
+    ends_accepted: bool,
     /// Every file that some image changed.
     written: BTreeSet<Vec<u8>>,
     inputs: BTreeMap<Digest, Rc<BTreeSet<Vec<u8>>>>,
@@ -152,7 +156,7 @@ impl protocol::Driver for Engine<'_, '_> {
     fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
         #[cfg(test)]
         self.audit(c)?;
-        self.next_units(&c.judgment.evidence, ledger)
+        self.next_or_end(c, ledger)
     }
 
     fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
@@ -198,11 +202,31 @@ impl Engine<'_, '_> {
             return Ok(());
         }
         let since = Instant::now();
-        let (m, id) = (&answer.evidence, Digest(image.id.overlay));
+        let (id, images) = (Digest(image.id.overlay), &self.driver.images);
+        let equal_by = |reader| images.found_equal(id, reader);
         let refused = answer.readers.iter().filter(|(_, reader)| !reader.accepted);
-        let refused: BTreeSet<_> = refused.map(|(&id, _)| Digest(id)).collect();
-        let (basis, images) = (self.basis, &self.driver.images);
-        let mut judged = conflicts::Judged {
+        let refused = refused.map(|(&id, _)| Digest(id)).collect();
+        let mut judged = self.judged(image, &answer.evidence, refused, (untried, &equal_by));
+        let in_core = if judged.digest_judges { judged.in_core()? } else { Vec::new() };
+        judged.for_texts = &in_core;
+        let (path, items) = past::write_judgment(dir, number, self.trial, judged.by_itself()?)?;
+        slip_exec::progress::note(|| {
+            let (s, path) = (since.elapsed().as_secs_f64(), path.display());
+            format!("list of judgment {number}: {items} items, {s:.1} s, {path}")
+        });
+        Ok(())
+    }
+
+    /// What is asked of a judged image that the search can still go on from.
+    fn judged<'s>(
+        &'s self,
+        image: &'s Prepared,
+        m: &'s Measured,
+        refused: BTreeSet<Digest>,
+        (untried, equal_by): (&'s late::Untried, &'s dyn Fn(Digest) -> Option<&'static str>),
+    ) -> conflicts::Judged<'s> {
+        let (basis, images, id) = (self.basis, &self.driver.images, Digest(image.id.overlay));
+        conflicts::Judged {
             m,
             tried: &self.tried,
             untried,
@@ -214,23 +238,26 @@ impl Engine<'_, '_> {
             plan: basis.fold,
             owned: self.owned,
             decided: images.decided(Some(id), basis.selected.len()),
-            equal_by: &|reader| images.found_equal(id, reader),
+            equal_by,
             table: self.context.table,
             p: self.p,
             basis,
             root: conflicts::Root::of(basis.args),
             for_texts: &[],
             digest_judges: images.digest_judges(id),
+            line: self.driver.name_text.as_ref(),
             spaces: OnceCell::new(),
-        };
-        let in_core = if images.digest_judges(id) { judged.in_core(None)? } else { Vec::new() };
-        judged.for_texts = &in_core;
-        let (path, items) = past::write_judgment(dir, number, self.trial, judged.by_itself()?)?;
-        slip_exec::progress::note(|| {
-            let (s, path) = (since.elapsed().as_secs_f64(), path.display());
-            format!("list of judgment {number}: {items} items, {s:.1} s, {path}")
-        });
-        Ok(())
+        }
+    }
+
+    /// Whether the end of the search would accept this image as it is, without a `waive` line
+    /// of the steps file. Nothing is accepted here.
+    fn end_accepts(&self, c: &Control) -> Result<bool> {
+        let refused = c.rejected().into_iter().map(Digest);
+        let refused = refused.chain(self.outside.iter().copied()).collect();
+        let untried = late::Untried::default();
+        let m = &c.judgment.evidence;
+        self.judged(&c.image, m, refused, (&untried, &|_| None)).end_accepts()
     }
 
     /// Takes note of the image that the projection has now, with these units, if one can hold it.
@@ -331,6 +358,8 @@ pub(super) fn run(
         owned: &owned,
         steps: BTreeMap::new(),
         alone: BTreeMap::new(),
+        withheld: BTreeSet::new(),
+        ends_accepted: false,
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),
@@ -366,6 +395,7 @@ pub(super) fn run(
         mut tried,
         turned,
         front_end,
+        ends_accepted,
         ..
     } = engine;
     let worse =
@@ -376,7 +406,11 @@ pub(super) fn run(
     if let Ok(result) = &searched {
         conflicts::lost(&mut tried, &turned, &steps, &result.generations);
         p.read_holds(basis.round, result, &movers);
-        if let Some(round) = p.back_out(result, &movers, context.table, basis, driver, judges)? {
+        // Nothing has to stay for an image that is accepted below (WP-1128).
+        if !ends_accepted
+            && let Some(round) =
+                p.back_out(result, &movers, context.table, basis, driver, judges)?
+        {
             let pins = Pins::Exactly(p.trace.run.pins());
             return Ok(p.plan_again((basis.round, basis_id, round), counts, judges, pins));
         }
@@ -409,6 +443,7 @@ pub(super) fn run(
                 accepted: false,
                 for_texts: &[],
                 digest_judges: false,
+                line: driver.name_text.as_ref(),
                 spaces: OnceCell::new(),
             };
             let list = judged.unjudged()?;
@@ -474,21 +509,17 @@ pub(super) fn run(
                         accepted,
                         for_texts: &[],
                         digest_judges: driver.images.digest_judges(Digest(c.id.overlay)),
+                        line: driver.name_text.as_ref(),
                         spaces: OnceCell::new(),
                     };
-                    // No plan that looks past a collision is published, so no line is of it.
-                    let lines = if looks_past {
-                        (&[][..], None)
-                    } else {
-                        (&driver.waivers[..], driver.name_text.as_ref())
-                    };
+                    // No plan that looks past a collision is published, so no item is of it.
+                    let waivers = if looks_past { &[][..] } else { &driver.waivers[..] };
                     // The report counts each reader by itself, also where no line is asked.
                     let image = Digest(c.id.overlay);
-                    let line = driver.name_text.as_ref();
                     let by_digest = driver.images.digest_judges(image);
-                    let in_core = if by_digest { judged.in_core(line)? } else { Vec::new() };
+                    let in_core = if by_digest { judged.in_core()? } else { Vec::new() };
                     judged.for_texts = &in_core;
-                    let applied = judged.apply(lines, result.stop)?;
+                    let applied = judged.apply(waivers, result.stop)?;
                     let got_worse = worse.as_ref().map(|round| judged.got_worse(round));
                     if let conflicts::Applied::Refused(list, ..)
                     | conflicts::Applied::Wrong(list, ..) = &applied
@@ -508,13 +539,11 @@ pub(super) fn run(
                             driver.accept_over(image, over, &mut m.verdict.over);
                             driver.waive(image, waived);
                         }
-                        conflicts::Applied::Refused(mut list, over, by_rule) => {
+                        conflicts::Applied::Refused(mut list, over, by_texts) => {
                             // They hold nothing back.
                             let mut held = rejected.clone();
-                            let texts = by_rule.readers();
-                            // One of the line is told, and its item still stands in the list.
-                            let equal = |id| over.is(id) && !over.for_texts.contains(&id);
-                            let accepted = |id| equal(id) || texts.contains(&id);
+                            let texts = by_texts.readers();
+                            let accepted = |id| over.is(id) || texts.contains(&id);
                             held.retain(|id| !accepted(Digest(*id)));
                             let end = (result.stop, result.forward_stop);
                             let mut why = m.why_stopped(end, &held, left);
@@ -526,10 +555,8 @@ pub(super) fn run(
                                 fields.extend(why);
                             }
                             let why = m.unpublished(&held, basis.tracks, &p);
-                            let told = over.for_texts.clone();
                             driver.images.overrule(image, over, &mut m.verdict.over);
-                            driver.images.note_texts(image, told.into_iter());
-                            driver.note_waived(image, by_rule);
+                            driver.note_waived(image, by_texts);
                             unpublished = Some((why, list));
                         }
                         conflicts::Applied::Wrong(mut list, why, refused) => {

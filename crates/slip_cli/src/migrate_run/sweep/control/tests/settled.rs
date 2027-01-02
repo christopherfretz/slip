@@ -1,0 +1,135 @@
+//! WP-1147: what `spec/landed/migrate/WP-1128.md` section 1, "With judgments left", says of a
+//! settled place. The answers are made, since most of it changes the end of no known program.
+//! Each test names the change of the code that it is there for.
+use super::*;
+use slip_model::migrate::WaiverStep;
+use slip_reduce::fold::SplitMacroLocals;
+
+/// What a run has beside its image.
+#[derive(Clone, Copy, Debug)]
+enum Run {
+    Plain,
+    /// Its steps file has a line `waive`.
+    Waives,
+    /// A call of a read-only macro has users on both sides (WP-1123).
+    Split,
+    /// It looks past a collision (WP-950).
+    LooksPast,
+}
+
+/// The places that step after an image with three kept names. The one at 10 is settled for the
+/// one reader and has its first text. Those at 30, of the same name, and at 50 have a late
+/// spelling. The reader refuses the image at 10 and at 50, and the end does not accept the
+/// reader. The late spellings have had their half of the judgments, so each name that is refused
+/// takes its text back, at all of its places.
+fn steps_after(run: Run) -> Vec<Site> {
+    let mut p = kept_names();
+    for lo in [30, 50] {
+        assert!(p.ladders.retry(&at(lo), &write(b"a::f")));
+    }
+    if let Run::LooksPast = run {
+        p.trace.past.plans = 1;
+    }
+    let mut m = measured(&p, &[at(10), at(50)], &[at(10), at(50)]);
+    m.but_for = Some(BTreeSet::from([READER]));
+    m.settled.insert(at(10), BTreeSet::from([READER]));
+    assert!(m.only_settled());
+    let mut fold = fold_with_movers(&[UNIT]);
+    if let Run::Split = run {
+        let at = (b"/src/n.cpp".to_vec(), 0);
+        let [locals, staying, kept] = [3, 4, 5].map(|n| BTreeSet::from([Digest([n; 32])]));
+        fold.split_macro_locals.push(SplitMacroLocals { at, locals, staying, kept });
+    }
+    with_basis("wp1147-settled", |basis| {
+        with_unedited_of(p, &Basis { fold: &fold, ..*basis }, |engine, image| {
+            for (lo, text) in [(10, b"f"), (30, b"f"), (50, b"g")] {
+                engine.late.groups.insert(at(lo), Some((text.to_vec(), ENTITY)));
+            }
+            engine.judges = engine.basis.args.judge_rounds;
+            if let Run::Waives = run {
+                let [id, evidence] = ["0123456789abcdef"; 2].map(str::to_owned);
+                let line = WaiverStep { line: 1, differs: false, id, evidence, reason: "x".into() };
+                engine.driver.waivers.push(line);
+            }
+            let readers = BTreeMap::from([(READER.0, protocol::Reader::default())]);
+            let judgment = Rc::new(protocol::Judgment { evidence: m, readers });
+            let c = Control { id: image.id, image, judgment, accepted: BTreeSet::new() };
+            assert!(!engine.end_accepts(&c).unwrap(), "{run:?}");
+            let units = engine.next_or_end(&c, &protocol::Ledger::default()).unwrap();
+            assert!(!engine.ends_accepted, "{run:?}");
+            let deltas = units.iter().flat_map(|unit| &unit.deltas);
+            let places: BTreeSet<_> = deltas.map(|delta| engine.steps[delta].0.clone()).collect();
+            places.into_iter().collect()
+        })
+    })
+}
+
+/// A settled place is held back also where its own readers alone refuse the image, if the end
+/// does not accept one of them for what it has elsewhere: `settled` is of a place, and
+/// `only_settled` asks of readers.
+///
+/// Mutant: `!(accepts && m.only_settled())` as `!m.only_settled()` in `next_or_end`.
+#[test]
+fn wp1147_a_settled_place_is_held_back_where_its_reader_refuses_at_another() {
+    assert_eq!(steps_after(Run::Plain), [at(50)]);
+}
+
+/// A run with a waiver line holds no place back.
+///
+/// Mutants: `plain &&` dropped, and `may_end = true`, in `next_or_end`.
+#[test]
+fn wp1147_a_run_with_a_waiver_line_holds_no_place_back() {
+    assert_eq!(steps_after(Run::Waives), [at(30), at(50)]);
+}
+
+/// Nor does a plan whose image could not be published.
+///
+/// Mutants: `can_publish` dropped, and `may_end = true`, in `next_or_end`.
+#[test]
+fn wp1147_a_plan_that_cannot_be_published_holds_no_place_back() {
+    for run in [Run::Split, Run::LooksPast] {
+        assert_eq!(steps_after(run), [at(30), at(50)], "{run:?}");
+    }
+}
+
+/// A judgment refuses a name at 50 while a late spelling of it stands at 30, so the name steps
+/// at all of its places. The one at 10 is settled and keeps its text.
+///
+/// Mutant: `holding.extend(withheld)` removed in `Engine::holding` (`late.rs`).
+#[test]
+fn wp1147_a_settled_place_takes_no_late_spelling_with_its_name() {
+    let mut p = kept_names();
+    assert!(p.ladders.retry(&at(30), &write(b"a::f")));
+    let m = measured(&p, &[at(50)], &[]);
+    with_groups(p, |engine| {
+        let file = |lo| (at(lo), (b"/src/n.cpp".to_vec(), ENTITY));
+        engine.late.names = Some([10, 30, 50].map(file).into());
+        engine.late.groups.insert(at(50), engine.late.groups[&at(10)].clone());
+        let first = |places: &[u64]| -> Vec<_> {
+            places.iter().map(|&lo| (at(lo), write(b"a::f"))).collect()
+        };
+        assert_eq!(chosen(engine, &m), [first(&[10, 50])]);
+        engine.withheld.insert(at(10));
+        assert_eq!(chosen(engine, &m), [first(&[50])]);
+    });
+}
+
+/// The name of a using-directive in a block has an answer as any other name (WP-1076), so the
+/// digest can settle it. It is not written as the new name of its pair alone then.
+///
+/// Mutant: the filter by `withheld` removed in `new_alone`.
+#[test]
+fn wp1147_a_settled_directive_in_a_block_does_not_step_to_its_new_name_alone() {
+    let ledger = protocol::Ledger::default();
+    let mut table = one_directive();
+    let Site::Range(name) = at(16) else { unreachable!() };
+    table.in_block.insert(name, true);
+    // The gate settles no directive that this says yes to.
+    assert!(!directive(&table, &at(16)));
+    let m = measured(&pair(), &[], &[at(16)]);
+    with_table(&table, pair(), |engine| {
+        assert_eq!(engine.new_alone(&m, &ledger).len(), 1);
+        engine.withheld.insert(at(16));
+        assert!(engine.new_alone(&m, &ledger).is_empty());
+    });
+}

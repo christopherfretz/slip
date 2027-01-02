@@ -3711,7 +3711,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  34; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  36; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -4296,6 +4296,15 @@ WP-1078 moves `scheme` to **34** (the numbers between are left to changes made b
 it). No stream, key or table row changes. The written range of a token directly after a
 line splice starts at the token and not at the splice, so the places in an older store
 are not those of this one.
+
+WP-1130 moves `scheme` to **35**. The value of an array has its type in another form
+(`digest-kinds.md` §1.7, `array_value`), so its unit and every unit that writes it has
+another digest than in an older store.
+
+WP-1144 moves `scheme` to **36**. No strict stream, key or table row changes. The front
+end's outcome digest no longer writes where an `asm` statement is
+(`spec/landed/migrate/WP-984.md` §1), so what an older store says of a function with such a
+statement does not compare with an answer of this one.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

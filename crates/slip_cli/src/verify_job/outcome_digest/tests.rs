@@ -5,6 +5,7 @@ use slip_exec::worker::Task;
 use slip_model::declared::Declared;
 use slip_model::formats::content_id;
 use slip_model::hash::content_digest;
+use slip_model::keys::{KeyKind, Name, Parent, Rule};
 use slip_model::outcome_digest::UnitVerdict;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin};
 
@@ -102,7 +103,7 @@ impl Mapped {
 
     /// The same, with whether a place is told from a spelled text.
     fn told(&self, status: Status) -> (OutcomeDigest, bool) {
-        let sides = Sides::asked(&self.params).unwrap();
+        let sides = Sides::asked(&self.params, false).unwrap();
         let mut options = ParseOptions::default();
         Sides::recording(Some(&sides), &mut options);
         let take = |unit: &Unit<'_>, _: &dyn Fn(&[u8]) -> Vec<u8>| {
@@ -113,6 +114,43 @@ impl Mapped {
         let mut shard = self.map.clone();
         shard.outcome.status = status;
         sides.record(&self.store, &self.job, &shard).unwrap()
+    }
+}
+
+/// `spec/landed/migrate/WP-1135.md` §1. R2 compares the digests of the map with those of
+/// the judge's parse of the source, so what has the front end evaluate more is the same in
+/// both. What they still record differently is listed here and nowhere else.
+#[test]
+fn wp1135_the_map_is_parsed_as_the_judge_parses() {
+    let mut mapped = Mapped::new("wp1135-options");
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"new".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"old".to_vec()),
+    };
+    let moves = Declared::new(vec![rule], vec![], vec![], vec![]).unwrap();
+    for (declared, moved) in [(Declared::none(), false), (moves, true)] {
+        mapped.params.declared = declared;
+        let map = crate::worker::map_parse_options(true, false, false, false, false, true);
+        let sides = Sides::asked(&mapped.params, true).unwrap();
+        let judge = source_options(Some(&sides), &mapped.params.declared, &[], true).unwrap();
+        assert_eq!((map.odr_uses, judge.odr_uses), (true, true));
+        let mut listed = map;
+        // Tables that the parser fills beside the tree, and nothing is evaluated for them.
+        // The directives of a ladder and the pragmas of the outcome digest are read from
+        // the first, and `__LINE__` is told from `#` with the second. The map has neither.
+        listed.decl_extents_only = true;
+        listed.builtin_literals = true;
+        // The preprocessor's own record. What the rule relaxes is found with it.
+        listed.pp_record = moved;
+        assert_eq!(listed, judge);
+        // `slip verify` has no ladders, and its map has no option either.
+        let plain = crate::worker::map_parse_options(true, false, false, false, false, false);
+        let verify = source_options(None, &mapped.params.declared, &[], false).unwrap();
+        assert_eq!((plain.odr_uses, verify.odr_uses), (false, false));
     }
 }
 

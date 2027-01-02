@@ -232,36 +232,97 @@ const KO2: &str = "struct S { int m[3]; };\n\
     template <class T> int f(T, S *s) { const int &n = s->m[1]; return n; }\n\
     constexpr int a[3] = {1, 2, 3};\n";
 
-/// Today's behaviour. The judge's parse evaluates `n` and so meets `int[3]` before `a`, and the
-/// map's does not. The front end names the type in the value of `a` after the first. Each
-/// attempt has the same odd value, so judging again does not help. With KO2 answered the reader
-/// is accepted, and this test turns into that.
+/// `spec/landed/migrate/WP-1135.md` §1. The judge's parse evaluates `n` and so meets `int[3]`
+/// before `a`. The front end names the type in the value of `a` after the first, so the map
+/// has the judge's digests only if its parse evaluates `n` too.
 #[test]
-fn gap_wp1119_const_array_type_by_order() {
+fn wp1135_a_reader_whose_const_array_the_judge_evaluates_second_has_a_verdict() {
     let reader = [KO2, C].concat();
-    let ran = run("ko2", &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
-    assert_eq!(ran.code, 1, "{}", ran.said);
-    assert!(!ran.root.join("final.patch").exists(), "{}", ran.said);
-    let judged = judgments(&ran);
-    assert_eq!(counted(&ran), Some([1, 2 * judged, 1]));
-    let line =
-        |k| format!("c.cpp, its pre-image digests were not the map's (derived c.cpp; attempt {k})");
-    let lines: Vec<_> = (0..judged).flat_map(|_| (1..=2).map(line)).collect();
-    assert_eq!(again(&ran), lines);
-    let files = evidence(&ran);
-    assert_eq!(files.len() as u64, 3 * judged);
-    for text in files.values() {
-        // Also in the second judgment: no attempt reads what R2 refused in the first.
-        assert!(text.starts_with("the parse is of this job\n"), "{text}");
-        assert_eq!(text.matches("\ngroup ").count(), 1, "{text}");
-        assert!(text.contains("a second walk of this parse gives the same"), "{text}");
-        assert!(text.contains(" a::<value>\n"), "{text}");
+    // The same reader without the template has no reference to evaluate.
+    let plain = reader.replace(KO2.lines().nth(1).unwrap(), "");
+    for (tag, reader) in [("ko2", reader), ("ko2-plain", plain)] {
+        let ran = run(tag, &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+        ran.published("c++17");
+        assert_eq!((counted(&ran), again(&ran).len(), evidence(&ran).len()), (None, 0, 0));
     }
+}
 
-    // The same reader without the template, whose reference the judge's option evaluates.
-    let template = KO2.lines().nth(1).unwrap();
-    let reader = reader.replace(template, "");
-    let ran = run("ko2-plain", &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+/// The whole program of the request, in the namespace that moves.
+#[test]
+fn wp1135_the_same_declarations_move() {
+    let program = [
+        "namespace legacy {\n",
+        KO2,
+        "int g(int i) { return a[i]; }\n}\nint c(){return legacy::g(1);}\n",
+    ]
+    .concat();
+    let ran = run("ko2-moves", &[("b.cpp", B), ("c.cpp", &program)], None, &[]);
     ran.published("c++17");
     assert_eq!(counted(&ran), None);
+}
+
+/// A reader whose edit changes which array is evaluated first. With `X` in `acme` the call
+/// finds the template there too, whose default argument has the value `value`. If that
+/// evaluates an `S`, the image meets `int[3]` before `a`, and the source `const int[3]`.
+fn exchange(value: &str, more: &str) -> String {
+    format!(
+        "struct S {{ int m[3]; }};\n\
+         namespace acme {{ template <class T, int N = {value}> int pick(T, long) {{ return N; }} }}\n\
+         namespace legacy {{ struct X {{}}; inline int pick(X, int) {{ return 1; }} }}\n\
+         int u() {{ return pick(legacy::X{{}}, 0); }}\n\
+         constexpr int a[3] = {{1, 2, 3}};\n\
+         int c() {{ return u() * a[1]; }}\n{more}"
+    )
+}
+
+const NO_ARRAY: &str = "sizeof(T)";
+const AN_ARRAY: &str = "S{{sizeof(T) == 1, 2, 3}}.m[1]";
+
+/// `spec/landed/migrate/WP-1130.md` §1. Nothing of `a` changed, and its value has no type that
+/// says what was evaluated before it. Before, the reader was refused for it.
+#[test]
+fn wp1130_an_edit_that_exchanges_two_evaluations_has_a_verdict() {
+    for (tag, value) in [("no-exchange", NO_ARRAY), ("exchange", AN_ARRAY)] {
+        let ran = run(tag, &[("b.cpp", B), ("c.cpp", &exchange(value, ""))], None, &[]);
+        ran.published("c++17");
+        assert_eq!(counted(&ran), None);
+    }
+}
+
+/// The same where Slip's own records judge and not the front end's outcome digest: the
+/// digest of the value of `a` is of `spec/digest-kinds.md` §1.7, `array_value`.
+#[test]
+fn wp1130_the_records_accept_an_edit_that_exchanges_two_evaluations() {
+    for (tag, value) in [("no-exchange", NO_ARRAY), ("exchange", AN_ARRAY)] {
+        let root = test_root(&format!("wp1130-records-{tag}"));
+        let main = [AMBIGUOUS, CALL, MAIN].concat();
+        let files: Files<'_> = &[("b.cpp", B), ("c.cpp", &exchange(value, ""))];
+        let options: &[&str] = &["--judged-control", "--records-only"];
+        let (code, said, summary) =
+            run_to_end(&root, "3", &main, "", files, (options, "c++17"), |_| {});
+        Ran { root, code, said, summary }.published("c++17");
+    }
+}
+
+/// The limit of `spec/landed/migrate/WP-1130.md` §2. The value of `p` has the type of the array
+/// it designates, as the front end recorded it, and that is still the type evaluated first. So
+/// the reader is refused although nothing of `p` changed. The cure is the front end's.
+#[test]
+fn gap_wp1130_a_pointer_that_designates_an_array_is_by_order() {
+    let more = "constexpr const void *p = &a;\nconst void *q() { return p; }\n";
+    let run = |tag, value| run(tag, &[("b.cpp", B), ("c.cpp", &exchange(value, more))], None, &[]);
+    run("designated-no-exchange", NO_ARRAY).published("c++17");
+
+    let ran = run("designated", AN_ARRAY);
+    assert_eq!(ran.code, 1, "{}", ran.said);
+    assert!(!ran.root.join("final.patch").exists(), "{}", ran.said);
+    // It has a verdict: both sides of the source are parsed alike.
+    assert_eq!(counted(&ran), None);
+    let list = ran.list();
+    let counts = get_field(&list, "readers").unwrap();
+    let counts = ["refused", "no_verdict"].map(|name| get_u64(counts, name));
+    assert_eq!(counts, [Some(1), Some(0)], "{list:?}");
+    let [item] = items(&list) else { panic!("{list:?}") };
+    let said = get_str(item, "message").unwrap();
+    assert!(said.ends_with("1 live row(s) are not equal, first variable `p` different"), "{said}");
 }

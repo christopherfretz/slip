@@ -49,7 +49,7 @@ use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::consts::{
     ByteImage, ByteRange, ConstValue, FloatKind, MemberKind, NullKind, PtrBase, Reloc, Scalar,
-    UnionMember,
+    UnionMember, record_type,
 };
 use slip_kiln::kiln::ast::decl::{DeclKind, LetData};
 use slip_kiln::kiln::ast::expr::{ExprKind, PredefinedKind};
@@ -65,7 +65,7 @@ use crate::refs::REF_NONE;
 use crate::stream::{Hashed, Stream};
 use crate::tables::{
     Decision, Row, float_kind, member_kind, null_kind, ptr_base, reflectee, string_encoding,
-    value_kind,
+    value_kind, walk_row,
 };
 use crate::walk::{TOO_DEEP, Walk};
 
@@ -236,6 +236,10 @@ fn write_scalar(w: &mut Walk<'_>, s: &mut Stream, x: Scalar<'_>, cx: &mut Ctx) {
             w.write_type(s, ty);
             let named = write_base(w, s, base, cx);
             s.uv(offset);
+            // The designated type is written as the front end recorded it. That of an
+            // array can depend on what was evaluated first, but it also tells two template
+            // parameter objects apart, so it has not the form of `write_image_type`
+            // (spec/landed/migrate/WP-1130.md §2).
             // `void *` into a name-derived string designates its array:
             // the bound is the name's, as the base's bytes are (digest §9).
             match designated
@@ -1473,11 +1477,27 @@ fn write_addr_label(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, row: &'static s
     }
 }
 
+/// The type of an image (`ByteImage::ty`). The front end records for an array the one of the
+/// types with its bounds and element that was evaluated first, so an array is written by what
+/// `record_type` answers, which does not depend on that (spec/landed/migrate/WP-1130.md §1).
+fn write_image_type(w: &mut Walk<'_>, s: &mut Stream, ty: QualType) {
+    let record = record_type(&w.ast.types, ty);
+    if record.bounds.is_empty() {
+        w.write_type(s, ty);
+        return;
+    }
+    s.uv(u64::from(walk_row::ARRAY_VALUE)).count(record.bounds.len());
+    for bound in record.bounds {
+        s.uv(bound);
+    }
+    w.write_type(s, record.elem);
+}
+
 /// `record ByteImage`, after the `Aggregate` tag (digest §7 last rule).
 fn write_image(w: &mut Walk<'_>, s: &mut Stream, img: ByteImage<'_>, cx: &mut Ctx) {
     let ByteImage { ty, bytes, relocs, padding, unions } = img;
     variant(s, value_kind::AGGREGATE, "ValueKind/Aggregate");
-    w.write_type(s, ty);
+    write_image_type(w, s, ty);
     // `bytes`: as stored; Kiln zeroes padding and relocated bytes (the
     // module documentation says where).
     if spend(s, cx, bytes.len() as u64) {
@@ -1512,13 +1532,15 @@ mod tests {
     use std::sync::Arc;
 
     use slip_kiln::kiln::ast::consts::{
-        ConstValue, FloatKind, IntBits, MemberKind, NullKind, PtrBase, Scalar, UnionPath,
+        ByteImage, ConstValue, FloatKind, IntBits, MemberKind, NullKind, PtrBase, Scalar, UnionPath,
     };
-    use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, DeclMisc, NewDecl, Payload};
+    use slip_kiln::kiln::ast::decl::{
+        DeclFlags, DeclKind, DeclMisc, NewDecl, Payload, VarEvalState,
+    };
     use slip_kiln::kiln::ast::names::DeclName;
     use slip_kiln::kiln::ast::reflected_entity::ReflectedEntity;
     use slip_kiln::kiln::ast::strings::StringEncoding;
-    use slip_kiln::kiln::ast::types::TypeContext;
+    use slip_kiln::kiln::ast::types::{PrintOptions, Quals, TypeContext, print_type};
     use slip_kiln::kiln::ast::{Ast, ConstValueId, DeclId, QualType};
     use slip_kiln::kiln::source::Loc;
     use slip_kiln::kiln::source::SourceManager;
@@ -1531,20 +1553,30 @@ mod tests {
     use crate::refs::REF_LOCAL;
     use crate::stream::Stream;
     use crate::tables::{
-        float_kind, member_kind, null_kind, ptr_base, string_encoding, value_kind,
+        float_kind, member_kind, null_kind, ptr_base, string_encoding, value_kind, walk_row,
     };
     use crate::walk::{DEPTH_LIMIT, TOO_DEEP, Walk};
     use crate::{Cause, Input};
 
     /// Runs `f` on a walk over the snippet `src` in language mode `std`.
     fn with_walk<R>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> R) -> R {
+        with_walk_of(src, std, false, f)
+    }
+
+    /// [`with_walk`] over a parse with or without the option `odr_uses`.
+    fn with_walk_of<R>(
+        src: &str,
+        std: &str,
+        odr_uses: bool,
+        f: impl FnOnce(&mut Walk<'_>) -> R,
+    ) -> R {
         let files = [("main.cpp", src)];
         let snippet =
             slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
         let rules = RuleTable::empty();
         slip_kiln::snippet::parse_with_tables(
             &snippet,
-            &slip_kiln::snippet::Extra::default(),
+            &slip_kiln::snippet::Extra { odr_uses, ..Default::default() },
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
@@ -1926,6 +1958,175 @@ mod tests {
             assert_eq!(img.padding.len(), 2, "after `c`, and the bytes `d` leaves");
             assert_eq!(written(w, v).as_bytes(), want.as_bytes());
         });
+    }
+
+    /// The value the variable `name` was evaluated to.
+    fn value_of(w: &Walk<'_>, name: &str) -> ConstValueId {
+        let ast = w.ast;
+        let named = |&d: &DeclId| {
+            let ident = ast.decls.get(d).name().as_ident();
+            ast.decls.var(d).is_some() && ident.is_some_and(|s| ast.symbols().as_str(s) == name)
+        };
+        let d = ast.decls.ids().find(named).expect("the variable");
+        let VarEvalState::Value(v) = ast.decls.var(d).expect("a variable").eval.state() else {
+            panic!("`{name}` has no constant value")
+        };
+        v
+    }
+
+    /// The digest of what [`value`] writes for the variable `name`.
+    fn digest_of(w: &mut Walk<'_>, name: &str) -> Digest {
+        let v = value_of(w, name);
+        written(w, v).finish(VALUE_TAG).digest
+    }
+
+    /// The type in the value of the variable `name`, as the front end recorded it: that of its
+    /// image, or the one its pointer designates.
+    fn recorded(w: &Walk<'_>, name: &str) -> String {
+        let ty = match w.ast.consts.get(value_of(w, name)) {
+            ConstValue::Aggregate(img) => img.ty,
+            ConstValue::Scalar(Scalar::Pointer { designated: Some(ty), .. }) => ty,
+            ConstValue::Scalar(x) => panic!("`{name}`: {x:?}"),
+        };
+        print_type(&w.ast.types, w.ast, ty, PrintOptions::CANONICAL)
+    }
+
+    // spec/landed/migrate/WP-1130.md §1: only the value of an array has another form than
+    // before. These digests are those of scheme 34.
+    #[test]
+    fn wp1130_every_other_value_is_digested_as_before() {
+        let src = "struct P { int i; bool b; double d; char c; };\n\
+                   struct Q { int m[2]; const char *t; };\n\
+                   union U { int i; char c[4]; };\n\
+                   extern int g;\nextern const int t[3];\n\
+                   constexpr int n = 7;\nconstexpr P s = {1, true, 2.5, 'c'};\n\
+                   constexpr Q q = {{1, 2}, \"x\"};\nconstexpr U u = {3};\n\
+                   constexpr int *p = &g;\nconstexpr const int *e = t + 1;\n\
+                   constexpr const void *d = &t;\n";
+        let want = [
+            ("n", "e82c9f4569a135c421ba8bb029a148e900492f1741e2f3ea8e4c6edf7452da61"),
+            ("s", "c2dad5610119ef730a226cf541d81fe56bf3d16593efe11a099f88fd16e6d18b"),
+            ("q", "710a0db02e5981814c1a9bc6dd5ee2492b3c8c996582e41bf3e164f1b31f3b8e"),
+            ("u", "14f7199ae5bb09a0d3018f631bd4de358b2491333a9a4a8cc5e7dfe926e15e82"),
+            ("p", "4406751677a2b42742806f0c7ca0e869e753e0d1963bd7ae32f7026a65538384"),
+            ("e", "42c89b6e8d717e31a0357f83bbeca68debbff69b478368c1e77dcac1df187f18"),
+            ("d", "55fc6a953f7fa1c9d9080792cf968b946eb0ec36e6e87d73704f1ce24010bb7d"),
+        ];
+        with_walk(src, "c++17", |w| {
+            assert_eq!(recorded(w, "d"), "const int[3]");
+            for (name, before) in want {
+                assert_eq!(digest_of(w, name).to_string(), before, "`{name}`");
+            }
+        });
+    }
+
+    // spec/landed/migrate/WP-1130.md §1: the programs of the front end's request KO2. With
+    // `odr_uses` the template's reference is evaluated, and so the member's array before
+    // the constant.
+    #[test]
+    fn wp1130_an_array_is_the_same_value_whatever_was_evaluated_first() {
+        let pairs = [
+            (
+                "a",
+                ["const int[3]", "int[3]"],
+                "struct S { int m[3]; };\n\
+                 template <class T> int f(T, S *s) { const int &n = s->m[1]; return n; }\n\
+                 constexpr int a[3] = {1, 2, 3};\n",
+            ),
+            (
+                "names",
+                ["const char *const[3]", "const char *[3]"],
+                "struct S { const char *m[3]; };\n\
+                 template <class T> bool f(T, S *s) { const char *const &n = s->m[1]; return n; }\n\
+                 extern const char x[2];\n\
+                 constexpr const char *const names[3] = {x, x + 1, nullptr};\n",
+            ),
+            (
+                "g",
+                ["const int[2][3]", "int[2][3]"],
+                "struct S { int m[2][3]; };\n\
+                 template <class T> int f(T, S *s) { const int &n = s->m[1][0]; return n; }\n\
+                 const int g[2][3] = {{1, 2, 3}, {4, 5, 6}};\n",
+            ),
+        ];
+        for (name, types, src) in pairs {
+            let [off, on] = [false, true].map(|odr_uses| {
+                with_walk_of(src, "c++17", odr_uses, |w| (recorded(w, name), digest_of(w, name)))
+            });
+            // Otherwise the two parses show nothing.
+            assert_eq!([&*off.0, &*on.0], types);
+            assert_eq!(off.1, on.1, "`{name}`");
+        }
+    }
+
+    // spec/landed/migrate/WP-1130.md §1, digest-kinds §1.7 `array_value`: the bounds, outermost
+    // first, and the innermost element. What another bound, element or order of bounds gives is
+    // another value.
+    #[test]
+    fn wp1130_an_array_by_its_bounds_and_element() {
+        let src = "constexpr int a[2][3] = {};\nconstexpr int b[3][2] = {};\n\
+                   constexpr int c[6] = {};\nconstexpr unsigned d[2][3] = {};\n\
+                   constexpr const int *e[1] = {};\nconstexpr int *f[1] = {};\n";
+        with_walk(src, "c++17", |w| {
+            let v = value_of(w, "a");
+            let ConstValue::Aggregate(img) = w.ast.consts.get(v) else { panic!("an array") };
+            let mut want = Stream::new();
+            want.tag(value_kind::AGGREGATE);
+            want.uv(u64::from(walk_row::ARRAY_VALUE)).count(2).uv(2).uv(3);
+            w.write_type(&mut want, QualType::INT);
+            want.bytes(img.bytes).count(0).count(0).count(0);
+            assert_eq!(written(w, v).as_bytes(), want.as_bytes());
+
+            let all = ["a", "b", "c", "d", "e", "f"].map(|name| digest_of(w, name));
+            let distinct: std::collections::BTreeSet<_> = all.into_iter().collect();
+            assert_eq!(distinct.len(), 6, "{all:?}");
+        });
+    }
+
+    // spec/landed/migrate/WP-1130.md §1: an array that a pointer names is written by the same
+    // rule (digest §7), and the array the pointer designates is not (§2).
+    #[test]
+    fn wp1130_an_array_behind_a_pointer() {
+        let digest = |on_element: bool, designated: Option<bool>| {
+            let (mut ast, void_ptr) = hand_built();
+            let element = ast.types.qualify(QualType::INT, Quals::CONST);
+            let arrays =
+                [QualType::INT, element].map(|element| ast.types.constant_array(element, 3, None));
+            let ty = arrays[usize::from(on_element)];
+            let image = ByteImage { ty, bytes: &[7; 12], relocs: &[], padding: &[], unions: &[] };
+            let array = ast.consts.push_aggregate(image).expect("a value");
+            let pointer = Scalar::Pointer {
+                ty: void_ptr,
+                base: PtrBase::Const(array),
+                offset: 0,
+                designated: designated.map(|on_element| arrays[usize::from(on_element)]),
+                past: false,
+                unions: UnionPath::NONE,
+            };
+            let pointer = ast.consts.push_scalar(pointer).expect("a value");
+            with_ast(&ast, |w| written(w, pointer).finish(VALUE_TAG).digest)
+        };
+        assert_eq!(digest(false, None), digest(true, None));
+        assert_eq!(digest(false, Some(true)), digest(true, Some(true)));
+        assert_ne!(digest(true, Some(false)), digest(true, Some(true)));
+    }
+
+    // The limit of spec/landed/migrate/WP-1130.md §2: the type a pointer designates is written
+    // as the front end recorded it. Its cure is the front end's.
+    #[test]
+    fn gap_wp1130_a_designated_array_is_by_order() {
+        let [s, a] = ["constexpr S s = {{1, 2, 3}};\n", "constexpr int a[3] = {1, 2, 3};\n"];
+        let [first, second] = [[s, a], [a, s]].map(|[one, two]| {
+            let src =
+                format!("struct S {{ int m[3]; }};\n{one}{two}constexpr const void *p = &a;\n");
+            with_walk(&src, "c++17", |w| {
+                ((recorded(w, "a"), recorded(w, "p")), ["a", "p"].map(|name| digest_of(w, name)))
+            })
+        });
+        let of = |ty: &str| (ty.to_owned(), ty.to_owned());
+        assert_eq!([first.0, second.0], [of("int[3]"), of("const int[3]")]);
+        assert_eq!(first.1[0], second.1[0], "the array");
+        assert_ne!(first.1[1], second.1[1], "the pointer");
     }
 
     // digest-kinds §8 `Scalar` `Reflection` and §10.8 `Reflectee`: what is

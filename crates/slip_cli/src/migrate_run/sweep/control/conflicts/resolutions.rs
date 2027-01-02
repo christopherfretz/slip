@@ -55,6 +55,8 @@ pub(super) struct Cause<'a> {
     pub class: &'a str,
     /// The subjects, else the movers around the place.
     pub sides: Vec<Side>,
+    /// The movers that the notes of an error name.
+    pub noted: Vec<Side>,
     pub evidence: &'a str,
     /// Each row has the same digest on both sides and is only not certified.
     pub equal: bool,
@@ -252,6 +254,8 @@ pub(super) struct Rules<'a> {
     pub root: &'a str,
     /// A reader is compiled as C++20 or later.
     pub cxx20: bool,
+    /// The steps file has the line `waive-class name-text`.
+    pub names_waived: bool,
 }
 
 /// WP-1122. The step of an item whose place has the spellings `left`. The search takes one while
@@ -368,6 +372,12 @@ impl Rules<'_> {
             for stay in &mut out {
                 stay.workaround = true;
             }
+            // The line accepts each reader that it can, so no item is left that it is for
+            // (`spec/landed/migrate/WP-1146.md` §1).
+            debug_assert!(!self.names_waived, "an item offers a line that the steps file has");
+            if self.names_waived {
+                return out;
+            }
             out.insert(
                 0,
                 Resolution {
@@ -411,6 +421,17 @@ impl Rules<'_> {
             });
         }
         out
+    }
+
+    /// WP-1134. The `stay` of each mover that the notes of an error name, behind the steps that
+    /// the item has. One that is among them is not added again.
+    pub fn add_noted(&self, cause: &Cause<'_>, steps: &mut Vec<Resolution>) {
+        for side in &cause.noted {
+            let stay = Resolution { workaround: true, ..self.stay(side) };
+            if steps.iter().all(|step| step.line != stay.line) {
+                steps.push(stay);
+            }
+        }
     }
 }
 

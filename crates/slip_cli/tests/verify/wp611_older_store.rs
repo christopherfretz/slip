@@ -1,6 +1,7 @@
 //! A store that an older binary wrote is refused (`spec/digest.md` §11). It
 //! does not say that a body of its image is in no unit (WP-611), and it has no
-//! digest for a reflection (WP-772).
+//! digest for a reflection (WP-772). One of before WP-1144 has an outcome digest
+//! that says where an `asm` statement is.
 use super::*;
 use slip_model::digests::{Digests, SCHEME};
 
@@ -104,6 +105,32 @@ fn an_older_store_of_a_reflection_is_refused() {
         let (observer, _) = f.observers(&plan)[0].clone();
         let digests = f.shard(&plan, "map", 0, &observer).0.digests.unwrap();
         assert!(digests.groups.iter().all(|group| group.indeterminate == 0), "{digests:?}");
+        if let Some(scheme) = scheme {
+            rewritten(&f, &plan, scheme, digests);
+        }
+        let mut s = Vec::new();
+        let out = f.verify(&plan, &image(&f, &mut s));
+        if scheme.is_none() {
+            assert_eq!(out.last_line(), "verdict verified", "{out:?}");
+        } else {
+            assert_eq!(out.last_line(), "verdict incomplete", "{out:?}");
+            assert!(out.stderr.contains("unknown digest scheme"), "{out:?}");
+        }
+    }
+}
+
+/// A store of scheme 35 is of a front end whose outcome digest says where an `asm`
+/// statement is (WP-1144). Nothing is compared with it, although both images are one
+/// text and its strict digests are those of this scheme.
+#[test]
+fn wp1144_an_older_store_of_an_asm_statement_is_refused() {
+    for scheme in [None, Some(35)] {
+        let f = Fixture::new(&format!("wp1144-older-asm-{}", scheme.unwrap_or(0)));
+        f.both("a.cpp", "int f(int v) { __asm__ __volatile__(\"nop\"); return v; }\n");
+        f.db(&["a.cpp"]);
+        let plan = f.parse();
+        let (observer, _) = f.observers(&plan)[0].clone();
+        let digests = f.shard(&plan, "map", 0, &observer).0.digests.unwrap();
         if let Some(scheme) = scheme {
             rewritten(&f, &plan, scheme, digests);
         }

@@ -24,9 +24,15 @@ pub(super) struct Measured {
     pub misnamed: BTreeSet<Site>,
     /// Those that only a reader without a verdict leaves open ([`gate::Judged::unheard`]).
     pub unheard: BTreeSet<Site>,
-    /// What the notes of each error at a kept name say ([`blame::Round::notes`]).
+    /// What is known of each other site that is not confirmed ([`gate::Judged::open`]).
+    pub open: BTreeMap<Site, gate::Open>,
+    /// The places whose name finds another entity in each reader of the set, where the digest
+    /// of all of them is equal, no other reader names the place, and its text is the first one
+    /// (WP-1128).
+    pub settled: BTreeMap<Site, BTreeSet<Digest>>,
+    /// What the notes of each error say that name a moving unit ([`blame::Round::notes`]).
     pub notes: BTreeMap<(Digest, usize), blame::Notes>,
-    /// The moving units that a rejection names without a site, and why. Those of `notes` are
+    /// The moving units that a rejection names without a site, and why. [`blame::Notes::unit`] is
     /// here too: only the stay after a search reads this, and then no spelling has cured what
     /// the last image still has (WP-1126).
     pub units: BTreeMap<Digest, &'static str>,
@@ -260,6 +266,10 @@ const WITHOUT: &str = "readers_without_a_verdict";
 const LATE_IS_OVER: &str = "the half of the judgments of `--judge-rounds` in which the search \
                             tries other spellings of kept names is used up; with more it goes on";
 
+/// WP-1133. What is said where no reader is refused, and the head of a list with open places.
+pub(super) const AS_A_WHOLE: &str =
+    "each reader accepts what it reads, and the image as a whole is refused";
+
 /// The end of a search that published nothing, for a person.
 fn why_stopped(stop: protocol::Stop, forward: &str) -> &'static str {
     use protocol::Stop;
@@ -280,9 +290,7 @@ fn why_stopped(stop: protocol::Stop, forward: &str) -> &'static str {
             "a reader rejects what it accepted before, although nothing that it reads has changed"
         }
         (Stop::ReaderRetryDisagreed, _) => "a reader that was judged twice gave two answers",
-        (Stop::GateRejected, _) => {
-            "each reader accepts what it reads, and the image as a whole is refused"
-        }
+        (Stop::GateRejected, _) => AS_A_WHOLE,
         (Stop::BudgetExhausted, _) => {
             "the judgments that `--judge-rounds` allows are used up; with more the search goes on"
         }
@@ -309,6 +317,8 @@ impl Measured {
             misnamed: BTreeSet::new(),
             notes: BTreeMap::new(),
             unheard: BTreeSet::new(),
+            open: BTreeMap::new(),
+            settled: BTreeMap::new(),
             units: BTreeMap::new(),
             around: BTreeMap::new(),
             errors: BTreeMap::new(),
@@ -331,6 +341,12 @@ impl Measured {
             reach: slip_verify::run::EditReach::default(),
             front_end: front_end::Said::default(),
         }
+    }
+
+    /// Whether the image is refused for nothing but readers of settled names (WP-1128).
+    pub(super) fn only_settled(&self) -> bool {
+        let settles = |id: &Digest| self.settled.values().any(|readers| readers.contains(id));
+        self.but_for.as_ref().is_some_and(|readers| readers.iter().all(settles))
     }
 
     /// One step for the readers that asked for another spelling of its site.
@@ -487,6 +503,24 @@ fn unread(
     judge_sites::unread(unkeyed, choices, &open)
 }
 
+/// Those of `places`, each with the readers that the digest settles it for, at which no
+/// other reader asks for another spelling, and whose text is the first one (`first`). A later
+/// text is one of the search, which goes on as for any other (WP-1128 §1).
+fn settled(
+    mut places: BTreeMap<Site, BTreeSet<Digest>>,
+    requests: &Requests,
+    first: impl Fn(&Site) -> bool,
+) -> BTreeMap<Site, BTreeSet<Digest>> {
+    places.retain(|at, readers| {
+        if !first(at) {
+            return false;
+        }
+        let mut asked = requests.get(at).into_iter().flat_map(BTreeMap::keys);
+        asked.all(|&id| readers.contains(&Digest(id)))
+    });
+    places
+}
+
 impl Engine<'_, '_> {
     /// Judge the image with every reader, or with the one that is retried.
     pub(super) fn evaluate(
@@ -533,8 +567,7 @@ impl Engine<'_, '_> {
         };
         let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared, verdict);
         let (mut requests, mut rows) = (Requests::new(), Rows::default());
-        let held_back_by = &judged.verdict.held_back_by;
-        self.driver.record(overlay_id, judged.publishes(), held_back_by);
+        self.driver.record(overlay_id, judged.publishes(), &judged.verdict.held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
         let (refused, unverifiable) =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
@@ -556,7 +589,6 @@ impl Engine<'_, '_> {
             self.p.flush(self.basis, round, &self.counts, None)?;
         }
         let publishes = only.is_none() && judged.publishes();
-        let front_end = self.said(&basis, round, &image.overlay)?;
         let misnamed = self.misnamed(&judged.blame.failures, &judged.unheard, &requests, &rows);
         let answers = (&slots[..], &checked.sites[..]);
         let unread = unread(&image.unkeyed, &image.choices, answers, &judged.unheard);
@@ -566,6 +598,9 @@ impl Engine<'_, '_> {
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
         let evidence = Measured {
+            settled: settled(std::mem::take(&mut judged.settled), &requests, |at| {
+                self.p.ladders.sites[at].number() == 0
+            }),
             but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
             by_rows,
             overruled: readers.iter().filter(|(_, r)| r.overruled).map(|(&id, _)| id).collect(),
@@ -574,6 +609,7 @@ impl Engine<'_, '_> {
             misnamed,
             notes: judged.blame.notes,
             unheard: judged.unheard,
+            open: judged.open,
             units: judged.blame.units,
             around: judged.blame.around,
             errors: judged.blame.errors,
@@ -592,7 +628,7 @@ impl Engine<'_, '_> {
             unchanged: report.identical().clone(),
             image: image_of(image.overlay.edits, image.overlay.files.clone()),
             reach: report.edit_reach(),
-            front_end,
+            front_end: self.said(&basis, round, &image.overlay)?,
         };
         Ok(protocol::Judgment { evidence, readers })
     }
