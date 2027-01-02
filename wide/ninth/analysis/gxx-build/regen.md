@@ -1,0 +1,7 @@
+commands 90, failed 0, file not in the tree 8, equal 76, different 6
+- `tools/clang/lib/Sema/OpenCLBuiltins.inc`: 754 lines; first: `-  {OCLT_AGenType1, 0, 0, 0, 0, OCLAQ_None, clang::LangAS::Default},` / `+  {OCLT_AGenType1, 0, 0, 0, 0, OCLAQ_None, llvm::LangAS::Default},` / `-  {OCLT_AGenTypeN, 0, 0, 0, 0, OCLAQ_None, clang::LangAS::Default},` / `+  {OCLT_AGenTypeN, 0, 0, 0, 0, OCLAQ_None, llvm::LangAS::Default},`
+- `tools/clang/include/clang/AST/AbstractTypeReader.inc`: 130 lines; first: `-  QualType read(Type::TypeClass kind) {` / `+  QualType read(Type_clang::TypeClass kind) {` / `-    case Type::Adjusted:` / `+    case Type_clang::Adjusted:`
+- `tools/clang/include/clang/AST/AbstractTypeWriter.inc`: 124 lines; first: `-  void write(const Type *node) {` / `+  void write(const Type_clang *node) {` / `-    case Type::Adjusted:` / `+    case Type_clang::Adjusted:`
+- `tools/clang/include/clang/Basic/riscv_vector_builtin_cg.inc`: 96 lines; first: `-        clang::CharUnits Align;` / `+        llvm::CharUnits Align;` / `-        clang::CharUnits Align;` / `+        llvm::CharUnits Align;`
+- `tools/clang/include/clang/AST/AbstractBasicReader.inc`: 2 lines; first: `-    return APValue(cast<clang::FieldDecl>(fieldDecl), std::move(value));` / `+    return APValue(cast<llvm::FieldDecl>(fieldDecl), std::move(value));`
+- `tools/clang/include/clang/Sema/AttrTemplateInstantiate.inc`: 2 lines; first: `-} // end namespace llvm` / `+} // end namespace clang`

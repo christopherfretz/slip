@@ -1,0 +1,57 @@
+diff --git a/src/clang/utils/TableGen/ClangAttrEmitter.cpp b/src/clang/utils/TableGen/ClangAttrEmitter.cpp
+index 1f83440..7e8d1d4 100644
+--- a/src/clang/utils/TableGen/ClangAttrEmitter.cpp
++++ b/src/clang/utils/TableGen/ClangAttrEmitter.cpp
+@@ -3992,7 +3992,7 @@ void EmitClangAttrTemplateInstantiate(RecordKeeper &Records, raw_ostream &OS) {
+ 
+   std::vector<Record*> Attrs = Records.getAllDerivedDefinitions("Attr");
+ 
+-  OS << "namespace clang {\n"
++  OS << "namespace llvm {\n"
+      << "namespace sema {\n\n"
+      << "Attr *instantiateTemplateAttribute(const Attr *At, ASTContext &C, "
+      << "Sema &S,\n"
+@@ -4005,7 +4005,7 @@ void EmitClangAttrTemplateInstantiate(RecordKeeper &Records, raw_ostream &OS) {
+   EmitClangAttrTemplateInstantiateHelper(Attrs, OS, /*AppliesToDecl*/true);
+   OS << "}\n\n"
+      << "} // end namespace sema\n"
+-     << "} // end namespace clang\n";
++     << "} // end namespace llvm\n";
+ }
+ 
+ // Emits the list of parsed attributes.
+@@ -4612,7 +4612,7 @@ void GenerateHandleAttrWithDelayedArgs(RecordKeeper &Records, raw_ostream &OS) {
+   OS << "    assert(!Attr.isArgIdent(I));\n";
+   OS << "    ArgExprs.push_back(Attr.getArgAsExpr(I));\n";
+   OS << "  }\n";
+-  OS << "  clang::Attr *CreatedAttr = nullptr;\n";
++  OS << "  llvm::Attr *CreatedAttr = nullptr;\n";
+   OS << "  switch (Attr.getKind()) {\n";
+   OS << "  default:\n";
+   OS << "    llvm_unreachable(\"Attribute cannot hold delayed arguments.\");\n";
+diff --git a/src/clang/utils/TableGen/ClangOpenCLBuiltinEmitter.cpp b/src/clang/utils/TableGen/ClangOpenCLBuiltinEmitter.cpp
+index 968b3e0..a31e07a 100644
+--- a/src/clang/utils/TableGen/ClangOpenCLBuiltinEmitter.cpp
++++ b/src/clang/utils/TableGen/ClangOpenCLBuiltinEmitter.cpp
+@@ -342,7 +342,7 @@ void BuiltinNameEmitter::Emit() {
+   emitSourceFileHeader("OpenCL Builtin handling", OS, Records);
+ 
+   OS << "#include \"llvm/ADT/StringRef.h\"\n";
+-  OS << "using namespace clang;\n\n";
++  OS << "using namespace llvm;\n\n";
+ 
+   // Emit enums and structs.
+   EmitDeclarations();
+diff --git a/src/clang/utils/TableGen/RISCVVEmitter.cpp b/src/clang/utils/TableGen/RISCVVEmitter.cpp
+index 7f3cb70..81df5a6 100644
+--- a/src/clang/utils/TableGen/RISCVVEmitter.cpp
++++ b/src/clang/utils/TableGen/RISCVVEmitter.cpp
+@@ -28,7 +28,7 @@
+ #include <optional>
+ 
+ using namespace llvm;
+-using namespace clang::RISCV;
++using namespace llvm::RISCV;
+ 
+ namespace {
+ struct SemaRecord {

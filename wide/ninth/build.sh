@@ -18,14 +18,15 @@ declare -F tm_build >/dev/null || { echo "source the recipe env.sh first" >&2; e
 mkdir -p "$W"; B="$ROOT/build"; E=src/clang/utils/TableGen/RISCVVEmitter.cpp
 say() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$W/steps.txt"; }
 
+p=-p1; grep -q '^--- a/' "$P" || p=-p0  # the run's patch has no a/ and b/ before its paths
 git -C "$ROOT" worktree add -q --detach "$W/copy" HEAD
-git -C "$W/copy" apply --check "$P"; say "git apply --check on a copy: exit $?"
-git -C "$ROOT" apply --numstat "$P" > "$W/numstat"
+git -C "$W/copy" apply "$p" --check "$P"; say "git apply --check on a copy: exit $?"
+git -C "$ROOT" apply "$p" --numstat "$P" > "$W/numstat"
 say "files $(wc -l < "$W/numstat"), generated ones $(grep -c "	build/" "$W/numstat"), lines $(awk '{a+=$1; d+=$2} END {print "+" a " -" d}' "$W/numstat")"
 # The patched files keep their times: nothing that was built for the generators looks older than its source.
 cut -f3 "$W/numstat" > "$W/files"
 ( cd "$ROOT" && while read -r f; do stat -c "%Y %n" "$f"; done < "$W/files" ) > "$W/times"
-git -C "$ROOT" apply "$P"; rc=$?; say "git apply: exit $rc"; [ "$rc" = 0 ] || exit 1
+git -C "$ROOT" apply "$p" "$P"; rc=$?; say "git apply: exit $rc"; [ "$rc" = 0 ] || exit 1
 ( cd "$ROOT" && while read -r t f; do touch -d "@$t" "$f"; done < "$W/times" )
 git -C "$ROOT" add -A && git -C "$ROOT" commit -qm "The move" && say "committed"
 

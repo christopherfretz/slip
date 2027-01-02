@@ -1,0 +1,156 @@
+run_stop refusal_free                                            1
+run rounds                                                       1
+plan_1 movers                                                    14429
+plan_1 stayers                                                   0
+census movers                                                    14429
+census stayers                                                   0
+census followers                                                 0
+census unexplained                                               0
+census stay_roots_total                                          0
+census stay_followers_total                                      0
+released_by_digest readers                                       564
+emitted_readers readers                                          1242
+emitted_readers compared                                         0
+emitted_readers no_changed_file                                  14
+emitted_readers not_accepted_by_verify                           0
+emitted_readers not_compiled                                     0
+emitted_readers undecided                                        0
+emitted_readers decided_by_records                               21
+emitted_readers accepted_undecided                               885
+emitted_readers decided_by_compiler                              0
+emitted_readers refused                                          0
+emitted_readers accepted                                         906
+emitted_result equal                                             0
+emitted_result not_compiled                                      0
+emitted_result not_confirmed                                     0
+emitted_result refused                                           0
+emitted_result released_by_option                                0
+unconfirmed_now equal                                            0
+unconfirmed_now not_compared                                     0
+unconfirmed_now not_compiled                                     0
+unconfirmed_now not_confirmed                                    0
+unconfirmed_now refused                                          0
+unconfirmed_now unchanged                                        0
+unconfirmed_now undecided                                        0
+released_rows compiled_here                                      0
+released_rows site_is_a_class                                    0
+released_rows compiled_by_another_reader                         0
+released_rows not_known_compiled                                 0
+released_rows compiled_by_no_reader                              0
+run decided_by_records                                           906
+run decided_by_compiler_equal_rows                               0
+run decided_by_compiler_differing_rows                           0
+run not_decided                                                  0
+run decided_by_digest                                            892
+run decided_by_digest_over_records                               336
+run front_end_reading_only                                       1242
+run openings_not_written                                         0
+digest_table accepted equal                                      24
+digest_table accepted equal_in_core                              0
+digest_table accepted different                                  0
+digest_table accepted unknown                                    0
+digest_table undecided equal                                     882
+digest_table undecided equal_in_core                             0
+digest_table undecided different                                 0
+digest_table undecided unknown                                   0
+digest_table refused equal                                       329
+digest_table refused equal_in_core                               7
+digest_table refused different                                   0
+digest_table refused unknown                                     0
+decided_by_digest_as equal                                       1221
+decided_by_digest_as equal_in_core name_text                     0
+decided_by_digest_as equal_in_core spelled_text                  7
+refused_over_records readers                                     0
+records_accept_digest_unknown readers                            0
+digest_equal_but_refused readers                                 0
+accepted_spelled_text readers                                    7
+accepted_spelled_text rows                                       14
+run round                                                        1
+judged_control stop rejected                                     1
+judged_control forward_stop nothing_to_propose                   1
+judged_control judgments                                         1
+judged_control stays                                             0
+judged_control holds                                             0
+phase survey wall_ms                                             1610916
+phase survey peak_rss_mib                                        1584
+phase plan wall_ms                                               4230091
+phase plan peak_rss_mib                                          1868
+phase apply wall_ms                                              4869
+phase apply peak_rss_mib                                         0
+phase coordinator wall_ms                                        5847691
+phase coordinator peak_rss_mib                                   13820
+run_times end exit                                               1
+run_times exit_status                                            0
+run_times last_step publication                                  1
+run_times wall_ms                                                5857679
+run_times top_process_peak_mib                                   13821
+run_times steps                                                  23
+step steps_file times                                            1
+step steps_file wall_ms                                          2
+step steps_file top_process_mib                                  9
+step store times                                                 1
+step store wall_ms                                               5
+step store top_process_mib                                       9
+step database times                                              1
+step database wall_ms                                            709
+step database top_process_mib                                    26
+step compilers times                                             1
+step compilers wall_ms                                           907
+step compilers top_process_mib                                   26
+step survey times                                                1
+step survey wall_ms                                              640310
+step survey top_process_mib                                      33
+step survey_read times                                           1
+step survey_read wall_ms                                         55914
+step survey_read top_process_mib                                 647
+step survey_placements_discover times                            1
+step survey_placements_discover wall_ms                          170793
+step survey_placements_discover top_process_mib                  958
+step survey_placements_check times                               1
+step survey_placements_check wall_ms                             165145
+step survey_placements_check top_process_mib                     1053
+step survey_placements_rediscover times                          1
+step survey_placements_rediscover wall_ms                        27439
+step survey_placements_rediscover top_process_mib                1061
+step survey_with_placements times                                1
+step survey_with_placements wall_ms                              551316
+step survey_with_placements top_process_mib                      1066
+step fold times                                                  1
+step fold wall_ms                                                23326
+step fold top_process_mib                                        1315
+step plan_placements_discover times                              1
+step plan_placements_discover wall_ms                            230134
+step plan_placements_discover top_process_mib                    1315
+step plan times                                                  1
+step plan wall_ms                                                645917
+step plan top_process_mib                                        1328
+step plan_read times                                             1
+step plan_read wall_ms                                           36089
+step plan_read top_process_mib                                   2810
+step reduce times                                                1
+step reduce wall_ms                                              35344
+step reduce top_process_mib                                      3929
+step plain_map times                                             1
+step plain_map wall_ms                                           384297
+step plain_map top_process_mib                                   3929
+step plain_map_read times                                        1
+step plain_map_read wall_ms                                      2504
+step plain_map_read top_process_mib                              4051
+step image times                                                 1
+step image wall_ms                                               30009
+step image top_process_mib                                       7113
+step judgment times                                              1
+step judgment wall_ms                                            2599886
+step judgment top_process_mib                                    7114
+step judgment_read times                                         1
+step judgment_read wall_ms                                       155499
+step judgment_read top_process_mib                               8708
+step compiled_comparison times                                   1
+step compiled_comparison wall_ms                                 54717
+step compiled_comparison top_process_mib                         7618
+step list times                                                  1
+step list wall_ms                                                32370
+step list top_process_mib                                        9488
+step publication times                                           1
+step publication wall_ms                                         15047
+step publication top_process_mib                                 6671

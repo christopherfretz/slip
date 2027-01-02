@@ -1,0 +1,58 @@
+diff --git a/src/clang/include/clang/AST/PropertiesBase.td b/src/clang/include/clang/AST/PropertiesBase.td
+index f9dc797..90957b7 100644
+--- a/src/clang/include/clang/AST/PropertiesBase.td
++++ b/src/clang/include/clang/AST/PropertiesBase.td
+@@ -412,7 +412,7 @@ let Class = PropertyTypeCase<APValue, "Union"> in {
+     let Read = [{ node.getUnionValue() }];
+   }
+   def : Creator<[{
+-    return APValue(cast<clang::FieldDecl>(fieldDecl), std::move(value));
++    return APValue(cast<llvm::FieldDecl>(fieldDecl), std::move(value));
+   }]>;
+ }
+ let Class = PropertyTypeCase<APValue, "AddrLabelDiff"> in {
+diff --git a/src/clang/include/clang/Basic/riscv_vector.td b/src/clang/include/clang/Basic/riscv_vector.td
+index a0820e2..db45b71 100644
+--- a/src/clang/include/clang/Basic/riscv_vector.td
++++ b/src/clang/include/clang/Basic/riscv_vector.td
+@@ -75,7 +75,7 @@ multiclass RVVVLEFFBuiltin<list<string> types> {
+         llvm::Value *LoadValue = Builder.CreateCall(F, Ops, "");
+         llvm::Value *V = Builder.CreateExtractValue(LoadValue, {0});
+         // Store new_vl.
+-        clang::CharUnits Align;
++        llvm::CharUnits Align;
+         if (IsMasked)
+           Align = CGM.getNaturalPointeeTypeAlignment(E->getArg(E->getNumArgs()-2)->getType());
+         else
+@@ -908,7 +908,7 @@ multiclass RVVUnitStridedSegLoadFFTuple<string op> {
+ 
+       llvm::Value *LoadValue = Builder.CreateCall(F, Operands, "");
+       // Get alignment from the new vl operand
+-      clang::CharUnits Align =
++      llvm::CharUnits Align =
+           CGM.getNaturalPointeeTypeAlignment(E->getArg(Offset + 1)->getType());
+ 
+       llvm::Value *ReturnTuple = llvm::PoisonValue::get(ResultType);
+diff --git a/src/clang/lib/Sema/OpenCLBuiltins.td b/src/clang/lib/Sema/OpenCLBuiltins.td
+index 4da6142..1aa64b8 100644
+--- a/src/clang/lib/Sema/OpenCLBuiltins.td
++++ b/src/clang/lib/Sema/OpenCLBuiltins.td
+@@ -33,12 +33,12 @@ def CL20  : Version<200>;
+ class AddressSpace<string _AS> {
+   string Name = _AS;
+ }
+-def DefaultAS    : AddressSpace<"clang::LangAS::Default">;
+-def PrivateAS    : AddressSpace<"clang::LangAS::opencl_private">;
+-def GlobalAS     : AddressSpace<"clang::LangAS::opencl_global">;
+-def ConstantAS   : AddressSpace<"clang::LangAS::opencl_constant">;
+-def LocalAS      : AddressSpace<"clang::LangAS::opencl_local">;
+-def GenericAS    : AddressSpace<"clang::LangAS::opencl_generic">;
++def DefaultAS    : AddressSpace<"llvm::LangAS::Default">;
++def PrivateAS    : AddressSpace<"llvm::LangAS::opencl_private">;
++def GlobalAS     : AddressSpace<"llvm::LangAS::opencl_global">;
++def ConstantAS   : AddressSpace<"llvm::LangAS::opencl_constant">;
++def LocalAS      : AddressSpace<"llvm::LangAS::opencl_local">;
++def GenericAS    : AddressSpace<"llvm::LangAS::opencl_generic">;
+ 
+ // OpenCL language extension.
+ class AbstractExtension<string _Ext> {

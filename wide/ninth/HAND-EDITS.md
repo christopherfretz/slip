@@ -109,3 +109,30 @@ them that way.
 - Checked: it applies after the 18; what each of the four macros leaves of the file is the same as before; the edited
   generator, compiled and linked, writes exactly the edited file.
 - Missing ability: to answer for a place that one unit reads twice.
+
+# After the move
+
+Not in the run. The patch that the run published was applied first. `hand/after/`; 14 lines in 6 files, 1 of them needed for the build here.
+
+## A1. `clang/utils/TableGen/RISCVVEmitter.cpp`, line 31: needed
+
+`hand/after/0001`, first part: `using namespace clang::RISCV;` is `using namespace llvm::RISCV;`.
+
+- Why: the file is part of `clang-tblgen`. The run's database has no command for it, and it reads a header that moved
+  (`clang/Support/RISCVVIntrinsicUtils.h`). Without the edit: `error: 'clang' has not been declared`.
+
+## A2. Texts that the generators write: needed when a generated file is written again
+
+`hand/after/0001`, the rest: `ClangAttrEmitter.cpp` (3 lines) and `ClangOpenCLBuiltinEmitter.cpp` (1 line). `hand/after/0002`:
+`PropertiesBase.td` (1), `riscv_vector.td` (2), `OpenCLBuiltins.td` (6).
+
+- Why: the run moves the names in the five generated files that it read, and not the texts they are written from. The next run
+  of the generators would write `clang::` again. The build here keeps the moved files, so it does not need these.
+- Checked: with the 14 lines `make` ran 88 generator commands by itself, the generated files came out as the move left them but
+  for one comment (`// end namespace clang` in `AttrTemplateInstantiate.inc`, now `llvm`), and all of clang built.
+- Missing ability: to move a name inside a string or a `.td` file, or to say that a changed file is a generated one.
+
+## A3. Older than the move: `AbstractTypeReader.inc`, `AbstractTypeWriter.inc`
+
+The twenty renames changed these two generated files and not their generator (`Type` against `Type_clang` and the like, 130 and
+124 lines). That is so in the unmoved tree too. They were kept as they are, in every build here.

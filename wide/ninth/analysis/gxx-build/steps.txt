@@ -1,0 +1,18 @@
+23:49:34 git apply --check on a copy: exit 0
+23:49:34 files 2118, generated ones 5, lines +5970 -5970
+23:49:36 git apply: exit 0
+23:49:38 committed
+23:49:38 the generator's source that reads a moved header, as it is: exit 1; error: ‘clang’ has not been declared
+23:49:39 the same with that line edited: exit 0; 
+23:49:39 edited by hand after the move: 3 files changed, 5 insertions(+), 5 deletions(-)
+23:49:49 clang-tblgen: exit 0; 
+23:49:49 generated files that differ from the patch: 0
+23:49:50 the generators against the tree: commands 90, failed 0, file not in the tree 8, equal 76, different 6
+23:52:37 make -k tools/clang/all: exit 0
+23:52:37 generated files that differ from the patch: 0
+23:52:37 bin/clang: linked
+23:52:37 clang --version: exit 0; clang version 19.1.7
+23:52:37 hello in C: exit 0; hello from C
+23:52:37 hello in C++: exit 0; hello from C++ 6
+23:54:21 make -k ClangUnitTests: exit 0
+23:54:23 tests: programs built 28, run 28 (whole 28); tests passed 18214, failed 1; shards that ended otherwise 0
