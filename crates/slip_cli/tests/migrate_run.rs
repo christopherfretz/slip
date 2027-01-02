@@ -3214,3 +3214,6 @@ mod wp1134_step_for_the_mover;
 
 #[path = "migrate_run/wp1145_directive_in_the_first_proposal.rs"]
 mod wp1145_directive_in_the_first_proposal;
+
+#[path = "migrate_run/wp1157_a_kept_round_is_not_the_last.rs"]
+mod wp1157_a_kept_round_is_not_the_last;

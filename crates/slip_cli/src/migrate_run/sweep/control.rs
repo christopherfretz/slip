@@ -1,5 +1,6 @@
 //! WP-584. The judged control: the engine of `protocol`'s search. Each
-//! projection starts from the last image in which no reader got worse.
+//! projection starts from the last image that the search kept: no reader got worse in it, or
+//! more gained by a round of several steps than got worse (WP-1157).
 //! Nothing that a rejected trial selected reaches the next proposal.
 //!
 //! The run ends with an image that one comparison accepted whole, or with
@@ -80,6 +81,10 @@ struct Engine<'a, 'b> {
     tried: conflicts::Tried,
     /// The images that a step of a directive leads to, for the same list.
     turned: BTreeMap<protocol::Digest, conflicts::Turned>,
+    /// The number of the judgment of each image, as the lists of the judgments have it.
+    numbers: BTreeMap<protocol::Digest, u64>,
+    /// The rounds that were kept although readers got worse (WP-1157).
+    kept: Vec<conflicts::worse::Round>,
 }
 
 impl protocol::Driver for Engine<'_, '_> {
@@ -102,6 +107,7 @@ impl protocol::Driver for Engine<'_, '_> {
     fn judge(&mut self, image: &Prepared) -> Result<protocol::Judgment<Measured>> {
         let answer = self.evaluate(image, None)?;
         let m = &answer.evidence;
+        self.numbers.insert(image.id.overlay, self.driver.judge_passes());
         self.late.judged.insert(image.id, [m.misnamed.clone(), m.failures.clone()]);
         self.front_end.judged(image.id, m);
         if self.basis.args.rounds_dir.is_some() {
@@ -131,6 +137,13 @@ impl protocol::Driver for Engine<'_, '_> {
     /// With `--back-out` the search has to find the units at fault: what they name stays.
     fn ends_when_worse(&self) -> bool {
         !self.basis.args.back_out
+    }
+
+    fn kept_worse(&mut self, trial: &protocol::Trial) {
+        let number = trial.image.and_then(|id| self.numbers.get(&id.overlay)).copied();
+        let round = conflicts::worse::Round::of(trial, &self.steps, number);
+        slip_exec::progress::note(|| round.note());
+        self.kept.push(round);
     }
 
     fn gate(&self, answer: &protocol::Judgment<Measured>) -> bool {
@@ -369,6 +382,8 @@ pub(super) fn run(
         front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
         turned: BTreeMap::new(),
+        numbers: BTreeMap::new(),
+        kept: Vec::new(),
     };
     let searched = engine.start(complete, first_id)?;
     let end = searched.as_ref().ok().and_then(|result| result.control.as_ref());
@@ -396,13 +411,14 @@ pub(super) fn run(
         turned,
         front_end,
         ends_accepted,
+        kept,
         ..
     } = engine;
-    let worse =
-        searched.as_ref().ok().and_then(|result| conflicts::worse::Round::last(result, &steps));
-    if let Some(round) = &worse {
+    let ended = searched.as_ref().ok().and_then(|r| conflicts::worse::Round::last(r, &steps));
+    if let Some(round) = &ended {
         slip_exec::progress::note(|| round.note());
     }
+    let worse = conflicts::worse::Worse { kept, last: ended };
     if let Ok(result) = &searched {
         conflicts::lost(&mut tried, &turned, &steps, &result.generations);
         p.read_holds(basis.round, result, &movers);
@@ -520,7 +536,20 @@ pub(super) fn run(
                     let in_core = if by_digest { judged.in_core()? } else { Vec::new() };
                     judged.for_texts = &in_core;
                     let applied = judged.apply(waivers, result.stop)?;
-                    let got_worse = worse.as_ref().map(|round| judged.got_worse(round));
+                    let mut held = rejected.clone();
+                    match &applied {
+                        conflicts::Applied::Accepted(..) => held.clear(),
+                        conflicts::Applied::Refused(_, over, by_texts) => {
+                            // They hold nothing back.
+                            let texts = by_texts.readers();
+                            let accepted = |id| over.is(id) || texts.contains(&id);
+                            held.retain(|id| !accepted(Digest(*id)));
+                        }
+                        conflicts::Applied::Wrong(.., refused) => {
+                            held.retain(|id| refused.contains(&Digest(*id)));
+                        }
+                    }
+                    let got_worse = judged.got_worse(&worse, &held);
                     if let conflicts::Applied::Refused(list, ..)
                     | conflicts::Applied::Wrong(list, ..) = &applied
                         && !looks_past
@@ -540,11 +569,6 @@ pub(super) fn run(
                             driver.waive(image, waived);
                         }
                         conflicts::Applied::Refused(mut list, over, by_texts) => {
-                            // They hold nothing back.
-                            let mut held = rejected.clone();
-                            let texts = by_texts.readers();
-                            let accepted = |id| over.is(id) || texts.contains(&id);
-                            held.retain(|id| !accepted(Digest(*id)));
                             let end = (result.stop, result.forward_stop);
                             let mut why = m.why_stopped(end, &held, left);
                             why.extend(got_worse);
@@ -559,9 +583,7 @@ pub(super) fn run(
                             driver.note_waived(image, by_texts);
                             unpublished = Some((why, list));
                         }
-                        conflicts::Applied::Wrong(mut list, why, refused) => {
-                            let mut held = rejected.clone();
-                            held.retain(|id| refused.contains(&Digest(*id)));
+                        conflicts::Applied::Wrong(mut list, why, _) => {
                             let end = (result.stop, result.forward_stop);
                             let mut said = m.why_stopped(end, &held, left);
                             said.extend(got_worse);
