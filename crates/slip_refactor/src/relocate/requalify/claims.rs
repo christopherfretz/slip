@@ -2416,10 +2416,11 @@ fn places_partly_claimed(
     groups: &BTreeMap<(FileId, u64, u64), Vec<Claim>>,
     offers: &HashMap<WrittenRefId, Offer>,
 ) -> HashSet<(FileId, u64, u64)> {
-    let mut by_end: HashMap<(FileId, u64), Vec<(u64, &[Claim])>> = HashMap::new();
+    // By the end of a place, where the ones that end there start.
+    let mut by_end: HashMap<(FileId, u64), Vec<u64>> = HashMap::new();
     for (&(file, lo, hi), group) in groups {
         if group.len() > 1 && group.iter().all(|c| offers.contains_key(&c.anchor)) {
-            by_end.entry((file, hi)).or_default().push((lo, group));
+            by_end.entry((file, hi)).or_default().push(lo);
         }
     }
     let mut out = HashSet::new();
@@ -2436,9 +2437,10 @@ fn places_partly_claimed(
         }
         let Ok(name) = ranges::file_range_or_why_in(&tokens, span) else { continue };
         let (lo, end) = (u64::from(name.lo), (name.file, u64::from(name.hi)));
-        for &(from, group) in by_end.get(&end).into_iter().flatten() {
-            if from <= lo && group.iter().all(|c| c.anchor != row.id) {
-                out.insert((end.0, from, end.1));
+        for &from in by_end.get(&end).into_iter().flatten() {
+            let place = (end.0, from, end.1);
+            if from <= lo && groups[&place].iter().all(|c| c.anchor != row.id) {
+                out.insert(place);
             }
         }
     }
