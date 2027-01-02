@@ -16659,6 +16659,42 @@ fn wp319_definition_time_directive_candidate_in_owned_namespace_keeps_its_templa
     assert!(!e.edited, "{}", done.summary());
 }
 
+/// WP-1145 §1: where nothing judges, a directive that the plan would have to write anew
+/// keeps the plan from reading any other one. `vend` finds nothing from `acme::proj`, and
+/// nothing writes it. So `legacy::other` is not proved either, though it does name its
+/// namespace from there, and both directives are refused.
+#[test]
+fn wp1145_a_directive_that_nothing_writes_leaves_the_others_unproved() {
+    let vend = "#pragma once
+namespace legacy { namespace vend { inline int pick(long) { return 1; } } }
+namespace legacy { namespace other { inline int more(long) { return 2; } } }
+";
+    let both = "#include \"dep/vend.h\"
+namespace legacy { namespace proj {
+using namespace vend;
+using namespace legacy::other;
+inline int use() { return 1; }
+} }
+int main() { return legacy::proj::use() - 1; }
+";
+    let alone = both.replace("using namespace vend;\n", "");
+    let refusals = |tag: &str, source: &str| {
+        let files = [("m.cpp", source), ("dep/vend.h", vend)];
+        let done = converge(tag, &files, &one("m.cpp"), "");
+        let e = engine(&done);
+        assert_eq!(e.accepted, e.refusals.is_empty(), "{}", done.summary());
+        e.refusals.clone()
+    };
+    let at = |directive: &str| {
+        let lo = both.find(directive).unwrap();
+        format!("directive_visibility_unknown m.cpp+{lo}..{}", lo + "using".len())
+    };
+    let want = [at("using namespace vend;"), at("using namespace legacy::other;")];
+    assert_eq!(refusals("wp1145_renamed_candidate", both), want);
+    // Control: alone, the second one is proved and kept.
+    assert_eq!(refusals("wp1145_no_renamed_candidate", &alone), [""; 0]);
+}
+
 #[test]
 fn wp319_definition_time_directive_candidate_in_dependency_keeps_its_template() {
     let source = format!("#include \"dep/old.h\"\n{WP319_UDIR_CALLS}");

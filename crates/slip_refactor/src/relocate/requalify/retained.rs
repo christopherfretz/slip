@@ -338,17 +338,7 @@ pub(super) fn namespace_projection<'u>(
     world: &World<'_>,
     new_root: Symbol,
 ) -> Option<NamespaceLookupAt<'u, 'static>> {
-    let openings = world.retained_openings()?;
-    let projection = Projection::from_openings(unit, &openings).ok()?;
-    check_coverage(&projection.edited, &projection.segments).ok()?;
-    let segments: Vec<_> = projection
-        .segments
-        .into_iter()
-        .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
-        .collect();
-    let view =
-        NamespaceLookupAt::with_split_segments(unit.ast(), unit.sm(), &segments, new_root, &[])
-            .ok()?;
+    let view = respelling_projection(unit, world, new_root)?;
     // WP-5160 can assume a retained nomination has been respelled. The pair
     // planner does not write that edit, so it cannot use this projection.
     if view.split_renamed_directive_candidates().into_iter().any(|(_, directive)| {
@@ -357,6 +347,25 @@ pub(super) fn namespace_projection<'u>(
         return None;
     }
     Some(view)
+}
+
+/// [`namespace_projection`] for a plan that respells the directives whose written
+/// name no longer finds the namespace that stays (WP-1145). The projection reads
+/// each as if it named that namespace still.
+pub(super) fn respelling_projection<'u>(
+    unit: &'u Unit<'u>,
+    world: &World<'_>,
+    new_root: Symbol,
+) -> Option<NamespaceLookupAt<'u, 'static>> {
+    let openings = world.retained_openings()?;
+    let projection = Projection::from_openings(unit, &openings).ok()?;
+    check_coverage(&projection.edited, &projection.segments).ok()?;
+    let segments: Vec<_> = projection
+        .segments
+        .into_iter()
+        .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
+        .collect();
+    NamespaceLookupAt::with_split_segments(unit.ast(), unit.sm(), &segments, new_root, &[]).ok()
 }
 
 fn added_directive<'a>(
