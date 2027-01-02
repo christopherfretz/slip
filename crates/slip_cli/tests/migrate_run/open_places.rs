@@ -243,7 +243,7 @@ fn wp1133_forty_open_places_of_a_file_are_one_item() {
 /// of them by name, in every list and in the summary.
 #[test]
 fn wp1149_an_item_of_open_places_names_every_reader() {
-    let files = program(BOTH, &[("ops.inc", section("Add", 1))]);
+    let files = open(&[("ops.inc", section("Add", 1))]);
     let more = ["y.cpp", "a.cpp", "x.cpp"].map(|file| (file, "#include \"link.h\"\n"));
     let all = ["a.cpp", "eval.cpp", "link.cpp", "m.cpp", "x.cpp", "y.cpp"];
     for standard in STANDARDS {
