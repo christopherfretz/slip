@@ -9,7 +9,7 @@ use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::judge::JUDGED_AGAIN;
-use crate::migrate_run::one_pass::{NOT_WRITTEN, Share};
+use crate::migrate_run::one_pass::{MACRO_SPLIT, NOT_WRITTEN, Share};
 use crate::migrate_run::readings::Wanted;
 use crate::migrate_run::second::{
     Decided, DigestKind, Digested, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, TextClass,
@@ -38,12 +38,15 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod digest;
+mod macro_locals;
 mod overrule;
 mod resolutions;
 pub(super) mod slots;
 mod spaces;
 mod stays;
 pub(super) mod worse;
+use macro_locals::is_of_kept;
+pub(super) use macro_locals::splits;
 use overrule::UnderEqual;
 use resolutions::{Cause, Names, RERUN, Resolution, Rules, Side};
 use spaces::Spaces;
@@ -1992,7 +1995,8 @@ impl Judged<'_> {
     /// WP-980. The `stay` line of each mover that stays for an opening and that a line
     /// can name.
     fn kept(&self) -> BTreeMap<Digest, String> {
-        let movers = self.p.trace.gaps.values().flat_map(|gap| &gap.movers).copied();
+        let movers = self.p.trace.gaps.values().flat_map(|gap| &gap.movers);
+        let movers = movers.chain(self.splits().flat_map(|split| &split.kept)).copied();
         resolutions::stay_lines(&movers.collect(), &self.plan.pin_names)
     }
 
@@ -2017,7 +2021,7 @@ impl Judged<'_> {
             row.evidence = said.into_bytes();
             row
         });
-        gaps.collect()
+        gaps.chain(self.splits().map(|split| self.split(split))).collect()
     }
 
     /// A row for each reader of `refused` that needs an edit at a place which keeps its
@@ -2108,7 +2112,7 @@ impl Judged<'_> {
     /// place too.
     fn sides(&self, item: &Item, names: &Names, told: &BTreeMap<Digest, Told>) -> Vec<Side> {
         // What stays for an opening is to move, though not in this image.
-        let kept = item.row.kind == NOT_WRITTEN;
+        let kept = is_of_kept(&item.row.kind);
         let moves = |key: &&Digest| kept || self.image.1.contains(key) || self.space(key).is_some();
         let around = item.enclosing.iter().filter(moves);
         let around = around.filter(|_| !item.subjects.iter().any(|key| moves(&key)));
@@ -2848,6 +2852,7 @@ impl Judged<'_> {
             if self.p.trace.past.plans > 0
                 || !self.basis.plan_gaps.is_empty()
                 || !self.p.trace.gaps.is_empty()
+                || self.splits().next().is_some()
             {
                 return self.left(causes, &BTreeSet::new());
             }
@@ -3001,7 +3006,7 @@ impl Steps {
         // way of its own to end the item.
         let of = roots.flat_map(|item| {
             let steps = self.of.get(own_text(item, "id")).map_or(&[][..], Vec::as_slice);
-            let together = own_text(item, "kind") == NOT_WRITTEN;
+            let together = is_of_kept(own_text(item, "kind"));
             steps.chunks(if together { 1 } else { steps.len().max(1) })
         });
         let mut lines = resolutions::proposed(of, given);

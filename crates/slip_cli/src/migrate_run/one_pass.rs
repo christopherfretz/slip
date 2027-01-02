@@ -17,6 +17,10 @@ pub(super) const CONFLICTS: &str = "conflicts";
 /// stay for an opening that is not written (WP-980).
 pub(super) const NOT_WRITTEN: &str = "opening_not_written";
 
+/// The same of one in which movers stay since they name what a read-only macro writes for
+/// one file, and another user of that stays (WP-1123).
+pub(super) const MACRO_SPLIT: &str = "macro_locals_split";
+
 /// Whether a run that publishes nothing stopped with `stop` because of what a
 /// judgment said. The report of the search keeps that word. A run that judged
 /// nothing keeps its own.
@@ -32,6 +36,7 @@ pub(super) fn is_conflict(stop: &str) -> bool {
             | "reader_not_accepted"
             | "verify_rejected"
             | NOT_WRITTEN
+            | MACRO_SPLIT
     )
 }
 
@@ -157,6 +162,7 @@ mod tests {
             assert!(is_conflict(stop), "{stop}");
         }
         assert!(is_conflict(NOT_WRITTEN));
+        assert!(is_conflict(MACRO_SPLIT));
         for stop in ["base_verified", "pass_abandoned", "incomplete_verification", "fold_error"] {
             assert!(!is_conflict(stop), "{stop}");
         }

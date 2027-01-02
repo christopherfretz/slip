@@ -22,7 +22,16 @@ impl Judged<'_> {
     ) -> Vec<Value> {
         let roots = self.plan.stay_roots().filter(|_| self.p.trace.past.plans == 0);
         let Some(mut roots) = roots else { return Vec::new() };
-        roots.roots.retain(|root| root.followers > 0);
+        // What a split call keeps back is told by the item of the call.
+        let told_there: BTreeSet<_> =
+            self.splits().flat_map(|split| split.locals.iter().chain(&split.kept)).collect();
+        let all_told = |key| {
+            let followers = self.table.followers_of(key, &roots.followers);
+            followers.iter().all(|follower| told_there.contains(follower))
+        };
+        roots.roots.retain(|root| {
+            root.followers > 0 && (told_there.is_empty() || !all_told(&root.why.key))
+        });
         let places = self.table.places(&roots.roots.iter().map(|root| root.why.key).collect());
         let not_parsed = self.not_parsed();
         let one = |root: &slip_reduce::fold::StayRoot<'_>| {
