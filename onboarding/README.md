@@ -10,6 +10,7 @@ Start with [first-look.md](first-look.md) to build and try it. To run a migratio
 | [`up-front.md`](up-front.md) | A namespace migration in one judged pass: it publishes, or it lists what is in the way; you resolve the list by steps and run again. **A rename edits the checkout.** |
 | [`after-first-verify.md`](after-first-verify.md) | What a long run found once its first verify step ended, read from its output folder while it goes on or after it was stopped: counts and times only. Read-only. |
 | [`whole-run-again.md`](whole-run-again.md) | A further run over a whole code base, after one that ended with a list: the settings, two short checks before it, what to watch, what to bring back, and the causes this version knows. A measurement; nothing is resolved. |
+| [`between-runs.md`](between-runs.md) | After a whole run that ended with a list and before the next one: four short checks (a few commands or small programs each) on what the list named, and what to send back from each. Read-only. |
 
 Scripts used by the procedures are in this folder:
 
@@ -45,6 +46,12 @@ cargo build --release -p slip_cli --bin slip
 ./target/release/slip --version
 git rev-parse HEAD
 ```
+
+**Added 2027-01-02, to v0.23 (the tool is unchanged; nothing to rebuild).** A new procedure,
+[between-runs.md](between-runs.md): what to check, in minutes and without a whole run, after a whole run
+ended with a list. Do its checks in their order and send each result when it is there. Check 1 decides
+whether a relative using-directive at which most readers did not parse is gone on this version; check 2
+asks for a small program of each reader that a round of steps made worse.
 
 **v0.23, 2027-01-02.** Update as above (the front end's revision is that of v0.22), rebuild, and use a new
 output directory with a new `--store`. **No option is new, removed or renamed, and no default changed.**
