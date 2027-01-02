@@ -227,8 +227,8 @@ fn visibility_site(
 /// plan writes its target or Kiln proves the written target still binds, pin
 /// the movers responsible for renaming its opening.
 ///
-/// In a judged run such a target is written from the global namespace instead
-/// (WP-1145), where the projection shows that the written name does not name the
+/// In a run that only proposes, such a target is written from the global namespace
+/// instead (WP-1145), where the projection shows that the written name does not name the
 /// nominee from its place in the image: as written it is no proposal, and the
 /// judge reads what the full name finds.
 pub(super) fn settle_unwritten_moved_targets(
@@ -250,7 +250,7 @@ pub(super) fn settle_unwritten_moved_targets(
     let terminals = std::cell::OnceCell::new();
     let projection = std::cell::OnceCell::new();
     let old_root = rule.from.last().ok_or("migrate rule `from` is empty")?;
-    let judged = builder.judged;
+    let proposes = builder.site_ladders;
     for (&d, (path, off)) in directive_sites {
         if world.side(d) != Side::M
             || after_image.get(&d).is_some_and(|a| {
@@ -279,7 +279,7 @@ pub(super) fn settle_unwritten_moved_targets(
             let view = projection.get_or_init(|| {
                 let [new_root] = rule.to.as_slice() else { return None };
                 let new_root = ast.symbols().intern(std::str::from_utf8(new_root).ok()?);
-                if !judged {
+                if !proposes {
                     return namespace_projection(unit, world, new_root);
                 }
                 // No edit reaches these, so their text has to find what it can.
@@ -297,7 +297,7 @@ pub(super) fn settle_unwritten_moved_targets(
             if as_written == Some(nominee) {
                 continue;
             }
-            if judged
+            if proposes
                 && as_written.is_some()
                 && let Some(full) = full_name(unit, ns_cache, primary)
                 && found(&full, true) == Some(nominee)
