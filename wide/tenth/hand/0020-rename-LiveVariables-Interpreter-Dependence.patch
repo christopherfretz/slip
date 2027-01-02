@@ -1,0 +1,1336 @@
+diff --git a/src/clang/include/clang/AST/DependenceFlags.h b/src/clang/include/clang/AST/DependenceFlags.h
+index 3b3c1af..31ec1d8 100644
+--- a/src/clang/include/clang/AST/DependenceFlags.h
++++ b/src/clang/include/clang/AST/DependenceFlags.h
+@@ -103,7 +103,7 @@ LLVM_COMMON_DEPENDENCE(TemplateArgumentDependence)
+ 
+ // A combined space of all dependence concepts for all node types.
+ // Used when aggregating dependence of nodes of different types.
+-class Dependence {
++class ClangDependence {
+ public:
+   enum Bits : uint8_t {
+     None = 0,
+@@ -142,51 +142,51 @@ public:
+     LLVM_MARK_AS_BITMASK_ENUM(/*LargestValue=*/VariablyModified)
+   };
+ 
+-  Dependence() : V(None) {}
++  ClangDependence() : V(None) {}
+ 
+-  Dependence(TypeDependence D)
++  ClangDependence(TypeDependence D)
+       : V(translate(D, TypeDependence::UnexpandedPack, UnexpandedPack) |
+           translate(D, TypeDependence::Instantiation, Instantiation) |
+           translate(D, TypeDependence::Dependent, Dependent) |
+           translate(D, TypeDependence::Error, Error) |
+           translate(D, TypeDependence::VariablyModified, VariablyModified)) {}
+ 
+-  Dependence(ExprDependence D)
++  ClangDependence(ExprDependence D)
+       : V(translate(D, ExprDependence::UnexpandedPack, UnexpandedPack) |
+              translate(D, ExprDependence::Instantiation, Instantiation) |
+              translate(D, ExprDependence::Type, Type) |
+              translate(D, ExprDependence::Value, Value) |
+              translate(D, ExprDependence::Error, Error)) {}
+ 
+-  Dependence(NestedNameSpecifierDependence D) :
++  ClangDependence(NestedNameSpecifierDependence D) :
+     V ( translate(D, NNSDependence::UnexpandedPack, UnexpandedPack) |
+             translate(D, NNSDependence::Instantiation, Instantiation) |
+             translate(D, NNSDependence::Dependent, Dependent) |
+             translate(D, NNSDependence::Error, Error)) {}
+ 
+-  Dependence(TemplateArgumentDependence D)
++  ClangDependence(TemplateArgumentDependence D)
+       : V(translate(D, TADependence::UnexpandedPack, UnexpandedPack) |
+           translate(D, TADependence::Instantiation, Instantiation) |
+           translate(D, TADependence::Dependent, Dependent) |
+           translate(D, TADependence::Error, Error)) {}
+ 
+-  Dependence(TemplateNameDependence D)
++  ClangDependence(TemplateNameDependence D)
+       : V(translate(D, TNDependence::UnexpandedPack, UnexpandedPack) |
+              translate(D, TNDependence::Instantiation, Instantiation) |
+              translate(D, TNDependence::Dependent, Dependent) |
+              translate(D, TNDependence::Error, Error)) {}
+ 
+   /// Extract only the syntactic portions of this type's dependence.
+-  Dependence syntactic() {
+-    Dependence Result = *this;
++  ClangDependence syntactic() {
++    ClangDependence Result = *this;
+     Result.V &= Syntactic;
+     return Result;
+   }
+ 
+   /// Extract the semantic portions of this type's dependence that apply even
+   /// to uses where the type does not appear syntactically.
+-  Dependence semantic() {
+-    Dependence Result = *this;
++  ClangDependence semantic() {
++    ClangDependence Result = *this;
+     Result.V &= Semantic;
+     return Result;
+   }
+@@ -245,19 +245,19 @@ private:
+ /// Computes dependencies of a reference with the name having template arguments
+ /// with \p TA dependencies.
+ inline ExprDependence toExprDependence(TemplateArgumentDependence TA) {
+-  return Dependence(TA).expr();
++  return ClangDependence(TA).expr();
+ }
+ inline ExprDependence toExprDependenceForImpliedType(TypeDependence D) {
+-  return Dependence(D).semantic().expr();
++  return ClangDependence(D).semantic().expr();
+ }
+ inline ExprDependence toExprDependenceAsWritten(TypeDependence D) {
+-  return Dependence(D).expr();
++  return ClangDependence(D).expr();
+ }
+ // Note: it's often necessary to strip `Dependent` from qualifiers.
+ // If V<T>:: refers to the current instantiation, NNS is considered dependent
+ // but the containing V<T>::foo likely isn't.
+ inline ExprDependence toExprDependence(NestedNameSpecifierDependence D) {
+-  return Dependence(D).expr();
++  return ClangDependence(D).expr();
+ }
+ inline ExprDependence turnTypeToValueDependence(ExprDependence D) {
+   // Type-dependent expressions are always be value-dependent, so we simply drop
+@@ -273,46 +273,46 @@ inline ExprDependence turnValueToTypeDependence(ExprDependence D) {
+ 
+ // Returned type-dependence will never have VariablyModified set.
+ inline TypeDependence toTypeDependence(ExprDependence D) {
+-  return Dependence(D).type();
++  return ClangDependence(D).type();
+ }
+ inline TypeDependence toTypeDependence(NestedNameSpecifierDependence D) {
+-  return Dependence(D).type();
++  return ClangDependence(D).type();
+ }
+ inline TypeDependence toTypeDependence(TemplateNameDependence D) {
+-  return Dependence(D).type();
++  return ClangDependence(D).type();
+ }
+ inline TypeDependence toTypeDependence(TemplateArgumentDependence D) {
+-  return Dependence(D).type();
++  return ClangDependence(D).type();
+ }
+ 
+ inline TypeDependence toSyntacticDependence(TypeDependence D) {
+-  return Dependence(D).syntactic().type();
++  return ClangDependence(D).syntactic().type();
+ }
+ inline TypeDependence toSemanticDependence(TypeDependence D) {
+-  return Dependence(D).semantic().type();
++  return ClangDependence(D).semantic().type();
+ }
+ 
+ inline NestedNameSpecifierDependence
+ toNestedNameSpecifierDependendence(TypeDependence D) {
+-  return Dependence(D).nestedNameSpecifier();
++  return ClangDependence(D).nestedNameSpecifier();
+ }
+ 
+ inline TemplateArgumentDependence
+ toTemplateArgumentDependence(TypeDependence D) {
+-  return Dependence(D).templateArgument();
++  return ClangDependence(D).templateArgument();
+ }
+ inline TemplateArgumentDependence
+ toTemplateArgumentDependence(TemplateNameDependence D) {
+-  return Dependence(D).templateArgument();
++  return ClangDependence(D).templateArgument();
+ }
+ inline TemplateArgumentDependence
+ toTemplateArgumentDependence(ExprDependence D) {
+-  return Dependence(D).templateArgument();
++  return ClangDependence(D).templateArgument();
+ }
+ 
+ inline TemplateNameDependence
+ toTemplateNameDependence(NestedNameSpecifierDependence D) {
+-  return Dependence(D).templateName();
++  return ClangDependence(D).templateName();
+ }
+ 
+ LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();
+diff --git a/src/clang/include/clang/Analysis/Analyses/LiveVariables.h b/src/clang/include/clang/Analysis/Analyses/LiveVariables.h
+index 8a3dd0c..dc30a30 100644
+--- a/src/clang/include/clang/Analysis/Analyses/LiveVariables.h
++++ b/src/clang/include/clang/Analysis/Analyses/LiveVariables.h
+@@ -25,7 +25,7 @@ class Stmt;
+ class DeclRefExpr;
+ class SourceManager;
+ 
+-class LiveVariables : public ManagedAnalysis {
++class ClangLiveVariables : public ManagedAnalysis {
+ public:
+   class LivenessValues {
+   public:
+@@ -48,7 +48,7 @@ public:
+     bool isLive(const Expr *E) const;
+     bool isLive(const VarDecl *D) const;
+ 
+-    friend class LiveVariables;
++    friend class ClangLiveVariables;
+   };
+ 
+   class Observer {
+@@ -67,10 +67,10 @@ public:
+     virtual void observerKill(const DeclRefExpr *DR) {}
+   };
+ 
+-  ~LiveVariables() override;
++  ~ClangLiveVariables() override;
+ 
+   /// Compute the liveness information for a given CFG.
+-  static std::unique_ptr<LiveVariables>
++  static std::unique_ptr<ClangLiveVariables>
+   computeLiveness(AnalysisDeclContext &analysisContext, bool killAtAssign);
+ 
+   /// Return true if a variable is live at the end of a
+@@ -97,7 +97,7 @@ public:
+ 
+   void runOnAllBlocks(Observer &obs);
+ 
+-  static std::unique_ptr<LiveVariables>
++  static std::unique_ptr<ClangLiveVariables>
+   create(AnalysisDeclContext &analysisContext) {
+     return computeLiveness(analysisContext, true);
+   }
+@@ -105,13 +105,13 @@ public:
+   static const void *getTag();
+ 
+ private:
+-  LiveVariables(void *impl);
++  ClangLiveVariables(void *impl);
+   void *impl;
+ };
+ 
+-class RelaxedLiveVariables : public LiveVariables {
++class RelaxedLiveVariables : public ClangLiveVariables {
+ public:
+-  static std::unique_ptr<LiveVariables>
++  static std::unique_ptr<ClangLiveVariables>
+   create(AnalysisDeclContext &analysisContext) {
+     return computeLiveness(analysisContext, false);
+   }
+diff --git a/src/clang/include/clang/Interpreter/Interpreter.h b/src/clang/include/clang/Interpreter/Interpreter.h
+index 7c92d39..69039bc 100644
+--- a/src/clang/include/clang/Interpreter/Interpreter.h
++++ b/src/clang/include/clang/Interpreter/Interpreter.h
+@@ -88,7 +88,7 @@ public:
+ };
+ 
+ /// Provides top-level interfaces for incremental compilation and execution.
+-class Interpreter {
++class ClangInterpreter {
+   std::unique_ptr<llvm::orc::ThreadSafeContext> TSCtx;
+   std::unique_ptr<IncrementalParser> IncrParser;
+   std::unique_ptr<IncrementalExecutor> IncrExecutor;
+@@ -111,7 +111,7 @@ class Interpreter {
+ 
+ protected:
+   // Derived classes can use an extended interface of the Interpreter.
+-  Interpreter(std::unique_ptr<CompilerInstance> CI, llvm::Error &Err,
++  ClangInterpreter(std::unique_ptr<CompilerInstance> CI, llvm::Error &Err,
+               std::unique_ptr<llvm::orc::LLJITBuilder> JITBuilder = nullptr);
+ 
+   // Create the internal IncrementalExecutor, or re-create it after calling
+@@ -129,11 +129,11 @@ protected:
+   virtual std::unique_ptr<RuntimeInterfaceBuilder> FindRuntimeInterface();
+ 
+ public:
+-  virtual ~Interpreter();
++  virtual ~ClangInterpreter();
+ 
+-  static llvm::Expected<std::unique_ptr<Interpreter>>
++  static llvm::Expected<std::unique_ptr<ClangInterpreter>>
+   create(std::unique_ptr<CompilerInstance> CI);
+-  static llvm::Expected<std::unique_ptr<Interpreter>>
++  static llvm::Expected<std::unique_ptr<ClangInterpreter>>
+   createWithCUDA(std::unique_ptr<CompilerInstance> CI,
+                  std::unique_ptr<CompilerInstance> DCI);
+   const ASTContext &getASTContext() const;
+diff --git a/src/clang/include/clang/Interpreter/Value.h b/src/clang/include/clang/Interpreter/Value.h
+index 942d48d..7dbb0f6 100644
+--- a/src/clang/include/clang/Interpreter/Value.h
++++ b/src/clang/include/clang/Interpreter/Value.h
+@@ -49,7 +49,7 @@ class raw_ostream;
+ namespace clang {
+ 
+ class ASTContext;
+-class Interpreter;
++class ClangInterpreter;
+ class QualType;
+ 
+ #if defined(_WIN32)
+@@ -110,7 +110,7 @@ public:
+   };
+ 
+   Value_clang() = default;
+-  Value_clang(Interpreter *In, void *Ty);
++  Value_clang(ClangInterpreter *In, void *Ty);
+   Value_clang(const Value_clang &RHS);
+   Value_clang(Value_clang &&RHS) noexcept;
+   Value_clang &operator=(const Value_clang &RHS);
+@@ -125,8 +125,8 @@ public:
+ 
+   ASTContext &getASTContext();
+   const ASTContext &getASTContext() const;
+-  Interpreter &getInterpreter();
+-  const Interpreter &getInterpreter() const;
++  ClangInterpreter &getInterpreter();
++  const ClangInterpreter &getInterpreter() const;
+   QualType getType() const;
+ 
+   bool isValid() const { return ValueKind != K_Unspecified; }
+@@ -192,7 +192,7 @@ protected:
+     }
+   };
+ 
+-  Interpreter *Interp = nullptr;
++  ClangInterpreter *Interp = nullptr;
+   void *OpaqueType = nullptr;
+   Storage Data;
+   Kind ValueKind = K_Unspecified;
+diff --git a/src/clang/lib/Analysis/LiveVariables.cpp b/src/clang/lib/Analysis/LiveVariables.cpp
+index 6df82ae..0a23c6e 100644
+--- a/src/clang/lib/Analysis/LiveVariables.cpp
++++ b/src/clang/lib/Analysis/LiveVariables.cpp
+@@ -31,19 +31,19 @@ public:
+   llvm::ImmutableSet<const Expr *>::Factory ESetFact;
+   llvm::ImmutableSet<const VarDecl *>::Factory DSetFact;
+   llvm::ImmutableSet<const BindingDecl *>::Factory BSetFact;
+-  llvm::DenseMap<const CFGBlock *, LiveVariables::LivenessValues> blocksEndToLiveness;
+-  llvm::DenseMap<const CFGBlock *, LiveVariables::LivenessValues> blocksBeginToLiveness;
+-  llvm::DenseMap<const Stmt *, LiveVariables::LivenessValues> stmtsToLiveness;
++  llvm::DenseMap<const CFGBlock *, ClangLiveVariables::LivenessValues> blocksEndToLiveness;
++  llvm::DenseMap<const CFGBlock *, ClangLiveVariables::LivenessValues> blocksBeginToLiveness;
++  llvm::DenseMap<const Stmt *, ClangLiveVariables::LivenessValues> stmtsToLiveness;
+   llvm::DenseMap<const DeclRefExpr *, unsigned> inAssignment;
+   const bool killAtAssign;
+ 
+-  LiveVariables::LivenessValues
+-  merge(LiveVariables::LivenessValues valsA,
+-        LiveVariables::LivenessValues valsB);
++  ClangLiveVariables::LivenessValues
++  merge(ClangLiveVariables::LivenessValues valsA,
++        ClangLiveVariables::LivenessValues valsB);
+ 
+-  LiveVariables::LivenessValues
+-  runOnBlock(const CFGBlock *block, LiveVariables::LivenessValues val,
+-             LiveVariables::Observer *obs = nullptr);
++  ClangLiveVariables::LivenessValues
++  runOnBlock(const CFGBlock *block, ClangLiveVariables::LivenessValues val,
++             ClangLiveVariables::Observer *obs = nullptr);
+ 
+   void dumpBlockLiveness(const SourceManager& M);
+   void dumpExprLiveness(const SourceManager& M);
+@@ -64,11 +64,11 @@ static LiveVariablesImpl &getImpl(void *x) {
+ // Operations and queries on LivenessValues.
+ //===----------------------------------------------------------------------===//
+ 
+-bool LiveVariables::LivenessValues::isLive(const Expr *E) const {
++bool ClangLiveVariables::LivenessValues::isLive(const Expr *E) const {
+   return liveExprs.contains(E);
+ }
+ 
+-bool LiveVariables::LivenessValues::isLive(const VarDecl *D) const {
++bool ClangLiveVariables::LivenessValues::isLive(const VarDecl *D) const {
+   if (const auto *DD = dyn_cast<DecompositionDecl>(D)) {
+     bool alive = false;
+     for (const BindingDecl *BD : DD->bindings())
+@@ -96,11 +96,11 @@ namespace {
+   }
+ } // namespace
+ 
+-void LiveVariables::Observer::anchor() { }
++void ClangLiveVariables::Observer::anchor() { }
+ 
+-LiveVariables::LivenessValues
+-LiveVariablesImpl::merge(LiveVariables::LivenessValues valsA,
+-                         LiveVariables::LivenessValues valsB) {
++ClangLiveVariables::LivenessValues
++LiveVariablesImpl::merge(ClangLiveVariables::LivenessValues valsA,
++                         ClangLiveVariables::LivenessValues valsB) {
+ 
+   llvm::ImmutableSetRef<const Expr *> SSetRefA(
+       valsA.liveExprs.getRootWithoutRetain(), ESetFact.getTreeFactory()),
+@@ -121,12 +121,12 @@ LiveVariablesImpl::merge(LiveVariables::LivenessValues valsA,
+ 
+   // asImmutableSet() canonicalizes the tree, allowing us to do an easy
+   // comparison afterwards.
+-  return LiveVariables::LivenessValues(SSetRefA.asImmutableSet(),
++  return ClangLiveVariables::LivenessValues(SSetRefA.asImmutableSet(),
+                                        DSetRefA.asImmutableSet(),
+                                        BSetRefA.asImmutableSet());
+ }
+ 
+-bool LiveVariables::LivenessValues::equals(const LivenessValues &V) const {
++bool ClangLiveVariables::LivenessValues::equals(const LivenessValues &V) const {
+   return liveExprs == V.liveExprs && liveDecls == V.liveDecls;
+ }
+ 
+@@ -138,15 +138,15 @@ static bool isAlwaysAlive(const VarDecl *D) {
+   return D->hasGlobalStorage();
+ }
+ 
+-bool LiveVariables::isLive(const CFGBlock *B, const VarDecl *D) {
++bool ClangLiveVariables::isLive(const CFGBlock *B, const VarDecl *D) {
+   return isAlwaysAlive(D) || getImpl(impl).blocksEndToLiveness[B].isLive(D);
+ }
+ 
+-bool LiveVariables::isLive(const Stmt *S, const VarDecl *D) {
++bool ClangLiveVariables::isLive(const Stmt *S, const VarDecl *D) {
+   return isAlwaysAlive(D) || getImpl(impl).stmtsToLiveness[S].isLive(D);
+ }
+ 
+-bool LiveVariables::isLive(const Stmt *Loc, const Expr *Val) {
++bool ClangLiveVariables::isLive(const Stmt *Loc, const Expr *Val) {
+   return getImpl(impl).stmtsToLiveness[Loc].isLive(Val);
+ }
+ 
+@@ -157,13 +157,13 @@ bool LiveVariables::isLive(const Stmt *Loc, const Expr *Val) {
+ namespace {
+ class TransferFunctions : public StmtVisitor<TransferFunctions> {
+   LiveVariablesImpl &LV;
+-  LiveVariables::LivenessValues &val;
+-  LiveVariables::Observer *observer;
++  ClangLiveVariables::LivenessValues &val;
++  ClangLiveVariables::Observer *observer;
+   const CFGBlock *currentBlock;
+ public:
+   TransferFunctions(LiveVariablesImpl &im,
+-                    LiveVariables::LivenessValues &Val,
+-                    LiveVariables::Observer *Observer,
++                    ClangLiveVariables::LivenessValues &Val,
++                    ClangLiveVariables::Observer *Observer,
+                     const CFGBlock *CurrentBlock)
+   : LV(im), val(Val), observer(Observer), currentBlock(CurrentBlock) {}
+ 
+@@ -475,10 +475,10 @@ void TransferFunctions::VisitUnaryOperator(UnaryOperator_clang *UO) {
+   }
+ }
+ 
+-LiveVariables::LivenessValues
++ClangLiveVariables::LivenessValues
+ LiveVariablesImpl::runOnBlock(const CFGBlock *block,
+-                              LiveVariables::LivenessValues val,
+-                              LiveVariables::Observer *obs) {
++                              ClangLiveVariables::LivenessValues val,
++                              ClangLiveVariables::Observer *obs) {
+ 
+   TransferFunctions TF(*this, val, obs, block);
+ 
+@@ -507,20 +507,20 @@ LiveVariablesImpl::runOnBlock(const CFGBlock *block,
+   return val;
+ }
+ 
+-void LiveVariables::runOnAllBlocks(LiveVariables::Observer &obs) {
++void ClangLiveVariables::runOnAllBlocks(ClangLiveVariables::Observer &obs) {
+   const CFG *cfg = getImpl(impl).analysisContext.getCFG();
+   for (CFG::const_iterator it = cfg->begin(), ei = cfg->end(); it != ei; ++it)
+     getImpl(impl).runOnBlock(*it, getImpl(impl).blocksEndToLiveness[*it], &obs);
+ }
+ 
+-LiveVariables::LiveVariables(void *im) : impl(im) {}
++ClangLiveVariables::ClangLiveVariables(void *im) : impl(im) {}
+ 
+-LiveVariables::~LiveVariables() {
++ClangLiveVariables::~ClangLiveVariables() {
+   delete (LiveVariablesImpl*) impl;
+ }
+ 
+-std::unique_ptr<LiveVariables>
+-LiveVariables::computeLiveness(AnalysisDeclContext &AC, bool killAtAssign) {
++std::unique_ptr<ClangLiveVariables>
++ClangLiveVariables::computeLiveness(AnalysisDeclContext &AC, bool killAtAssign) {
+ 
+   // No CFG?  Bail out.
+   CFG *cfg = AC.getCFG();
+@@ -572,16 +572,16 @@ LiveVariables::computeLiveness(AnalysisDeclContext &AC, bool killAtAssign) {
+     worklist.enqueuePredecessors(block);
+   }
+ 
+-  return std::unique_ptr<LiveVariables>(new LiveVariables(LV));
++  return std::unique_ptr<ClangLiveVariables>(new ClangLiveVariables(LV));
+ }
+ 
+-void LiveVariables::dumpBlockLiveness(const SourceManager &M) {
++void ClangLiveVariables::dumpBlockLiveness(const SourceManager &M) {
+   getImpl(impl).dumpBlockLiveness(M);
+ }
+ 
+ void LiveVariablesImpl::dumpBlockLiveness(const SourceManager &M) {
+   std::vector<const CFGBlock *> vec;
+-  for (llvm::DenseMap<const CFGBlock *, LiveVariables::LivenessValues>::iterator
++  for (llvm::DenseMap<const CFGBlock *, ClangLiveVariables::LivenessValues>::iterator
+        it = blocksEndToLiveness.begin(), ei = blocksEndToLiveness.end();
+        it != ei; ++it) {
+     vec.push_back(it->first);
+@@ -597,7 +597,7 @@ void LiveVariablesImpl::dumpBlockLiveness(const SourceManager &M) {
+     llvm::errs() << "\n[ B" << (*it)->getBlockID()
+                  << " (live variables at block exit) ]\n";
+ 
+-    LiveVariables::LivenessValues vals = blocksEndToLiveness[*it];
++    ClangLiveVariables::LivenessValues vals = blocksEndToLiveness[*it];
+     declVec.clear();
+ 
+     for (llvm::ImmutableSet<const VarDecl *>::iterator si =
+@@ -621,7 +621,7 @@ void LiveVariablesImpl::dumpBlockLiveness(const SourceManager &M) {
+   llvm::errs() << "\n";
+ }
+ 
+-void LiveVariables::dumpExprLiveness(const SourceManager &M) {
++void ClangLiveVariables::dumpExprLiveness(const SourceManager &M) {
+   getImpl(impl).dumpExprLiveness(M);
+ }
+ 
+@@ -639,5 +639,5 @@ void LiveVariablesImpl::dumpExprLiveness(const SourceManager &M) {
+   }
+ }
+ 
+-const void *LiveVariables::getTag() { static int x; return &x; }
++const void *ClangLiveVariables::getTag() { static int x; return &x; }
+ const void *RelaxedLiveVariables::getTag() { static int x; return &x; }
+diff --git a/src/clang/lib/Interpreter/DeviceOffload.cpp b/src/clang/lib/Interpreter/DeviceOffload.cpp
+index 07c9e30..ec9d7fd 100644
+--- a/src/clang/lib/Interpreter/DeviceOffload.cpp
++++ b/src/clang/lib/Interpreter/DeviceOffload.cpp
+@@ -24,7 +24,7 @@
+ namespace clang {
+ 
+ IncrementalCUDADeviceParser::IncrementalCUDADeviceParser(
+-    Interpreter &Interp, std::unique_ptr<CompilerInstance> Instance,
++    ClangInterpreter &Interp, std::unique_ptr<CompilerInstance> Instance,
+     IncrementalParser &HostParser, llvm::LLVMContext &LLVMCtx,
+     llvm::IntrusiveRefCntPtr<llvm::vfs::InMemoryFileSystem> FS,
+     llvm::Error &Err)
+diff --git a/src/clang/lib/Interpreter/DeviceOffload.h b/src/clang/lib/Interpreter/DeviceOffload.h
+index ce4f218..fa45253 100644
+--- a/src/clang/lib/Interpreter/DeviceOffload.h
++++ b/src/clang/lib/Interpreter/DeviceOffload.h
+@@ -22,7 +22,7 @@ namespace clang {
+ class IncrementalCUDADeviceParser : public IncrementalParser {
+ public:
+   IncrementalCUDADeviceParser(
+-      Interpreter &Interp, std::unique_ptr<CompilerInstance> Instance,
++      ClangInterpreter &Interp, std::unique_ptr<CompilerInstance> Instance,
+       IncrementalParser &HostParser, llvm::LLVMContext &LLVMCtx,
+       llvm::IntrusiveRefCntPtr<llvm::vfs::InMemoryFileSystem> VFS,
+       llvm::Error &Err);
+diff --git a/src/clang/lib/Interpreter/IncrementalParser.cpp b/src/clang/lib/Interpreter/IncrementalParser.cpp
+index b7c809c..8a68e5b 100644
+--- a/src/clang/lib/Interpreter/IncrementalParser.cpp
++++ b/src/clang/lib/Interpreter/IncrementalParser.cpp
+@@ -32,11 +32,11 @@
+ namespace clang {
+ 
+ class IncrementalASTConsumer final : public ASTConsumer {
+-  Interpreter &Interp;
++  ClangInterpreter &Interp;
+   std::unique_ptr<ASTConsumer> Consumer;
+ 
+ public:
+-  IncrementalASTConsumer(Interpreter &InterpRef, std::unique_ptr<ASTConsumer> C)
++  IncrementalASTConsumer(ClangInterpreter &InterpRef, std::unique_ptr<ASTConsumer> C)
+       : Interp(InterpRef), Consumer(std::move(C)) {}
+ 
+   bool HandleTopLevelDecl(DeclGroupRef DGR) override final {
+@@ -199,7 +199,7 @@ CodeGenerator *IncrementalParser::getCodeGen() const {
+ 
+ IncrementalParser::IncrementalParser() {}
+ 
+-IncrementalParser::IncrementalParser(Interpreter &Interp,
++IncrementalParser::IncrementalParser(ClangInterpreter &Interp,
+                                      std::unique_ptr<CompilerInstance> Instance,
+                                      llvm::LLVMContext &LLVMCtx,
+                                      llvm::Error &Err)
+diff --git a/src/clang/lib/Interpreter/IncrementalParser.h b/src/clang/lib/Interpreter/IncrementalParser.h
+index f63bce5..42004c0 100644
+--- a/src/clang/lib/Interpreter/IncrementalParser.h
++++ b/src/clang/lib/Interpreter/IncrementalParser.h
+@@ -32,7 +32,7 @@ class ASTConsumer;
+ class CodeGenerator;
+ class CompilerInstance;
+ class IncrementalAction;
+-class Interpreter;
++class ClangInterpreter;
+ class Parser;
+ /// Provides support for incremental compilation. Keeps track of the state
+ /// changes between the subsequent incremental input.
+@@ -65,7 +65,7 @@ protected:
+   IncrementalParser();
+ 
+ public:
+-  IncrementalParser(Interpreter &Interp,
++  IncrementalParser(ClangInterpreter &Interp,
+                     std::unique_ptr<CompilerInstance> Instance,
+                     llvm::LLVMContext &LLVMCtx, llvm::Error &Err);
+   virtual ~IncrementalParser();
+diff --git a/src/clang/lib/Interpreter/Interpreter.cpp b/src/clang/lib/Interpreter/Interpreter.cpp
+index 8c80ae3..aca0ebb 100644
+--- a/src/clang/lib/Interpreter/Interpreter.cpp
++++ b/src/clang/lib/Interpreter/Interpreter.cpp
+@@ -240,7 +240,7 @@ IncrementalCompilerBuilder::CreateCudaHost() {
+   return IncrementalCompilerBuilder::createCuda(false);
+ }
+ 
+-Interpreter::Interpreter(std::unique_ptr<CompilerInstance> CI,
++ClangInterpreter::ClangInterpreter(std::unique_ptr<CompilerInstance> CI,
+                          llvm::Error &ErrOut,
+                          std::unique_ptr<llvm::orc::LLJITBuilder> JITBuilder)
+     : JITBuilder(std::move(JITBuilder)) {
+@@ -269,7 +269,7 @@ Interpreter::Interpreter(std::unique_ptr<CompilerInstance> CI,
+   }
+ }
+ 
+-Interpreter::~Interpreter() {
++ClangInterpreter::~ClangInterpreter() {
+   if (IncrExecutor) {
+     if (llvm::Error Err = IncrExecutor->cleanUp())
+       llvm::report_fatal_error(
+@@ -304,11 +304,11 @@ const char *const Runtimes = R"(
+   EXTERN_C void __clang_Interpreter_SetValueNoAlloc(void *This, void *OutVal, void *OpaqueType, ...);
+ )";
+ 
+-llvm::Expected<std::unique_ptr<Interpreter>>
+-Interpreter::create(std::unique_ptr<CompilerInstance> CI) {
++llvm::Expected<std::unique_ptr<ClangInterpreter>>
++ClangInterpreter::create(std::unique_ptr<CompilerInstance> CI) {
+   llvm::Error Err = llvm::Error::success();
+   auto Interp =
+-      std::unique_ptr<Interpreter>(new Interpreter(std::move(CI), Err));
++      std::unique_ptr<ClangInterpreter>(new ClangInterpreter(std::move(CI), Err));
+   if (Err)
+     return std::move(Err);
+ 
+@@ -323,8 +323,8 @@ Interpreter::create(std::unique_ptr<CompilerInstance> CI) {
+   return std::move(Interp);
+ }
+ 
+-llvm::Expected<std::unique_ptr<Interpreter>>
+-Interpreter::createWithCUDA(std::unique_ptr<CompilerInstance> CI,
++llvm::Expected<std::unique_ptr<ClangInterpreter>>
++ClangInterpreter::createWithCUDA(std::unique_ptr<CompilerInstance> CI,
+                             std::unique_ptr<CompilerInstance> DCI) {
+   // avoid writing fat binary to disk using an in-memory virtual file system
+   llvm::IntrusiveRefCntPtr<llvm::vfs::InMemoryFileSystem> IMVFS =
+@@ -335,7 +335,7 @@ Interpreter::createWithCUDA(std::unique_ptr<CompilerInstance> CI,
+   OverlayVFS->pushOverlay(IMVFS);
+   CI->createFileManager(OverlayVFS);
+ 
+-  auto Interp = Interpreter::create(std::move(CI));
++  auto Interp = ClangInterpreter::create(std::move(CI));
+   if (auto E = Interp.takeError())
+     return std::move(E);
+ 
+@@ -351,15 +351,15 @@ Interpreter::createWithCUDA(std::unique_ptr<CompilerInstance> CI,
+   return Interp;
+ }
+ 
+-const CompilerInstance *Interpreter::getCompilerInstance() const {
++const CompilerInstance *ClangInterpreter::getCompilerInstance() const {
+   return IncrParser->getCI();
+ }
+ 
+-CompilerInstance *Interpreter::getCompilerInstance() {
++CompilerInstance *ClangInterpreter::getCompilerInstance() {
+   return IncrParser->getCI();
+ }
+ 
+-llvm::Expected<llvm::orc::LLJIT &> Interpreter::getExecutionEngine() {
++llvm::Expected<llvm::orc::LLJIT &> ClangInterpreter::getExecutionEngine() {
+   if (!IncrExecutor) {
+     if (auto Err = CreateExecutor())
+       return std::move(Err);
+@@ -368,27 +368,27 @@ llvm::Expected<llvm::orc::LLJIT &> Interpreter::getExecutionEngine() {
+   return IncrExecutor->GetExecutionEngine();
+ }
+ 
+-ASTContext &Interpreter::getASTContext() {
++ASTContext &ClangInterpreter::getASTContext() {
+   return getCompilerInstance()->getASTContext();
+ }
+ 
+-const ASTContext &Interpreter::getASTContext() const {
++const ASTContext &ClangInterpreter::getASTContext() const {
+   return getCompilerInstance()->getASTContext();
+ }
+ 
+-void Interpreter::markUserCodeStart() {
++void ClangInterpreter::markUserCodeStart() {
+   assert(!InitPTUSize && "We only do this once");
+   InitPTUSize = IncrParser->getPTUs().size();
+ }
+ 
+-size_t Interpreter::getEffectivePTUSize() const {
++size_t ClangInterpreter::getEffectivePTUSize() const {
+   std::list<PartialTranslationUnit> &PTUs = IncrParser->getPTUs();
+   assert(PTUs.size() >= InitPTUSize && "empty PTU list?");
+   return PTUs.size() - InitPTUSize;
+ }
+ 
+ llvm::Expected<PartialTranslationUnit &>
+-Interpreter::Parse(llvm::StringRef Code) {
++ClangInterpreter::Parse(llvm::StringRef Code) {
+   // If we have a device parser, parse it first.
+   // The generated code will be included in the host compilation
+   if (DeviceParser) {
+@@ -414,7 +414,7 @@ createJITTargetMachineBuilder(const std::string &TT) {
+   return llvm::orc::JITTargetMachineBuilder(llvm::Triple(TT));
+ }
+ 
+-llvm::Error Interpreter::CreateExecutor() {
++llvm::Error ClangInterpreter::CreateExecutor() {
+   if (IncrExecutor)
+     return llvm::make_error<llvm::StringError>("Operation failed. "
+                                                "Execution engine exists",
+@@ -447,9 +447,9 @@ llvm::Error Interpreter::CreateExecutor() {
+   return Err;
+ }
+ 
+-void Interpreter::ResetExecutor() { IncrExecutor.reset(); }
++void ClangInterpreter::ResetExecutor() { IncrExecutor.reset(); }
+ 
+-llvm::Error Interpreter::Execute(PartialTranslationUnit &T) {
++llvm::Error ClangInterpreter::Execute(PartialTranslationUnit &T) {
+   assert(T.TheModule);
+   if (!IncrExecutor) {
+     auto Err = CreateExecutor();
+@@ -466,7 +466,7 @@ llvm::Error Interpreter::Execute(PartialTranslationUnit &T) {
+   return llvm::Error::success();
+ }
+ 
+-llvm::Error Interpreter::ParseAndExecute(llvm::StringRef Code, Value_clang *V) {
++llvm::Error ClangInterpreter::ParseAndExecute(llvm::StringRef Code, Value_clang *V) {
+ 
+   auto PTU = Parse(Code);
+   if (!PTU)
+@@ -486,7 +486,7 @@ llvm::Error Interpreter::ParseAndExecute(llvm::StringRef Code, Value_clang *V) {
+ }
+ 
+ llvm::Expected<llvm::orc::ExecutorAddr>
+-Interpreter::getSymbolAddress(GlobalDecl GD) const {
++ClangInterpreter::getSymbolAddress(GlobalDecl GD) const {
+   if (!IncrExecutor)
+     return llvm::make_error<llvm::StringError>("Operation failed. "
+                                                "No execution engine",
+@@ -496,7 +496,7 @@ Interpreter::getSymbolAddress(GlobalDecl GD) const {
+ }
+ 
+ llvm::Expected<llvm::orc::ExecutorAddr>
+-Interpreter::getSymbolAddress(llvm::StringRef IRName) const {
++ClangInterpreter::getSymbolAddress(llvm::StringRef IRName) const {
+   if (!IncrExecutor)
+     return llvm::make_error<llvm::StringError>("Operation failed. "
+                                                "No execution engine",
+@@ -506,7 +506,7 @@ Interpreter::getSymbolAddress(llvm::StringRef IRName) const {
+ }
+ 
+ llvm::Expected<llvm::orc::ExecutorAddr>
+-Interpreter::getSymbolAddressFromLinkerName(llvm::StringRef Name) const {
++ClangInterpreter::getSymbolAddressFromLinkerName(llvm::StringRef Name) const {
+   if (!IncrExecutor)
+     return llvm::make_error<llvm::StringError>("Operation failed. "
+                                                "No execution engine",
+@@ -515,7 +515,7 @@ Interpreter::getSymbolAddressFromLinkerName(llvm::StringRef Name) const {
+   return IncrExecutor->getSymbolAddress(Name, IncrementalExecutor::LinkerName);
+ }
+ 
+-llvm::Error Interpreter::Undo(unsigned N) {
++llvm::Error ClangInterpreter::Undo(unsigned N) {
+ 
+   std::list<PartialTranslationUnit> &PTUs = IncrParser->getPTUs();
+   if (N > getEffectivePTUSize())
+@@ -534,7 +534,7 @@ llvm::Error Interpreter::Undo(unsigned N) {
+   return llvm::Error::success();
+ }
+ 
+-llvm::Error Interpreter::LoadDynamicLibrary(const char *name) {
++llvm::Error ClangInterpreter::LoadDynamicLibrary(const char *name) {
+   auto EE = getExecutionEngine();
+   if (!EE)
+     return EE.takeError();
+@@ -551,7 +551,7 @@ llvm::Error Interpreter::LoadDynamicLibrary(const char *name) {
+ }
+ 
+ llvm::Expected<llvm::orc::ExecutorAddr>
+-Interpreter::CompileDtorCall(CXXRecordDecl *CXXRD) {
++ClangInterpreter::CompileDtorCall(CXXRecordDecl *CXXRD) {
+   assert(CXXRD && "Cannot compile a destructor for a nullptr");
+   if (auto Dtor = Dtors.find(CXXRD); Dtor != Dtors.end())
+     return Dtor->getSecond();
+@@ -578,10 +578,10 @@ static constexpr llvm::StringRef MagicRuntimeInterface[] = {
+     "__clang_Interpreter_SetValueCopyArr", "__ci_newtag"};
+ 
+ static std::unique_ptr<RuntimeInterfaceBuilder>
+-createInProcessRuntimeInterfaceBuilder(Interpreter &Interp, ASTContext &Ctx,
++createInProcessRuntimeInterfaceBuilder(ClangInterpreter &Interp, ASTContext &Ctx,
+                                        Sema &S);
+ 
+-std::unique_ptr<RuntimeInterfaceBuilder> Interpreter::FindRuntimeInterface() {
++std::unique_ptr<RuntimeInterfaceBuilder> ClangInterpreter::FindRuntimeInterface() {
+   if (llvm::all_of(ValuePrintingInfo, [](Expr *E) { return E != nullptr; }))
+     return nullptr;
+ 
+@@ -622,7 +622,7 @@ std::unique_ptr<RuntimeInterfaceBuilder> Interpreter::FindRuntimeInterface() {
+ namespace {
+ 
+ class InterfaceKindVisitor
+-    : public TypeVisitor<InterfaceKindVisitor, Interpreter::InterfaceKind> {
++    : public TypeVisitor<InterfaceKindVisitor, ClangInterpreter::InterfaceKind> {
+   friend class InProcessRuntimeInterfaceBuilder;
+ 
+   ASTContext &Ctx;
+@@ -634,39 +634,39 @@ public:
+   InterfaceKindVisitor(ASTContext &Ctx, Sema &S, Expr *E)
+       : Ctx(Ctx), S(S), E(E) {}
+ 
+-  Interpreter::InterfaceKind VisitRecordType(const RecordType *Ty) {
+-    return Interpreter::InterfaceKind::WithAlloc;
++  ClangInterpreter::InterfaceKind VisitRecordType(const RecordType *Ty) {
++    return ClangInterpreter::InterfaceKind::WithAlloc;
+   }
+ 
+-  Interpreter::InterfaceKind
++  ClangInterpreter::InterfaceKind
+   VisitMemberPointerType(const MemberPointerType *Ty) {
+-    return Interpreter::InterfaceKind::WithAlloc;
++    return ClangInterpreter::InterfaceKind::WithAlloc;
+   }
+ 
+-  Interpreter::InterfaceKind
++  ClangInterpreter::InterfaceKind
+   VisitConstantArrayType(const ConstantArrayType *Ty) {
+-    return Interpreter::InterfaceKind::CopyArray;
++    return ClangInterpreter::InterfaceKind::CopyArray;
+   }
+ 
+-  Interpreter::InterfaceKind
++  ClangInterpreter::InterfaceKind
+   VisitFunctionProtoType(const FunctionProtoType *Ty) {
+     HandlePtrType(Ty);
+-    return Interpreter::InterfaceKind::NoAlloc;
++    return ClangInterpreter::InterfaceKind::NoAlloc;
+   }
+ 
+-  Interpreter::InterfaceKind VisitPointerType(const PointerType_clang *Ty) {
++  ClangInterpreter::InterfaceKind VisitPointerType(const PointerType_clang *Ty) {
+     HandlePtrType(Ty);
+-    return Interpreter::InterfaceKind::NoAlloc;
++    return ClangInterpreter::InterfaceKind::NoAlloc;
+   }
+ 
+-  Interpreter::InterfaceKind VisitReferenceType(const ReferenceType *Ty) {
++  ClangInterpreter::InterfaceKind VisitReferenceType(const ReferenceType *Ty) {
+     ExprResult AddrOfE = S.CreateBuiltinUnaryOp(SourceLocation(), UO_AddrOf, E);
+     assert(!AddrOfE.isInvalid() && "Can not create unary expression");
+     Args.push_back(AddrOfE.get());
+-    return Interpreter::InterfaceKind::NoAlloc;
++    return ClangInterpreter::InterfaceKind::NoAlloc;
+   }
+ 
+-  Interpreter::InterfaceKind VisitBuiltinType(const BuiltinType *Ty) {
++  ClangInterpreter::InterfaceKind VisitBuiltinType(const BuiltinType *Ty) {
+     if (Ty->isNullPtrType())
+       Args.push_back(E);
+     else if (Ty->isFloatingType())
+@@ -677,12 +677,12 @@ public:
+       // Do we need to still run `E`?
+     }
+ 
+-    return Interpreter::InterfaceKind::NoAlloc;
++    return ClangInterpreter::InterfaceKind::NoAlloc;
+   }
+ 
+-  Interpreter::InterfaceKind VisitEnumType(const EnumType *Ty) {
++  ClangInterpreter::InterfaceKind VisitEnumType(const EnumType *Ty) {
+     HandleIntegralOrEnumType(Ty);
+-    return Interpreter::InterfaceKind::NoAlloc;
++    return ClangInterpreter::InterfaceKind::NoAlloc;
+   }
+ 
+ private:
+@@ -708,12 +708,12 @@ private:
+ };
+ 
+ class InProcessRuntimeInterfaceBuilder : public RuntimeInterfaceBuilder {
+-  Interpreter &Interp;
++  ClangInterpreter &Interp;
+   ASTContext &Ctx;
+   Sema &S;
+ 
+ public:
+-  InProcessRuntimeInterfaceBuilder(Interpreter &Interp, ASTContext &C, Sema &S)
++  InProcessRuntimeInterfaceBuilder(ClangInterpreter &Interp, ASTContext &C, Sema &S)
+       : Interp(Interp), Ctx(C), S(S) {}
+ 
+   TransformExprFunction *getPrintValueTransformer() override {
+@@ -752,15 +752,15 @@ private:
+ 
+     // We push the last parameter based on the type of the Expr. Note we need
+     // special care for rvalue struct.
+-    Interpreter::InterfaceKind Kind = Visitor.Visit(&*DesugaredTy);
++    ClangInterpreter::InterfaceKind Kind = Visitor.Visit(&*DesugaredTy);
+     switch (Kind) {
+-    case Interpreter::InterfaceKind::WithAlloc:
+-    case Interpreter::InterfaceKind::CopyArray: {
++    case ClangInterpreter::InterfaceKind::WithAlloc:
++    case ClangInterpreter::InterfaceKind::CopyArray: {
+       // __clang_Interpreter_SetValueWithAlloc.
+       ExprResult AllocCall = B->S.ActOnCallExpr(
+           /*Scope=*/nullptr,
+           B->Interp
+-              .getValuePrintingInfo()[Interpreter::InterfaceKind::WithAlloc],
++              .getValuePrintingInfo()[ClangInterpreter::InterfaceKind::WithAlloc],
+           E->getBeginLoc(), Visitor.Args, E->getEndLoc());
+       assert(!AllocCall.isInvalid() && "Can't create runtime interface call!");
+ 
+@@ -776,7 +776,7 @@ private:
+       }
+ 
+       // __clang_Interpreter_SetValueCopyArr.
+-      if (Kind == Interpreter::InterfaceKind::CopyArray) {
++      if (Kind == ClangInterpreter::InterfaceKind::CopyArray) {
+         const auto *ConstantArrTy =
+             cast<ConstantArrayType>(DesugaredTy.getTypePtr());
+         size_t ArrSize = B->Ctx.getConstantArrayElementCount(ConstantArrTy);
+@@ -785,12 +785,12 @@ private:
+         return B->S.ActOnCallExpr(
+             /*Scope *=*/nullptr,
+             B->Interp
+-                .getValuePrintingInfo()[Interpreter::InterfaceKind::CopyArray],
++                .getValuePrintingInfo()[ClangInterpreter::InterfaceKind::CopyArray],
+             SourceLocation(), Args, SourceLocation());
+       }
+       Expr *Args[] = {
+           AllocCall.get(),
+-          B->Interp.getValuePrintingInfo()[Interpreter::InterfaceKind::NewTag]};
++          B->Interp.getValuePrintingInfo()[ClangInterpreter::InterfaceKind::NewTag]};
+       ExprResult CXXNewCall = B->S.BuildCXXNew(
+           E->getSourceRange(),
+           /*UseGlobal=*/true, /*PlacementLParen=*/SourceLocation(), Args,
+@@ -805,10 +805,10 @@ private:
+                                       /*DiscardedValue=*/false);
+     }
+       // __clang_Interpreter_SetValueNoAlloc.
+-    case Interpreter::InterfaceKind::NoAlloc: {
++    case ClangInterpreter::InterfaceKind::NoAlloc: {
+       return B->S.ActOnCallExpr(
+           /*Scope=*/nullptr,
+-          B->Interp.getValuePrintingInfo()[Interpreter::InterfaceKind::NoAlloc],
++          B->Interp.getValuePrintingInfo()[ClangInterpreter::InterfaceKind::NoAlloc],
+           E->getBeginLoc(), Visitor.Args, E->getEndLoc());
+     }
+     default:
+@@ -819,7 +819,7 @@ private:
+ } // namespace
+ 
+ static std::unique_ptr<RuntimeInterfaceBuilder>
+-createInProcessRuntimeInterfaceBuilder(Interpreter &Interp, ASTContext &Ctx,
++createInProcessRuntimeInterfaceBuilder(ClangInterpreter &Interp, ASTContext &Ctx,
+                                        Sema &S) {
+   return std::make_unique<InProcessRuntimeInterfaceBuilder>(Interp, Ctx, S);
+ }
+@@ -838,7 +838,7 @@ createInProcessRuntimeInterfaceBuilder(Interpreter &Interp, ASTContext &Ctx,
+ //   new (__clang_Interpreter_SetValueWithAlloc(ThisInterp, OpaqueValue,
+ //   xQualType)) (x);
+ 
+-Expr *Interpreter::SynthesizeExpr(Expr *E) {
++Expr *ClangInterpreter::SynthesizeExpr(Expr *E) {
+   Sema &S = getCompilerInstance()->getSema();
+   ASTContext &Ctx = S.getASTContext();
+ 
+@@ -871,14 +871,14 @@ REPL_EXTERNAL_VISIBILITY void *
+ __clang_Interpreter_SetValueWithAlloc(void *This, void *OutVal,
+                                       void *OpaqueType) {
+   Value_clang &VRef = *(Value_clang *)OutVal;
+-  VRef = Value_clang(static_cast<Interpreter *>(This), OpaqueType);
++  VRef = Value_clang(static_cast<ClangInterpreter *>(This), OpaqueType);
+   return VRef.getPtr();
+ }
+ 
+ extern "C" void REPL_EXTERNAL_VISIBILITY __clang_Interpreter_SetValueNoAlloc(
+     void *This, void *OutVal, void *OpaqueType, ...) {
+   Value_clang &VRef = *(Value_clang *)OutVal;
+-  Interpreter *I = static_cast<Interpreter *>(This);
++  ClangInterpreter *I = static_cast<ClangInterpreter *>(This);
+   VRef = Value_clang(I, OpaqueType);
+   if (VRef.isVoid())
+     return;
+diff --git a/src/clang/lib/Interpreter/Value.cpp b/src/clang/lib/Interpreter/Value.cpp
+index 534bf4a..09650a4 100644
+--- a/src/clang/lib/Interpreter/Value.cpp
++++ b/src/clang/lib/Interpreter/Value.cpp
+@@ -120,7 +120,7 @@ static Value_clang::Kind ConvertQualTypeToKind(const ASTContext &Ctx, QualType Q
+   }
+ }
+ 
+-Value_clang::Value_clang(Interpreter *In, void *Ty) : Interp(In), OpaqueType(Ty) {
++Value_clang::Value_clang(ClangInterpreter *In, void *Ty) : Interp(In), OpaqueType(Ty) {
+   setKind(ConvertQualTypeToKind(getASTContext(), getType()));
+   if (ValueKind == K_PtrOrObj) {
+     QualType Canon = getType().getCanonicalType();
+@@ -130,7 +130,7 @@ Value_clang::Value_clang(Interpreter *In, void *Ty) : Interp(In), OpaqueType(Ty)
+          Canon->isMemberPointerType())) {
+       IsManuallyAlloc = true;
+       // Compile dtor function.
+-      Interpreter &Interp = getInterpreter();
++      ClangInterpreter &Interp = getInterpreter();
+       void *DtorF = nullptr;
+       size_t ElementsSize = 1;
+       QualType DtorTy = getType();
+@@ -235,13 +235,13 @@ QualType Value_clang::getType() const {
+   return QualType::getFromOpaquePtr(OpaqueType);
+ }
+ 
+-Interpreter &Value_clang::getInterpreter() {
++ClangInterpreter &Value_clang::getInterpreter() {
+   assert(Interp != nullptr &&
+          "Can't get interpreter from a default constructed value");
+   return *Interp;
+ }
+ 
+-const Interpreter &Value_clang::getInterpreter() const {
++const ClangInterpreter &Value_clang::getInterpreter() const {
+   assert(Interp != nullptr &&
+          "Can't get interpreter from a default constructed value");
+   return *Interp;
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/DeadStoresChecker.cpp b/src/clang/lib/StaticAnalyzer/Checkers/DeadStoresChecker.cpp
+index ca21ca0..e5276df 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/DeadStoresChecker.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/DeadStoresChecker.cpp
+@@ -127,7 +127,7 @@ public:
+                         BugReporter &BR) const;
+ };
+ 
+-class DeadStoreObs : public LiveVariables::Observer {
++class DeadStoreObs : public ClangLiveVariables::Observer {
+   const CFG &cfg;
+   ASTContext &Ctx;
+   BugReporter& BR;
+@@ -152,7 +152,7 @@ public:
+ 
+   ~DeadStoreObs() override {}
+ 
+-  bool isLive(const LiveVariables::LivenessValues &Live, const VarDecl *D) {
++  bool isLive(const ClangLiveVariables::LivenessValues &Live, const VarDecl *D) {
+     if (Live.isLive(D))
+       return true;
+     // Lazily construct the set that records which VarDecls are in
+@@ -264,7 +264,7 @@ public:
+ 
+   void CheckVarDecl(const VarDecl *VD, const Expr *Ex, const Expr *Val,
+                     DeadStoreKind dsk,
+-                    const LiveVariables::LivenessValues &Live) {
++                    const ClangLiveVariables::LivenessValues &Live) {
+ 
+     if (!VD->hasLocalStorage())
+       return;
+@@ -284,7 +284,7 @@ public:
+   }
+ 
+   void CheckDeclRef(const DeclRefExpr *DR, const Expr *Val, DeadStoreKind dsk,
+-                    const LiveVariables::LivenessValues& Live) {
++                    const ClangLiveVariables::LivenessValues& Live) {
+     if (const VarDecl *VD = dyn_cast<VarDecl>(DR->getDecl()))
+       CheckVarDecl(VD, DR, Val, dsk, Live);
+   }
+@@ -313,7 +313,7 @@ public:
+   }
+ 
+   void observeStmt(const Stmt *S, const CFGBlock *block,
+-                   const LiveVariables::LivenessValues &Live) override {
++                   const ClangLiveVariables::LivenessValues &Live) override {
+ 
+     currentBlock = block;
+ 
+@@ -540,7 +540,7 @@ void DeadStoresChecker::checkASTCodeBody(const Decl *D, AnalysisManager &mgr,
+     if (FD->isTemplateInstantiation())
+       return;
+ 
+-  if (LiveVariables *L = mgr.getAnalysis<LiveVariables>(D)) {
++  if (ClangLiveVariables *L = mgr.getAnalysis<ClangLiveVariables>(D)) {
+     CFG &cfg = *mgr.getCFG(D);
+     AnalysisDeclContext *AC = mgr.getAnalysisDeclContext(D);
+     ParentMap &pmap = mgr.getParentMap(D);
+diff --git a/src/clang/lib/StaticAnalyzer/Checkers/DebugCheckers.cpp b/src/clang/lib/StaticAnalyzer/Checkers/DebugCheckers.cpp
+index c4e7a43..658464d 100644
+--- a/src/clang/lib/StaticAnalyzer/Checkers/DebugCheckers.cpp
++++ b/src/clang/lib/StaticAnalyzer/Checkers/DebugCheckers.cpp
+@@ -111,7 +111,7 @@ class LiveVariablesDumper : public Checker<check::ASTCodeBody> {
+ public:
+   void checkASTCodeBody(const Decl *D, AnalysisManager& mgr,
+                         BugReporter &BR) const {
+-    if (LiveVariables* L = mgr.getAnalysis<LiveVariables>(D)) {
++    if (ClangLiveVariables* L = mgr.getAnalysis<ClangLiveVariables>(D)) {
+       L->dumpBlockLiveness(mgr.getSourceManager());
+     }
+   }
+@@ -135,7 +135,7 @@ class LiveExpressionsDumper : public Checker<check::ASTCodeBody> {
+ public:
+   void checkASTCodeBody(const Decl *D, AnalysisManager& Mgr,
+                         BugReporter &BR) const {
+-    if (LiveVariables *L = Mgr.getAnalysis<RelaxedLiveVariables>(D))
++    if (ClangLiveVariables *L = Mgr.getAnalysis<RelaxedLiveVariables>(D))
+       L->dumpExprLiveness(Mgr.getSourceManager());
+   }
+ };
+diff --git a/src/clang/tools/clang-repl/ClangRepl.cpp b/src/clang/tools/clang-repl/ClangRepl.cpp
+index 9cfc704..23f06c1 100644
+--- a/src/clang/tools/clang-repl/ClangRepl.cpp
++++ b/src/clang/tools/clang-repl/ClangRepl.cpp
+@@ -83,9 +83,9 @@ static int checkDiagErrors(const clang::CompilerInstance *CI, bool HasError) {
+ 
+ struct ReplListCompleter {
+   clang::IncrementalCompilerBuilder &CB;
+-  clang::Interpreter &MainInterp;
++  clang::ClangInterpreter &MainInterp;
+   ReplListCompleter(clang::IncrementalCompilerBuilder &CB,
+-                    clang::Interpreter &Interp)
++                    clang::ClangInterpreter &Interp)
+       : CB(CB), MainInterp(Interp){};
+ 
+   std::vector<llvm::LineEditor::Completion> operator()(llvm::StringRef Buffer,
+@@ -117,7 +117,7 @@ ReplListCompleter::operator()(llvm::StringRef Buffer, size_t Pos,
+ 
+   size_t Lines =
+       std::count(Buffer.begin(), std::next(Buffer.begin(), Pos), '\n') + 1;
+-  auto Interp = clang::Interpreter::create(std::move(*CI));
++  auto Interp = clang::ClangInterpreter::create(std::move(*CI));
+ 
+   if (auto Err = Interp.takeError()) {
+     // log the error and returns an empty vector;
+@@ -200,11 +200,11 @@ int main(int argc, const char **argv) {
+   if (CudaEnabled)
+     DeviceCI->LoadRequestedPlugins();
+ 
+-  std::unique_ptr<clang::Interpreter> Interp;
++  std::unique_ptr<clang::ClangInterpreter> Interp;
+ 
+   if (CudaEnabled) {
+     Interp = ExitOnErr(
+-        clang::Interpreter::createWithCUDA(std::move(CI), std::move(DeviceCI)));
++        clang::ClangInterpreter::createWithCUDA(std::move(CI), std::move(DeviceCI)));
+ 
+     if (CudaPath.empty()) {
+       ExitOnErr(Interp->LoadDynamicLibrary("libcudart.so"));
+@@ -213,7 +213,7 @@ int main(int argc, const char **argv) {
+       ExitOnErr(Interp->LoadDynamicLibrary(CudaRuntimeLibPath.c_str()));
+     }
+   } else
+-    Interp = ExitOnErr(clang::Interpreter::create(std::move(CI)));
++    Interp = ExitOnErr(clang::ClangInterpreter::create(std::move(CI)));
+ 
+   bool HasError = false;
+ 
+diff --git a/src/clang/unittests/Interpreter/CodeCompletionTest.cpp b/src/clang/unittests/Interpreter/CodeCompletionTest.cpp
+index 72fcce7..34dc675 100644
+--- a/src/clang/unittests/Interpreter/CodeCompletionTest.cpp
++++ b/src/clang/unittests/Interpreter/CodeCompletionTest.cpp
+@@ -26,13 +26,13 @@ auto CB = clang::IncrementalCompilerBuilder();
+ 
+ class CodeCompletionTest : public InterpreterTestBase {
+ public:
+-  std::unique_ptr<Interpreter> Interp;
++  std::unique_ptr<ClangInterpreter> Interp;
+ 
+   void SetUp() override {
+     if (!HostSupportsJIT())
+       GTEST_SKIP();
+     std::unique_ptr<CompilerInstance> CI = cantFail(CB.CreateCpp());
+-    this->Interp = cantFail(clang::Interpreter::create(std::move(CI)));
++    this->Interp = cantFail(clang::ClangInterpreter::create(std::move(CI)));
+   }
+ 
+   std::vector<std::string> runComp(llvm::StringRef Input, llvm::Error &ErrR) {
+@@ -42,7 +42,7 @@ public:
+       return {};
+     }
+ 
+-    auto ComplInterp = clang::Interpreter::create(std::move(*ComplCI));
++    auto ComplInterp = clang::ClangInterpreter::create(std::move(*ComplCI));
+     if (auto Err = ComplInterp.takeError()) {
+       ErrR = std::move(Err);
+       return {};
+diff --git a/src/clang/unittests/Interpreter/ExceptionTests/InterpreterExceptionTest.cpp b/src/clang/unittests/Interpreter/ExceptionTests/InterpreterExceptionTest.cpp
+index bc2bd11..4dc3978 100644
+--- a/src/clang/unittests/Interpreter/ExceptionTests/InterpreterExceptionTest.cpp
++++ b/src/clang/unittests/Interpreter/ExceptionTests/InterpreterExceptionTest.cpp
+@@ -45,7 +45,7 @@ using namespace clang;
+ 
+ namespace {
+ using Args = std::vector<const char *>;
+-static std::unique_ptr<Interpreter>
++static std::unique_ptr<ClangInterpreter>
+ createInterpreter(const Args &ExtraArgs = {},
+                   DiagnosticConsumer *Client = nullptr) {
+   Args ClangArgs = {"-Xclang", "-emit-llvm-only"};
+@@ -55,7 +55,7 @@ createInterpreter(const Args &ExtraArgs = {},
+   auto CI = cantFail(CB.CreateCpp());
+   if (Client)
+     CI->getDiagnostics().setClient(Client, /*ShouldOwnClient=*/false);
+-  return cantFail(clang::Interpreter::create(std::move(CI)));
++  return cantFail(clang::ClangInterpreter::create(std::move(CI)));
+ }
+ 
+ #ifdef CLANG_INTERPRETER_PLATFORM_CANNOT_CREATE_LLJIT
+@@ -112,7 +112,7 @@ extern "C" int throw_exception() {
+   return 0;
+ }
+     )";
+-  std::unique_ptr<Interpreter> Interp = createInterpreter();
++  std::unique_ptr<ClangInterpreter> Interp = createInterpreter();
+   // FIXME: Re-enable the excluded target triples.
+   const clang::CompilerInstance *CI = Interp->getCompilerInstance();
+   const llvm::Triple &Triple = CI->getASTContext().getTargetInfo().getTriple();
+diff --git a/src/clang/unittests/Interpreter/IncrementalProcessingTest.cpp b/src/clang/unittests/Interpreter/IncrementalProcessingTest.cpp
+index 4d7841a..b6206f6 100644
+--- a/src/clang/unittests/Interpreter/IncrementalProcessingTest.cpp
++++ b/src/clang/unittests/Interpreter/IncrementalProcessingTest.cpp
+@@ -64,7 +64,7 @@ TEST_F(IncrementalProcessingTest, EmitCXXGlobalInitFunc) {
+   auto CB = clang::IncrementalCompilerBuilder();
+   CB.SetCompilerArgs(ClangArgv);
+   auto CI = cantFail(CB.CreateCpp());
+-  auto Interp = llvm::cantFail(Interpreter::create(std::move(CI)));
++  auto Interp = llvm::cantFail(ClangInterpreter::create(std::move(CI)));
+ 
+   std::array<clang::PartialTranslationUnit *, 2> PTUs;
+ 
+diff --git a/src/clang/unittests/Interpreter/InterpreterExtensionsTest.cpp b/src/clang/unittests/Interpreter/InterpreterExtensionsTest.cpp
+index 5f1f29c..c996487 100644
+--- a/src/clang/unittests/Interpreter/InterpreterExtensionsTest.cpp
++++ b/src/clang/unittests/Interpreter/InterpreterExtensionsTest.cpp
+@@ -65,7 +65,7 @@ public:
+   }
+ };
+ 
+-class RecordRuntimeIBMetrics : public Interpreter {
++class RecordRuntimeIBMetrics : public ClangInterpreter {
+   struct NoopRuntimeInterfaceBuilder : public RuntimeInterfaceBuilder {
+     NoopRuntimeInterfaceBuilder(Sema &S) : S(S) {}
+ 
+@@ -89,7 +89,7 @@ class RecordRuntimeIBMetrics : public Interpreter {
+ public:
+   // Inherit with using wouldn't make it public
+   RecordRuntimeIBMetrics(std::unique_ptr<CompilerInstance> CI, llvm::Error &Err)
+-      : Interpreter(std::move(CI), Err) {}
++      : ClangInterpreter(std::move(CI), Err) {}
+ 
+   std::unique_ptr<RuntimeInterfaceBuilder> FindRuntimeInterface() override {
+     assert(RuntimeIBPtr == nullptr && "We create the builder only once");
+@@ -117,7 +117,7 @@ TEST_F(InterpreterExtensionsTest, FindRuntimeInterface) {
+   EXPECT_EQ(1U, Interp.RuntimeIBPtr->TransformerQueries);
+ }
+ 
+-class CustomJBInterpreter : public Interpreter {
++class CustomJBInterpreter : public ClangInterpreter {
+   using CustomJITBuilderCreatorFunction =
+       std::function<llvm::Expected<std::unique_ptr<llvm::orc::LLJITBuilder>>()>;
+   CustomJITBuilderCreatorFunction JBCreator = nullptr;
+@@ -125,14 +125,14 @@ class CustomJBInterpreter : public Interpreter {
+ public:
+   CustomJBInterpreter(std::unique_ptr<CompilerInstance> CI, llvm::Error &ErrOut,
+                       std::unique_ptr<llvm::orc::LLJITBuilder> JB)
+-      : Interpreter(std::move(CI), ErrOut, std::move(JB)) {}
++      : ClangInterpreter(std::move(CI), ErrOut, std::move(JB)) {}
+ 
+   ~CustomJBInterpreter() override {
+     // Skip cleanUp() because it would trigger LLJIT default dtors
+-    Interpreter::ResetExecutor();
++    ClangInterpreter::ResetExecutor();
+   }
+ 
+-  llvm::Error CreateExecutor() { return Interpreter::CreateExecutor(); }
++  llvm::Error CreateExecutor() { return ClangInterpreter::CreateExecutor(); }
+ };
+ 
+ TEST_F(InterpreterExtensionsTest, DefaultCrossJIT) {
+diff --git a/src/clang/unittests/Interpreter/InterpreterTest.cpp b/src/clang/unittests/Interpreter/InterpreterTest.cpp
+index 2551a19..42b7f53 100644
+--- a/src/clang/unittests/Interpreter/InterpreterTest.cpp
++++ b/src/clang/unittests/Interpreter/InterpreterTest.cpp
+@@ -39,7 +39,7 @@ class InterpreterTest : public InterpreterTestBase {
+ };
+ 
+ using Args = std::vector<const char *>;
+-static std::unique_ptr<Interpreter>
++static std::unique_ptr<ClangInterpreter>
+ createInterpreter(const Args &ExtraArgs = {},
+                   DiagnosticConsumer *Client = nullptr) {
+   Args ClangArgs = {"-Xclang", "-emit-llvm-only"};
+@@ -49,7 +49,7 @@ createInterpreter(const Args &ExtraArgs = {},
+   auto CI = cantFail(CB.CreateCpp());
+   if (Client)
+     CI->getDiagnostics().setClient(Client, /*ShouldOwnClient=*/false);
+-  return cantFail(clang::Interpreter::create(std::move(CI)));
++  return cantFail(clang::ClangInterpreter::create(std::move(CI)));
+ }
+ 
+ static size_t DeclsSize(TranslationUnitDecl *PTUDecl) {
+@@ -57,7 +57,7 @@ static size_t DeclsSize(TranslationUnitDecl *PTUDecl) {
+ }
+ 
+ TEST_F(InterpreterTest, Sanity) {
+-  std::unique_ptr<Interpreter> Interp = createInterpreter();
++  std::unique_ptr<ClangInterpreter> Interp = createInterpreter();
+ 
+   using PTU = PartialTranslationUnit;
+ 
+@@ -73,7 +73,7 @@ static std::string DeclToString(Decl *D) {
+ }
+ 
+ TEST_F(InterpreterTest, IncrementalInputTopLevelDecls) {
+-  std::unique_ptr<Interpreter> Interp = createInterpreter();
++  std::unique_ptr<ClangInterpreter> Interp = createInterpreter();
+   auto R1 = Interp->Parse("int var1 = 42; int f() { return var1; }");
+   // gtest doesn't expand into explicit bool conversions.
+   EXPECT_TRUE(!!R1);
+@@ -190,7 +190,7 @@ static std::string MangleName(NamedDecl *ND) {
+ }
+ 
+ TEST_F(InterpreterTest, FindMangledNameSymbol) {
+-  std::unique_ptr<Interpreter> Interp = createInterpreter();
++  std::unique_ptr<ClangInterpreter> Interp = createInterpreter();
+ 
+   auto &PTU(cantFail(Interp->Parse("int f(const char*) {return 0;}")));
+   EXPECT_EQ(1U, DeclsSize(PTU.TUPart));
+@@ -221,7 +221,7 @@ TEST_F(InterpreterTest, FindMangledNameSymbol) {
+ #endif // _WIN32
+ }
+ 
+-static Value_clang AllocateObject(TypeDecl *TD, Interpreter &Interp) {
++static Value_clang AllocateObject(TypeDecl *TD, ClangInterpreter &Interp) {
+   std::string Name = TD->getQualifiedNameAsString();
+   Value_clang Addr;
+   // FIXME: Consider providing an option in clang::Value to take ownership of
+@@ -233,7 +233,7 @@ static Value_clang AllocateObject(TypeDecl *TD, Interpreter &Interp) {
+   return Addr;
+ }
+ 
+-static NamedDecl *LookupSingleName(Interpreter &Interp, const char *Name) {
++static NamedDecl *LookupSingleName(ClangInterpreter &Interp, const char *Name) {
+   Sema &SemaRef = Interp.getCompilerInstance()->getSema();
+   ASTContext &C = SemaRef.getASTContext();
+   DeclarationName DeclName = &C.Idents.get(Name);
+@@ -248,7 +248,7 @@ TEST_F(InterpreterTest, InstantiateTemplate) {
+   // -fdelayed-template-parsing we try adding the newly created decl to the
+   // active PTU which causes an assert.
+   std::vector<const char *> Args = {"-fno-delayed-template-parsing"};
+-  std::unique_ptr<Interpreter> Interp = createInterpreter(Args);
++  std::unique_ptr<ClangInterpreter> Interp = createInterpreter(Args);
+ 
+   llvm::cantFail(Interp->Parse("extern \"C\" int printf(const char*,...);"
+                                "class A {};"
+@@ -284,7 +284,7 @@ TEST_F(InterpreterTest, InstantiateTemplate) {
+ 
+ TEST_F(InterpreterTest, Value) {
+   std::vector<const char *> Args = {"-fno-sized-deallocation"};
+-  std::unique_ptr<Interpreter> Interp = createInterpreter(Args);
++  std::unique_ptr<ClangInterpreter> Interp = createInterpreter(Args);
+ 
+   Value_clang V1;
+   llvm::cantFail(Interp->ParseAndExecute("int x = 42;"));
