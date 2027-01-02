@@ -153,7 +153,8 @@ fn wp1007_a_line_that_is_wrong_in_itself_ends_the_run() {
     assert!(said.contains("is not in the namespace of `--from`"), "{said}");
 }
 
-/// §3: the item of `unit_unknown` is that of WP-992 and WP-999, field by field.
+/// §3: the item of `unit_unknown` is that of WP-992 and WP-999, field by field, with the
+/// field `all_readers` of WP-945 §3.
 #[test]
 fn wp1007_an_item_of_unit_unknown_is_as_it_was() {
     let ran = wp1007("unplaced", "", &[("m.cpp", REFUSED), ("b.cpp", FINE)], &[]);

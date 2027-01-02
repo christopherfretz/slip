@@ -254,6 +254,8 @@ pub(super) struct Rules<'a> {
     pub root: &'a str,
     /// A reader is compiled as C++20 or later.
     pub cxx20: bool,
+    /// The steps file has the line `waive-class name-text`.
+    pub names_waived: bool,
 }
 
 /// WP-1122. The step of an item whose place has the spellings `left`. The search takes one while
@@ -369,6 +371,12 @@ impl Rules<'_> {
         if cause.class == NAME_TEXT {
             for stay in &mut out {
                 stay.workaround = true;
+            }
+            // The line accepts each reader that it can, so no item is left that it is for
+            // (`spec/landed/migrate/WP-1146.md` §1).
+            debug_assert!(!self.names_waived, "an item offers a line that the steps file has");
+            if self.names_waived {
+                return out;
             }
             out.insert(
                 0,
