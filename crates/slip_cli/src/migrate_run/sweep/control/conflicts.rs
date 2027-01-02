@@ -2651,7 +2651,9 @@ impl Judged<'_> {
             locals(&mut rows);
             // After the rows that say nothing of their reader, so that one without a row left
             // gets none of these.
-            let under_equal = self.under_an_equal_digest(&mut rows, &over, accepted);
+            let mut under_equal = self.under_an_equal_digest(&mut rows, &over, accepted);
+            // They still say what an open place is of.
+            let is_joined = self.joined_names(&over);
             // The findings that are in an item of the digest are still known.
             let findings = self.under_digest(&refused, &mut rows).map(|rows| group(rows, &name));
             let grouped = |rows| {
@@ -2683,6 +2685,7 @@ impl Judged<'_> {
                     return None;
                 }
                 let mut rows = rows.clone();
+                rows.retain(|row| !is_joined(row));
                 rows.extend(others);
                 Some(grouped(rows))
             };
@@ -2694,6 +2697,9 @@ impl Judged<'_> {
                 with_others(&seen)
             });
             let all = with_others(&seen().collect::<Vec<_>>());
+            if all.is_some() {
+                under_equal.extend(rows.iter().filter(|row| is_joined(row)).cloned());
+            }
             Ok(Causes {
                 refused: refused.clone(),
                 items: all.unwrap_or(items),

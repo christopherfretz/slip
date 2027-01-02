@@ -354,8 +354,8 @@ impl VerifyWalk<'_> {
         through: Option<Through<'_>>,
     ) -> Result<Judged, String> {
         let lookups = unit.lookups().ok_or("the front end recorded no lookup log")?;
-        let made = std::mem::take(&mut output.made);
-        let fixed = std::mem::take(&mut output.fixed);
+        let mut made = std::mem::take(&mut output.made);
+        let mut fixed = std::mem::take(&mut output.fixed);
         let symbols = std::mem::take(&mut output.symbols);
         let owners = std::mem::take(&mut output.owners);
         // Kiln runs this callback on its own thread. Count nested calls
@@ -365,6 +365,7 @@ impl VerifyWalk<'_> {
         let (mut post, verdict) =
             compare_live(self, unit.inputs(), lookups, input, output, through)?;
         self.work.frontend_runs += observer_frontend_runs() - before;
+        moved_onto_existing(&post.one_sided, &mut made, &mut fixed);
         // Asked only of an observer that the comparison refuses.
         if verdict.kind == VerdictKind::Mismatch
             && let Some((overlay, read)) = overlay
@@ -377,6 +378,37 @@ impl VerifyWalk<'_> {
         }
         Ok(Judged { post, verdict, made, fixed, symbols, owners })
     }
+}
+
+/// WP-1152. `Declared.existing` has keys of the whole program, and an entity that comes to one of
+/// them in this image is matched like the one that had it before. This observer's own comparison
+/// (`one_sided`) tells the two apart: the key from which the rule makes the other one is gone, and
+/// the other one is new. Such an entity is in `made` and not in `fixed`, so the fold
+/// (`spec/verify.md` §9.6) joins it with the one that another observer had there before. Where
+/// this observer had both, the key is not new, and its own comparison answers.
+fn moved_onto_existing(
+    one_sided: &HashSet<(FindingKind, Digest)>,
+    made: &mut Vec<slip_digest::Made>,
+    fixed: &mut Vec<slip_digest::Fixed>,
+) {
+    fixed.retain(|f| {
+        let came = f.moved.filter(|(was, _)| {
+            one_sided.contains(&(FindingKind::Removed, *was))
+                && one_sided.contains(&(FindingKind::Added, f.key))
+        });
+        let Some((key, rule)) = came else { return true };
+        made.push(slip_digest::Made {
+            key,
+            rule,
+            post: Some(f.key),
+            file: f.file.clone(),
+            line: f.line,
+            column: f.column,
+            name: f.name.clone(),
+            entity: f.entity,
+        });
+        false
+    });
 }
 
 /// Section 71 (`spec/landed/verify/WP-948.md`): in one rename request
@@ -667,6 +699,10 @@ fn compare_live(
         comparison.findings.retain(|f| f.kind != FindingKind::SideEffectUnplaced);
     }
     comparison.notes = notes;
+    let one_sided = comparison.findings.iter().filter_map(|f| Some((f.kind, f.key?)));
+    post.one_sided = one_sided
+        .filter(|(kind, _)| matches!(kind, FindingKind::Removed | FindingKind::Added))
+        .collect();
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
     post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
@@ -2094,6 +2130,9 @@ struct Post {
     reparsed: u64,
     /// The findings of each kind, by [`kind_index`].
     by_kind: [u64; FindingKind::COUNT],
+    /// The keys that the comparison finds in one image only (`removed`, `added`), all of them
+    /// (WP-1152). In memory only.
+    one_sided: HashSet<(FindingKind, Digest)>,
     /// `verify.derived.operands_one_sided` (§4 step 3, WP-156 fix round
     /// 5), present only when not 0.
     operands_one_sided: u64,
@@ -2434,6 +2473,7 @@ impl Post {
             differing: 0,
             reparsed: 0,
             by_kind: [0; FindingKind::COUNT],
+            one_sided: HashSet::new(),
             operands_one_sided: 0,
             names: Names {
                 units: output
@@ -2499,6 +2539,7 @@ impl Post {
         let Post {
             directives: _,
             aliases: _,
+            one_sided: _,
             mut counters,
             mut digests,
             rule_use,
@@ -4510,6 +4551,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             column: 1,
             name: name.to_owned(),
             through: Vec::new(),
+            moved: None,
             entity: dummy_entity,
         };
         let made = vec![
@@ -4553,6 +4595,47 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `spec/landed/migrate/WP-1152.md` §2: an entity with a key of `existing` is `made` where the
+    /// reader's comparison has its old key as `removed` and its new one as `added`, and only there.
+    #[test]
+    fn wp1152_what_comes_to_an_existing_key_is_made_there() {
+        let (was, now, other) = (Digest([1; 32]), Digest([2; 32]), Digest([3; 32]));
+        let (removed, added) = ((FindingKind::Removed, was), (FindingKind::Added, now));
+        let listed = |moved, one_sided: &[(FindingKind, Digest)]| {
+            let entry = slip_digest::Fixed {
+                key: now,
+                as_: slip_digest::FixedAs::M,
+                file: b"/s/m.cpp".to_vec(),
+                line: 2,
+                column: 29,
+                name: "acme::k()".to_owned(),
+                through: Vec::new(),
+                moved,
+                entity: slip_digest::DeclId::new(1),
+            };
+            let (mut made, mut fixed) = (Vec::new(), vec![entry]);
+            moved_onto_existing(&one_sided.iter().copied().collect(), &mut made, &mut fixed);
+            assert_eq!(made.len() + fixed.len(), 1);
+            made.pop()
+        };
+        let made = listed(Some((was, 4)), &[removed, added]).unwrap();
+        assert_eq!((made.key, made.post, made.rule), (was, Some(now), 4));
+        assert_eq!((&*made.file, made.line, made.column), (&b"/s/m.cpp"[..], 2, 29));
+        // It was there before, or the reader had both, or something else went or came.
+        for one_sided in [
+            &[][..],
+            &[removed],
+            &[added],
+            &[removed, (FindingKind::Added, other)],
+            &[(FindingKind::Removed, other), added],
+            &[(FindingKind::Changed, was), (FindingKind::Changed, now)],
+        ] {
+            assert_eq!(listed(Some((was, 4)), one_sided), None, "{one_sided:?}");
+        }
+        // An entity of a file that is not owned.
+        assert_eq!(listed(None, &[removed, added]), None);
+    }
+
     // WP-150 stage 2 fix round 1 (SF1 #11; SF2): exact 4096-byte `Fixed.name`
     // is not clipped (`verify.ownership.clipped == 0`); names > 4096 bytes
     // (including multi-byte UTF-8 straddling byte 4096) are clipped cleanly at
@@ -4571,6 +4654,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             column: 1,
             name,
             through: Vec::new(),
+            moved: None,
             entity: slip_digest::DeclId::new(1),
         };
 
@@ -4628,6 +4712,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             column: 1,
             name: "old::hook(int)".to_owned(),
             through: Vec::new(),
+            moved: None,
             entity: slip_digest::DeclId::new(1),
         }];
         let mut published = HashSet::new();

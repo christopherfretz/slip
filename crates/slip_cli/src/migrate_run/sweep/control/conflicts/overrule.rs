@@ -37,6 +37,16 @@ pub(super) struct UnderEqual {
     pub ids: BTreeSet<String>,
 }
 
+impl Extend<Row> for UnderEqual {
+    fn extend<T: IntoIterator<Item = Row>>(&mut self, rows: T) {
+        for row in rows {
+            self.rows += 1;
+            self.ids.insert(row.id());
+            self.readers.extend(row.reader);
+        }
+    }
+}
+
 impl UnderEqual {
     pub fn json(&self) -> Value {
         json_obj(vec![
@@ -54,6 +64,12 @@ pub(super) struct Spoken {
     pub by_texts: waive::Accepted,
     /// Every refused reader is accepted here, and the image is refused all the same.
     pub image_refused: bool,
+}
+
+/// Whether the digest speaks for the reader of `row`, which stays refused for something else.
+fn speaks_for(over: &Overruled, row: &Row) -> bool {
+    let of = row.reader.and_then(|reader| over.refused.get(&reader));
+    of.is_some_and(|(.., bar)| *bar != Bar::Unspoken)
 }
 
 impl Judged<'_> {
@@ -203,10 +219,7 @@ impl Judged<'_> {
         over: &Overruled,
         accepted: bool,
     ) -> UnderEqual {
-        let speaks = |row: &Row| {
-            let of = row.reader.and_then(|reader| over.refused.get(&reader));
-            of.is_some_and(|(.., bar)| *bar != Bar::Unspoken)
-        };
+        let speaks = |row: &Row| speaks_for(over, row);
         let is_under = |row: &Row| {
             let finding = row.finding.is_some() && row.class == Class::Proof;
             finding && row.kind != DENOTES_OTHER && speaks(row)
@@ -224,12 +237,18 @@ impl Judged<'_> {
             return UnderEqual::default();
         }
         let mut out = UnderEqual::default();
-        for row in rows.extract_if(.., |row| is_under(row)) {
-            out.rows += 1;
-            out.ids.insert(row.id());
-            out.readers.extend(row.reader);
-        }
+        out.extend(rows.extract_if(.., |row| is_under(row)));
         out
+    }
+
+    /// Whether a row says that a name finds the entity with which the image joins its own, in a
+    /// reader for which an equal digest speaks. The item of the two declarations has all that
+    /// such a row says (`spec/landed/migrate/WP-1152.md` §3).
+    pub(super) fn joined_names<'o>(&self, over: &'o Overruled) -> impl Fn(&Row) -> bool + use<'o> {
+        let issues = self.m.verdict.issues.iter().filter(|_| self.digest_judges);
+        let pairs: BTreeSet<_> =
+            issues.filter_map(|issue| self.merged(issue)).map(|row| row.rivals).collect();
+        move |row| row.kind == DENOTES_OTHER && pairs.contains(&row.rivals) && speaks_for(over, row)
     }
 
     /// The refused readers that are accepted for the texts in their digests, with the class
