@@ -594,11 +594,11 @@ fn wp1133_a_blinded_place_with_an_item_at_it_is_listed_once() {
     let mut m = measured(&p, &[], &[]);
     let open = gate::Open { asked: [reader(1)].into(), others: vec![reader(2)], parsed: true };
     m.open.insert(at(10), open);
-    let (path, lo, ..) = coordinates(&at(10));
-    let (path, lo) = (path.to_vec(), lo);
+    let blinded = at(10);
+    let (path, lo, ..) = coordinates(&blinded);
     for (said_at, slots) in [(lo, 0), (lo + 100, 1)] {
         let mut error = Row::new(Some(reader(1)), Class::Spelling, "sema_ambiguous_reference");
-        error.at = Some(At::Offset(path.clone(), said_at));
+        error.at = Some(At::Offset(path.to_vec(), said_at));
         let items = group(vec![error], &name);
         for unparsed in [false, true] {
             let rows = with(&m, &Physical::default(), &p, |judged| {

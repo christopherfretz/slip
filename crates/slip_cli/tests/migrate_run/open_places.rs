@@ -267,12 +267,12 @@ fn wp1133_what_only_a_plan_past_a_clash_shows_is_not_counted() {
         let list = json::parse(list.as_bytes()).unwrap();
         let (past, proposed): (Vec<_>, Vec<_>) =
             items(&list).iter().partition(|item| item.get("seen_past").is_some());
-        let refused = |item: &&&Value| get_u64(readers(item), "count") > Some(0);
         // What the two conditions of §3 leave out is there.
         let (slots, errors): (Vec<_>, Vec<_>) =
-            past.iter().partition(|item| what(item)[1] == "slot");
+            past.into_iter().partition(|item| what(item)[1] == "slot");
         assert!(slots.iter().any(|item| get_str(item, "answer") == Some("Blinded")), "{text}");
-        assert!(errors.iter().filter(refused).count() > 0, "{text}");
+        let refused = |item: &&Value| get_u64(readers(item), "count") > Some(0);
+        assert!(errors.iter().any(refused), "{text}");
 
         let kinds: Vec<_> = proposed.iter().map(|item| what(item)[1]).collect();
         assert_eq!(kinds, ["ownership_merge", "slot"], "{text}");
