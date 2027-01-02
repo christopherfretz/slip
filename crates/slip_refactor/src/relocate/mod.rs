@@ -17,6 +17,7 @@ pub mod harness;
 mod holder;
 mod holds;
 mod keyless;
+mod macro_locals;
 mod macro_openings;
 mod members;
 mod moved_places;
@@ -331,6 +332,11 @@ pub fn extract_with_declarations(
     }
     for (file, uses) in macro_openings::collect(unit, root_name, &mut ns_cache, &mut file_cache) {
         let row = slip_model::migrate::MacroOpeningUse::fact_row(&uses);
+        by_file.entry(file).or_default().push(row);
+    }
+
+    for (file, rows) in macro_locals::collect(unit, &mut keys, &mut ns_cache, &mut file_cache) {
+        let row = slip_model::migrate::macro_locals::MacroLocal::row(&rows);
         by_file.entry(file).or_default().push(row);
     }
 

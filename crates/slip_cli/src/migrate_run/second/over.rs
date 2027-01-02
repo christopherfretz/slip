@@ -62,6 +62,19 @@ pub struct Refusing {
     pub entity: String,
 }
 
+/// What keeps a reader refused though its digest is equal
+/// (`spec/landed/migrate/WP-1127.md` §1).
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Bar {
+    /// The digest does not speak for it: something holds it against an equal one, or verify
+    /// has more against the reader than the rows that are listed.
+    Unspoken,
+    /// A row of the reader that no digest overrules.
+    Row,
+    /// Nothing of its own: the image is refused for something else.
+    Image,
+}
+
 /// The readers of one image that the digest accepts over the records, and those for
 /// which it is equal and that stay refused, each with its main file.
 #[derive(Clone, Debug, Default)]
@@ -70,8 +83,8 @@ pub struct Overruled {
     /// Those of them whose digest is equal but for texts, for which they are accepted
     /// (WP-990). They are in the list of these texts too.
     pub for_texts: BTreeSet<Digest>,
-    /// And why.
-    pub refused: BTreeMap<Digest, (String, String)>,
+    /// And why, in words and as one of three cases.
+    pub refused: BTreeMap<Digest, (String, String, Bar)>,
 }
 
 impl Overruled {
@@ -94,7 +107,7 @@ impl Overruled {
         refused.sort();
         let named = refused
             .iter()
-            .map(|(main, why)| json_obj(vec![("reader", text(main)), ("why", text(why))]));
+            .map(|(main, why, _)| json_obj(vec![("reader", text(main)), ("why", text(why))]));
         let refused = json_obj(vec![
             ("readers", json_u64(refused.len() as u64)),
             ("named", Value::Array(named.collect())),
@@ -123,7 +136,7 @@ impl Overruled {
         });
         let mut refused: Vec<_> = self.refused.values().collect();
         refused.sort();
-        let refused = refused.into_iter().map(|(main, why)| {
+        let refused = refused.into_iter().map(|(main, why, _)| {
             format!("outcome digest equal, refused all the same: {main}: {why}")
         });
         accepted.chain(refused).collect()

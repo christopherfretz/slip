@@ -432,6 +432,8 @@ fn run_steps(
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
 
     let (outside, left_out) = outside::of_plan(&plan, &a.run);
+    // No list has what they declare (WP-1129).
+    let not_read = outside.len();
     let released = second::released(a, &selected, &outside)?;
     let with_second = !a.records_only;
     let readers = (selected.as_slice(), outside.as_slice());
@@ -630,6 +632,13 @@ fn run_steps(
         });
     let mut placement_report = placement::Report::new(a.placement_assumptions, population);
     placement_report.write_disabled_notice(err);
+    if not_read > 0 {
+        let _ = writeln!(
+            err,
+            "slip: {not_read} command(s) of the database were not read: \
+             a clash with a name that they declare is not seen"
+        );
+    }
     let mut fact_placement = placement::Prepared::default();
     let mut qualified_surveys = None;
     let mut survey_round = 0;
@@ -2073,6 +2082,7 @@ fn run_steps(
                 let lines = lines.iter().cloned().map(Value::Str).collect();
                 fields.push((name.into(), Value::Array(lines)));
             }
+            fields.push(("not_read".into(), json_u64(not_read as u64)));
         }
         if a.judged_control
             && let Value::Object(fields) = &mut doc
@@ -2174,7 +2184,11 @@ fn run_steps(
         let _ = writeln!(out, "{}", sweep::unwritten::OFF);
     }
     let left_out = (!not_selected.is_empty()).then(|| {
-        format!("not compared: {} reader(s) that --only or --limit leaves out", not_selected.len())
+        let n = not_selected.len();
+        format!(
+            "not compared: {n} reader(s) that --only or --limit leaves out; \
+             a clash with what they declare is not seen"
+        )
     });
     let asked = judge_driver.images.outside.output();
     let not_compared = judge_driver.images.not_compared(judged);

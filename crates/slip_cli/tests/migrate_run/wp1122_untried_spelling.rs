@@ -259,33 +259,19 @@ return a - deref(1);
     program.publishes(3, &["int a = neu::tr::deref(1);", "return a - neu::tr::deref(1);"]);
 }
 
-/// A name with a path that the search never writes: nothing is published at one judgment or at
-/// five, and the list does not say that another run helps. The plan has the path, but the error
-/// has a note at a declaration that moves, and is an error of that one (`Index::diagnostic` in
-/// `blame.rs`). Only a callee is preferred to it. WP-1126 is about that, and turns these
-/// programs to published.
-#[track_caller]
-fn no_judgment_reaches(tag: &str, dep: &str, main: &str) {
-    let program = Program { tag, dep, main, others: &[] };
-    for rounds in ["1", "5"] {
-        let ran = program.run(rounds);
-        let list = ran.refused();
-        assert_eq!(judgments(&ran.summary), 1, "{tag}: {list:?}");
-        let item = &items(&list)[0];
-        assert_eq!(get_str(item, "kind"), Some("sema_ambiguous_reference"), "{tag}");
-        assert!(get_str(item, "report").unwrap().ends_with(NO_SPELLING), "{item:?}");
-        ran.has_none_left(&list);
-    }
-}
-
-/// (5) GAP. A class that a using-declaration of the global namespace brings there is ambiguous
-/// with one that moves. Its path is `::Diag`.
+/// (5) A class that a using-declaration of the global namespace brings there is ambiguous
+/// with one that moves. Its path is `::Diag`. The error has a note at the class that moves,
+/// and is an error of the name (WP-1126).
 #[test]
-fn gap_wp1126_a_using_declaration_of_a_class() {
+fn wp1122_a_class_of_a_using_declaration_is_written_with_its_path() {
     let dep = "namespace neu { struct X {}; }\n";
-    no_judgment_reaches(
-        "gap-qualifier",
-        dep,
+    let publishes = |tag, main, line| {
+        let program = Program { tag, dep, main, others: &[] };
+        program.names(&["::Diag"], 1);
+        program.publishes(2, &[line]);
+    };
+    publishes(
+        "qualifier",
         "namespace old { struct Diag { int n; }; }
 namespace old::tooling { struct Diag { enum L { a, b }; }; }
 using namespace neu;
@@ -293,11 +279,11 @@ using old::tooling::Diag;
 Diag::L level{};
 int main() { return level; }
 ",
+        "::Diag::L level{};",
     );
     // It is the same for the class itself, and for one that does not move.
-    no_judgment_reaches(
-        "gap-class",
-        dep,
+    publishes(
+        "class",
         "namespace old { struct Diag { int n; }; }
 namespace old::tooling { struct Diag { int m; }; }
 using namespace neu;
@@ -305,10 +291,10 @@ using old::tooling::Diag;
 Diag level{};
 int main() { return level.m; }
 ",
+        "::Diag level{};",
     );
-    no_judgment_reaches(
-        "gap-stays",
-        dep,
+    publishes(
+        "stays",
         "namespace old { struct Diag { int n; }; }
 namespace fixed { struct Diag { int m; }; }
 using namespace neu;
@@ -316,23 +302,27 @@ using fixed::Diag;
 Diag level{};
 int main() { return 0; }
 ",
+        "::Diag level{};",
     );
 }
 
-/// (4) GAP where the class template is defined. Then the call has the one error: in the
-/// program above the template cannot make an object, and that second error is at the name.
+/// (4) The same where the class template is defined. Then the call has one error: in the
+/// program above the template cannot make an object, and that is a second error at the name.
 #[test]
-fn gap_wp1126_a_call_beside_a_defined_class_template() {
-    no_judgment_reaches(
-        "gap-defined",
-        "namespace neu { template <class T> struct deref { T t; }; }\n",
-        "namespace old { struct W { int n; }; }
+fn wp1122_a_call_beside_a_defined_class_template_is_written_with_its_path() {
+    let program = Program {
+        tag: "defined",
+        dep: "namespace neu { template <class T> struct deref { T t; }; }\n",
+        main: "namespace old { struct W { int n; }; }
 namespace old::tr { inline int deref(int v) { return v; } }
 using namespace old;
 using namespace old::tr;
 int main() { W w{1}; return deref(1) - w.n; }
 ",
-    );
+        others: &[],
+    };
+    program.names(&["neu::tr::deref", "::neu::tr::deref"], 1);
+    program.publishes(2, &["int main() { W w{1}; return neu::tr::deref(1) - w.n; }"]);
 }
 
 /// (6) Three of them in three files. Two of the names have one text, `deref`, and each item has
