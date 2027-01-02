@@ -2424,6 +2424,7 @@ impl Judged<'_> {
         let declared = declared.map(|at| place(Some(at), None, &self.root, texts));
         let mut named: Vec<_> = item.readers.iter().map(|id| (name(id), *id)).collect();
         named.sort();
+        let all = named.iter().map(|(main, _)| Value::Str(main.clone())).collect();
         named.truncate(NAMED);
         let witness = item.witness.as_ref().map(name);
         let first = named.iter().map(|(main, _)| Value::Str(main.clone())).collect();
@@ -2431,6 +2432,7 @@ impl Judged<'_> {
             ("count", json_u64(item.readers.len() as u64)),
             ("first", Value::Array(first)),
             ("witness", or_null(witness.as_deref())),
+            ("all_readers", Value::Array(all)),
         ];
         let bucket = !item.said.is_empty();
         if bucket {

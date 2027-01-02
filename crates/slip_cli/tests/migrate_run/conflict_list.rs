@@ -658,6 +658,73 @@ fn wp945_what_an_item_leaves_out_is_counted() {
     assert_eq!(shown + more, all, "{text}");
 }
 
+/// The seven main files of [`seven`].
+const SEVEN: [&str; 7] = ["a1.cpp", "a2.cpp", "a3.cpp", "a4.cpp", "a5.cpp", "a6.cpp", "m.cpp"];
+
+/// The one item of a run in which all seven readers of `header` are refused for one cause, and
+/// the text. Both JSON forms name the seven (`spec/landed/migrate/WP-945.md` §3).
+fn seven(name: &str, header: &str, files: &[(&str, &str)], more: &[&str]) -> (Value, String) {
+    let user = |main: &'static str| {
+        let f = main.trim_end_matches(".cpp");
+        (main, format!("#include \"t.h\"\nint {f}() {{ return other(); }}\n"))
+    };
+    let users: Vec<_> = SEVEN[..6].iter().copied().map(user).collect();
+    let mut files = [files, &[("t.h", header)]].concat();
+    files.extend(users.iter().map(|(name, text)| (*name, &**text)));
+    let main = "#include \"t.h\"\nint main() { return other() - 1; }\n";
+    let root = test_root(name);
+    let (list, text) = listed(&root, main, &files, "", more);
+    let of_judgment = fs::read(root.join("rounds/conflicts.judgment-1.json")).unwrap();
+    for list in [&list, &json::parse(&of_judgment).unwrap()] {
+        let [item] = items(list) else { panic!("{text}") };
+        assert_eq!(get_u64(readers(item), "count"), Some(7), "{text}");
+        let named = ["all_readers", "first"].map(|key| strings(readers(item), key));
+        let named = named.map(|mains| mains.into_iter().map(base).collect::<Vec<_>>());
+        assert_eq!(named, [&SEVEN[..], &SEVEN[..5]], "{text}");
+    }
+    (items(&list)[0].clone(), text)
+}
+
+fn base(path: &str) -> &str {
+    path.rsplit('/').next().unwrap()
+}
+
+/// The text names the first five and the witness where the causes are not told apart, and the
+/// first three for an item of the digest. Each has the count.
+#[test]
+fn wp1146_the_json_names_every_reader_of_an_item_and_the_text_the_first() {
+    use std::os::unix::fs::PermissionsExt;
+    let dep = "#pragma once\nstruct B { };\nconstexpr int hit(const B &) { return 1; }\n\
+               namespace neu { template <class T> constexpr int hit(const T &) { return 2; } }\n\
+               template <class T> int asks(T t) { return hit(t); }\n";
+    let header = "#pragma once\n#include \"dep/x.h\"\nnamespace old { struct E : B { int v; }; }\n\
+                  inline int other() { return asks(old::E{}); }\n";
+    let (_, text) = seven("wp1146-seven", header, &[("dep/x.h", dep)], &[]);
+    let line = text.lines().find(|line| line.trim().starts_with("readers: 7 (")).unwrap();
+    assert_eq!(line.matches(".cpp").count(), 3, "{line}");
+
+    let _judge = by_compiler();
+    let own = test_root("wp1146-seven-own");
+    let wrapper = own.join("clang++");
+    let real = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+    let script = format!(
+        "#!/bin/sh\ncase \"$PWD\" in */emitted/image/*) echo 't.h:3: error: a cause' >&2; \
+         exit 1;;\nesac\nexec {real} \"$@\"\n"
+    );
+    fs::write(&wrapper, script).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let header = "#pragma once\nnamespace old { inline int f() { return 1; } }\n\
+                  inline int other() { return old::f(); }\n";
+    let compiler = format!("--compiler={real}={}", wrapper.display());
+    let (item, text) = seven("wp1146-seven-rejected", header, &[], &[&compiler]);
+    assert_eq!(what(&item)[..2], ["proof", "compiled/image_rejected"]);
+    let mut want = BTreeSet::from_iter(SEVEN[..5].iter().copied());
+    want.insert(base(get_str(readers(&item), "witness").unwrap()));
+    let shown = SEVEN.into_iter().filter(|main| text.contains(&format!("/{main}")));
+    assert_eq!(shown.collect::<BTreeSet<_>>(), want, "{text}");
+    assert!(text.contains("7 reader(s)"), "{text}");
+}
+
 /// The compiler rejects the image for two reasons in two files. Its words are not
 /// read, so the item says that it can be several causes, and has what the compiler
 /// said of each reader that it names.
