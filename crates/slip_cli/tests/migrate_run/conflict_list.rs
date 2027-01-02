@@ -428,7 +428,12 @@ fn found_by_records(name: &str, main: &str, files: &[(&str, &str)], n: usize) ->
     let (digest, others): (Vec<_>, Vec<_>) = items(&list).iter().partition(of_digest);
     assert_eq!(digest.len(), n, "{text}");
     assert!(digest.iter().all(|item| !records(item).is_empty()), "{text}");
-    assert!(others.iter().all(|item| what(item)[0] == "collision/binding"), "{text}");
+    // A name whose place the image leaves open is an item beside them (WP-1133).
+    let beside = [["collision/binding", "denotes_other"], ["proof", "slot"]];
+    assert!(
+        others.iter().all(|item| beside.iter().any(|one| what(item).starts_with(one))),
+        "{text}"
+    );
     let _judge = by_compiler();
     listed(&test_root(name), main, files, "", &[])
 }
