@@ -2881,6 +2881,9 @@ mod tag_heads;
 #[path = "migrate_run/wp780_class_allocation.rs"]
 mod wp780_class_allocation;
 
+#[path = "migrate_run/split_symbols.rs"]
+mod split_symbols;
+
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
     let last = rounds_of(summary).last()?;
