@@ -121,6 +121,10 @@ pub struct Fixed {
     /// include chain of `file` when that declaration lies in a file that is
     /// not read-only by its own path (WP-150 stage 2, additive).
     pub through: Vec<u8>,
+    /// Of an `M` entry whose entity is owned, so that only `Options::existing` (WP-144) has it
+    /// here: the id of its key were it not in that list, and the rule that makes it. The
+    /// pre-image says whether the entity was there or came here (WP-1152). In memory only.
+    pub moved: Option<(Digest, u64)>,
     /// The canonical entity declaration in this unit's AST (in-memory only; not on the wire).
     pub entity: DeclId,
 }
@@ -190,6 +194,9 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
             || chain == ChainResult::Produced;
         let owned_view = as_if_owned(w, e);
         let as_m = owned_view.is_some_and(|k| k != id);
+        let moved = owned_view
+            .filter(|_| as_m && w.owned(e))
+            .and_then(|k| Some((k, rule_as_if_owned(w, e)? as u64)));
         let unkeyable = own.is_none() || owned_view.is_none() || chain == ChainResult::Unkeyable;
         if !as_t && !as_m && !unkeyable {
             continue;
@@ -207,6 +214,7 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
                 column,
                 name: name.clone(),
                 through: through.clone(),
+                moved: moved.filter(|_| as_ == FixedAs::M),
                 entity: e,
             });
         };
@@ -274,6 +282,21 @@ fn as_if_owned(w: &mut Walk<'_>, e: DeclId) -> Option<Digest> {
     let rep = w.representative(e);
     let key = apart(w, |w| w.compute_view_key(rep, true).ok().map(|(k, _)| k)).flatten()?;
     Some(w.map_rule(key).id())
+}
+
+/// The rule that makes the key of [`as_if_owned`]: the one that matches the key itself, else the
+/// one of the least namespace around `e` that a rule matches, as `rule_use::made_by` has it.
+fn rule_as_if_owned(w: &mut Walk<'_>, e: DeclId) -> Option<usize> {
+    let mut at = e;
+    for _ in 0..CHAIN_LIMIT {
+        let rep = w.representative(at);
+        let key = apart(w, |w| w.compute_view_key(rep, true).ok().map(|(k, _)| k)).flatten()?;
+        if let Some(rule) = w.rules.matching(&key) {
+            return Some(rule);
+        }
+        at = *w.owned_state.ns_parents.get(&at)?;
+    }
+    None
 }
 
 /// The id of owned entity `e`'s key were it a dependency's: formed with
