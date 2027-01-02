@@ -12,11 +12,20 @@ const SLOT: [&str; 4] = ["proof", "slot", "gap", "refused"];
 const MERGE: [&str; 2] = ["collision/declaration", "ownership_merge"];
 const WHOLE: &str = "each reader accepts what it reads, and the image as a whole is refused";
 
-/// `wide/eighth/small/section-twice-in-a-unit`: `both` reads the first section of `ops.inc`
-/// twice, in two classes, and the second reading of `Info` has no answer.
-const BOTH: &str = "#include \"link.h\"\n#include \"eval.h\"\n\
-    bool both(legacy::interp::Link &l, legacy::interp::Eval &e) \
-    { return l.emitAdd0({1}) || e.emitAdd0({2}); }\n";
+/// `both` reads each section three times: in the two classes, and in a class of its own that has
+/// a member `Info`. That reading makes no claim, so the unit has no offer for the name, and no
+/// record of it answers for the place (WP-1132). Without the third class it has an answer.
+fn both(sections: &[(&str, String)]) -> String {
+    let all = sections.iter().map(|(file, _)| format!("#include \"{file}\"\n"));
+    format!(
+        "#include \"link.h\"\n#include \"eval.h\"\n\
+         struct Own {{\nstruct Info {{ int at; }};\n\
+         #define GET_LINK_PROTO\n{}#undef GET_LINK_PROTO\n}};\n\
+         bool both(legacy::interp::Link &l, legacy::interp::Eval &e) \
+         {{ return l.emitAdd0({{1}}) || e.emitAdd0({{2}}); }}\n",
+        all.collect::<String>()
+    )
+}
 const INFO: &str = "#pragma once\n\
     namespace legacy { namespace interp { struct Info { int at; }; } }\n";
 
@@ -33,6 +42,11 @@ fn section(name: &str, n: usize) -> String {
         of("Link", true),
         of("Eval", false),
     )
+}
+
+/// The program whose unit `both` leaves the name of each line of `sections` without an answer.
+fn open(sections: &[(&str, String)]) -> Vec<(String, String)> {
+    program(&both(sections), sections)
 }
 
 /// The program, where each class includes each of `sections`, and `main` is a unit.
@@ -196,7 +210,7 @@ impl Ran {
 /// reads `Info` of the first section with them, and the other two places only they read.
 #[test]
 fn wp1133_an_open_place_is_an_item_after_each_number_of_judgments() {
-    let files = program(BOTH, &[("ops.inc", section("Add", 1))]);
+    let files = open(&[("ops.inc", section("Add", 1))]);
     for standard in STANDARDS {
         for judgments in ["1", "3", "5"] {
             let ran = run("one", (judgments, standard), &files, &[]);
@@ -211,7 +225,7 @@ fn wp1133_an_open_place_is_an_item_after_each_number_of_judgments() {
 /// §2: one item for the places of a file, of which the first five are shown.
 #[test]
 fn wp1133_forty_open_places_of_a_file_are_one_item() {
-    let files = program(BOTH, &[("ops.inc", section("Add", 40))]);
+    let files = open(&[("ops.inc", section("Add", 40))]);
     for standard in STANDARDS {
         let ran = run("forty", ("3", standard), &files, &[]);
         let (others, text) = ran.refused(&[info("ops.inc", 40, &[2, 3, 4, 5, 6])]);
@@ -229,7 +243,7 @@ fn wp1133_forty_open_places_of_a_file_are_one_item() {
 #[test]
 fn wp1133_two_files_with_open_places_are_two_items() {
     let sections = [("ops.inc", section("Add", 1)), ("subs.inc", section("Sub", 2))];
-    let files = program(BOTH, &sections);
+    let files = open(&sections);
     for standard in STANDARDS {
         let ran = run("files", ("3", standard), &files, &[]);
         let wanted = [info("ops.inc", 1, &[2]), info("subs.inc", 2, &[2, 3])];
@@ -242,7 +256,7 @@ fn wp1133_two_files_with_open_places_are_two_items() {
 /// of the old root, for the plan that looks past the clash has an error there.
 #[test]
 fn wp1133_an_open_place_is_listed_beside_a_clash() {
-    let mut files = program(BOTH, &[("ops.inc", section("Add", 1))]);
+    let mut files = open(&[("ops.inc", section("Add", 1))]);
     for (_, text) in &mut files {
         *text = text.replace("using namespace legacy;\n", "");
     }
@@ -258,7 +272,7 @@ fn wp1133_an_open_place_is_listed_beside_a_clash() {
 /// line are of the image that was proposed, which each reader accepts.
 #[test]
 fn wp1133_what_only_a_plan_past_a_clash_shows_is_not_counted() {
-    let files = program(BOTH, &[("ops.inc", section("Add", 1))]);
+    let files = open(&[("ops.inc", section("Add", 1))]);
     for standard in STANDARDS {
         let ran = run("past", ("3", standard), &files, &CLASH);
         assert_eq!(ran.code, 1, "{}", ran.said);
@@ -294,7 +308,7 @@ fn wp1133_what_only_a_plan_past_a_clash_shows_is_not_counted() {
 /// records have against it explains nothing, and the place is the one item.
 #[test]
 fn wp1133_an_open_place_takes_the_place_of_the_rows_of_an_equal_digest() {
-    let files = program(BOTH, &[("ops.inc", section("Add", 1))]);
+    let files = open(&[("ops.inc", section("Add", 1))]);
     let digest = [("part.cpp", PART), ("dep/part.h", PART_DEP)];
     for standard in STANDARDS {
         let ran = run("digest", ("3", standard), &files, &digest);

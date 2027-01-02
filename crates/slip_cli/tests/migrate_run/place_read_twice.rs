@@ -116,6 +116,13 @@ fn wp1132_a_line_in_two_class_bodies_of_one_unit_is_published() {
     run("section-twice-in-a-unit", 5).published(2);
 }
 
+/// Forty such lines: the program that WP-1133 had for its open places. The second judgment is for
+/// the bare `using namespace legacy;` of the two units with the definitions, as above.
+#[test]
+fn wp1132_a_section_read_in_two_classes_is_published() {
+    run("section-of-forty-twice", 5).published(2).prints("1 1 0\n");
+}
+
 /// No unit reads a place twice here, and nothing else is the matter: as it was before.
 #[test]
 fn wp1132_places_that_are_read_once_end_as_before() {
