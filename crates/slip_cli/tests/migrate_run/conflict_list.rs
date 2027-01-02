@@ -718,7 +718,7 @@ fn wp1146_the_json_names_every_reader_of_an_item_and_the_text_the_first() {
     let compiler = format!("--compiler={real}={}", wrapper.display());
     let (item, text) = seven("wp1146-seven-rejected", header, &[], &[&compiler]);
     assert_eq!(what(&item)[..2], ["proof", "compiled/image_rejected"]);
-    let mut want = BTreeSet::from_iter(SEVEN[..5].iter().copied());
+    let mut want: BTreeSet<_> = SEVEN[..5].iter().copied().collect();
     want.insert(base(get_str(readers(&item), "witness").unwrap()));
     let shown = SEVEN.into_iter().filter(|main| text.contains(&format!("/{main}")));
     assert_eq!(shown.collect::<BTreeSet<_>>(), want, "{text}");

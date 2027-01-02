@@ -226,15 +226,11 @@ impl Said {
         let over = self.overruled();
         let texts = self.texts_alone();
         let refused = self.readers - decided - accepted_undecided - over - texts;
-        let mut digest = match over {
-            0 => String::new(),
-            n => format!("; {n} accepted by the outcome digest over the records"),
-        };
-        if texts > 0 {
-            digest += &format!("; {texts} accepted for the texts in their outcome digests");
-        }
+        let part = |n, by| if n == 0 { String::new() } else { format!("; {n} accepted {by}") };
+        let over = part(over, "by the outcome digest over the records");
+        let texts = part(texts, "for the texts in their outcome digests");
         let line = format!(
-            "{} reader(s): {} decided by the records, {own} of them although a row stayed undecided; {by_compiler} accepted by the compiled comparison{digest}; {refused} refused",
+            "{} reader(s): {} decided by the records, {own} of them although a row stayed undecided; {by_compiler} accepted by the compiled comparison{over}{texts}; {refused} refused",
             self.readers,
             decided + own,
         );

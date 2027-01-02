@@ -270,9 +270,8 @@ fn rows_of(m: &Measured, table: &Physical) -> Vec<Row> {
 
 fn first_item(m: &Measured) -> Value {
     of(m, &Physical::default(), |judged| {
-        let (list, ..) = judged
-            .list(&judged.causes(&[], Default::default()).unwrap(), &BTreeSet::new())
-            .unwrap();
+        let (list, ..) =
+            judged.list(&judged.causes(&[], Spoken::default()).unwrap(), &BTreeSet::new()).unwrap();
         list.get("items").and_then(Value::as_array).unwrap()[0].clone()
     })
 }
@@ -349,7 +348,7 @@ fn wp945_a_key_of_several_units_is_no_evidence_of_a_conflict() {
         let p = Projection { survey, ..Projection::default() };
         with(&m, &Physical::default(), &p, |judged| {
             let (list, ..) = judged
-                .list(&judged.causes(&[], Default::default()).unwrap(), &BTreeSet::new())
+                .list(&judged.causes(&[], Spoken::default()).unwrap(), &BTreeSet::new())
                 .unwrap();
             let item = &list.get("items").and_then(Value::as_array).unwrap()[0];
             let entities = item.get("entities").and_then(Value::as_array).unwrap();
@@ -372,9 +371,8 @@ fn wp945_an_entity_without_a_name_is_not_called_by_its_key() {
     let nameless = Found { name: String::new(), ..found(FOUND) };
     let m = Measured { found: vec![nameless], ..nothing() };
     let (list, text) = of(&m, &Physical::default(), |judged| {
-        let (list, ..) = judged
-            .list(&judged.causes(&[], Default::default()).unwrap(), &BTreeSet::new())
-            .unwrap();
+        let (list, ..) =
+            judged.list(&judged.causes(&[], Spoken::default()).unwrap(), &BTreeSet::new()).unwrap();
         let text = words(&list);
         (list, text)
     });
@@ -425,7 +423,7 @@ fn wp1122_another_run_is_offered_only_where_the_limit_ended_the_search() {
             let (refused, root) = (judged.refused.clone(), Root::default());
             let judged =
                 Judged { untried: &untried, refused, root, spaces: OnceCell::new(), ..*judged };
-            let causes = judged.causes(&[], Default::default()).unwrap();
+            let causes = judged.causes(&[], Spoken::default()).unwrap();
             let (list, ..) = judged.list(&causes, &BTreeSet::new()).unwrap();
             list.get("items").and_then(Value::as_array).unwrap()[0].clone()
         });
@@ -1176,7 +1174,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 line: None,
                 spaces: OnceCell::new(),
             };
-            let causes = judged.causes(&[], Default::default()).unwrap();
+            let causes = judged.causes(&[], Spoken::default()).unwrap();
             let for_waivers = judged.for_waivers(&causes);
             let (list, ..) = judged.list(&causes, &BTreeSet::new()).unwrap();
             let items = list.get("items").and_then(Value::as_array).unwrap();
@@ -1320,7 +1318,7 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
         // The first line about the reader adds its other rows to the list.
         let mut lines = Vec::new();
         for _ in 0..2 {
-            let causes = judged.causes(&lines, Default::default()).unwrap();
+            let causes = judged.causes(&lines, Spoken::default()).unwrap();
             let line = |item: &Item| WaiverStep {
                 line: 1,
                 differs: false,
