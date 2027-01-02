@@ -268,7 +268,7 @@ fn wp1154_the_row_of_a_reader_the_digest_does_not_speak_for_stays() {
     assert!(first.len() == 1 && first[0].ends_with("/p.cpp"), "{first:?}");
 }
 
-/// The items of `functions` without `--outcome-digest only`: class, kind and message.
+/// The items of `functions` where the digest is not the only judge: class, kind and message.
 const FIVE: [[&str; 3]; 5] = [
     ["collision/binding", "denotes_other", "the name of legacy::k() is bound to acme::k()"],
     [
@@ -282,17 +282,18 @@ const FIVE: [[&str; 3]; 5] = [
 ];
 
 /// Where the outcome digest is not the only judge, the row stays beside the item of the two
-/// declarations, as what else the records of `m.cpp` say.
+/// declarations, as what else the records of `m.cpp` say. With `first` the digest of `m.cpp` is
+/// asked, and it is equal.
 #[test]
 fn wp1154_without_the_digest_alone_the_row_stays_beside_the_item() {
     let sources = Path::new(PROGRAMS).join("functions");
-    let found = run_from("functions-by-records", &sources, "", &[]).refused();
-    let mut all: Vec<_> = found
-        .iter()
-        .map(|item| [what(item)[0], what(item)[1], get_str(item, "message").unwrap()])
-        .collect();
-    all.sort();
-    assert_eq!(all, FIVE, "{all:#?}");
+    for (tag, judge) in [("off", &[][..]), ("first", &["--outcome-digest", "first"])] {
+        let found = run_from(&format!("functions-{tag}"), &sources, "", judge).refused();
+        let said = |item| [what(item)[0], what(item)[1], get_str(item, "message").unwrap()];
+        let mut all: Vec<_> = found.iter().map(said).collect();
+        all.sort();
+        assert_eq!(all, FIVE, "{tag}: {all:#?}");
+    }
 }
 
 /// The same clash of `k()`, and one of `j()` that no reader has: each has its item.
