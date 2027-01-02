@@ -67,6 +67,7 @@ impl Judged<'_> {
                 ("count", json_u64(0)),
                 ("first", Value::Array(vec![])),
                 ("witness", Value::Null),
+                ("all_readers", Value::Array(vec![])),
             ];
             let mut fields = vec![
                 ("id", Value::Str(row.id())),

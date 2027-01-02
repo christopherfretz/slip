@@ -2014,8 +2014,10 @@ fn run_steps(
         .map_or_else(Vec::new, |image| judge_driver.images.told_texts(image, &selected, of_rule));
     let spelled = asks_texts.map(|_| waive::ByTexts::spelled(of_rule, &others));
     let waived = judge_driver.waived(judged).filter(|_| overlay_id.is_some());
-    let name_text = judge_driver.name_text.as_ref().filter(|_| overlay_id.is_some());
-    let name_text = name_text.map(|line| waive::ByTexts::name(line, waived));
+    // A run that ends with a list says whom the line accepts too (WP-1146).
+    let asks_line = overlay_id.is_some() || asks_texts.is_some();
+    let name_text = judge_driver.name_text.as_ref().filter(|_| asks_line);
+    let name_text = name_text.map(|line| waive::ByTexts::name(line, of_rule.or(waived)));
     // It ends the first line.
     let mut reading_only = judge_driver.images.reading_only(judged);
     let alias_count = published_alias_count(overlay_id, &aliases);

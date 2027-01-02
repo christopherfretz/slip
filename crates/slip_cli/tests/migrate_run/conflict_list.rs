@@ -510,26 +510,27 @@ fn wp945_a_namespace_has_no_side() {
 
 /// The directive of a source file is in no plan either, and what it names is a
 /// namespace: another one in each of the two readers. What is gone and what is new is one
-/// item.
+/// item. Each reader's plan writes its own full name there, and the image has the first in
+/// the order of the texts (WP-1145): `::old::vend`, which both readers can parse.
 #[test]
 fn wp945_a_using_directive_has_no_side() {
-    let header = "#include \"dep/far.h\"\nnamespace old { namespace sub {\n\
+    let header = "#include \"dep/far.h\"\nnamespace old { namespace zub {\n\
                   using namespace vend;\ninline int h() { return v; }\n} }\n";
     let files = [
         ("dep/far.h", "#pragma once\nnamespace old { namespace vend { enum E { v = 1 }; } }\n"),
         (
             "dep/near.h",
-            "namespace old { namespace sub { namespace vend { enum N { v = 1 }; } } }\n",
+            "namespace old { namespace zub { namespace vend { enum N { v = 1 }; } } }\n",
         ),
         ("u.h", header),
-        ("b.cpp", "#include \"dep/near.h\"\n#include \"u.h\"\nint b() { return old::sub::h(); }\n"),
+        ("b.cpp", "#include \"dep/near.h\"\n#include \"u.h\"\nint b() { return old::zub::h(); }\n"),
     ];
-    let main = "#include \"u.h\"\nint m() { return old::sub::h(); }\n";
+    let main = "#include \"u.h\"\nint m() { return old::zub::h(); }\n";
     let (list, _) = found_by_records("wp945-directive", main, &files, 1);
     let kinds: Vec<_> = items(&list).iter().map(|item| get_str(item, "kind").unwrap()).collect();
     assert_eq!(kinds, ["using_directive", "Changed"], "{list:?}");
     let mut all = items(&list).iter().flat_map(|item| rows(item, "entities"));
-    let name = Some("old::sub::<using_directive old::sub::vend>");
+    let name = Some("old::zub::<using_directive old::zub::vend>");
     let removed = all.find(|e| get_str(e, "name") == name).unwrap();
     assert_eq!(get_str(removed, "kind"), Some("using_directive"));
     assert_eq!(get_str(removed, "side"), Some("unknown"));
@@ -661,6 +662,73 @@ fn wp945_what_an_item_leaves_out_is_counted() {
     let more = text.lines().find_map(|line| line.trim().strip_prefix("and ")).unwrap();
     let more: u64 = more.trim_end_matches(" more").parse().unwrap();
     assert_eq!(shown + more, all, "{text}");
+}
+
+/// The seven main files of [`seven`].
+const SEVEN: [&str; 7] = ["a1.cpp", "a2.cpp", "a3.cpp", "a4.cpp", "a5.cpp", "a6.cpp", "m.cpp"];
+
+/// The one item of a run in which all seven readers of `header` are refused for one cause, and
+/// the text. Both JSON forms name the seven (`spec/landed/migrate/WP-945.md` §3).
+fn seven(name: &str, header: &str, files: &[(&str, &str)], more: &[&str]) -> (Value, String) {
+    let user = |main: &'static str| {
+        let f = main.trim_end_matches(".cpp");
+        (main, format!("#include \"t.h\"\nint {f}() {{ return other(); }}\n"))
+    };
+    let users: Vec<_> = SEVEN[..6].iter().copied().map(user).collect();
+    let mut files = [files, &[("t.h", header)]].concat();
+    files.extend(users.iter().map(|(name, text)| (*name, &**text)));
+    let main = "#include \"t.h\"\nint main() { return other() - 1; }\n";
+    let root = test_root(name);
+    let (list, text) = listed(&root, main, &files, "", more);
+    let of_judgment = fs::read(root.join("rounds/conflicts.judgment-1.json")).unwrap();
+    for list in [&list, &json::parse(&of_judgment).unwrap()] {
+        let [item] = items(list) else { panic!("{text}") };
+        assert_eq!(get_u64(readers(item), "count"), Some(7), "{text}");
+        let named = ["all_readers", "first"].map(|key| strings(readers(item), key));
+        let named = named.map(|mains| mains.into_iter().map(base).collect::<Vec<_>>());
+        assert_eq!(named, [&SEVEN[..], &SEVEN[..5]], "{text}");
+    }
+    (items(&list)[0].clone(), text)
+}
+
+fn base(path: &str) -> &str {
+    path.rsplit('/').next().unwrap()
+}
+
+/// The text names the first five and the witness where the causes are not told apart, and the
+/// first three for an item of the digest. Each has the count.
+#[test]
+fn wp1146_the_json_names_every_reader_of_an_item_and_the_text_the_first() {
+    use std::os::unix::fs::PermissionsExt;
+    let dep = "#pragma once\nstruct B { };\nconstexpr int hit(const B &) { return 1; }\n\
+               namespace neu { template <class T> constexpr int hit(const T &) { return 2; } }\n\
+               template <class T> int asks(T t) { return hit(t); }\n";
+    let header = "#pragma once\n#include \"dep/x.h\"\nnamespace old { struct E : B { int v; }; }\n\
+                  inline int other() { return asks(old::E{}); }\n";
+    let (_, text) = seven("wp1146-seven", header, &[("dep/x.h", dep)], &[]);
+    let line = text.lines().find(|line| line.trim().starts_with("readers: 7 (")).unwrap();
+    assert_eq!(line.matches(".cpp").count(), 3, "{line}");
+
+    let _judge = by_compiler();
+    let own = test_root("wp1146-seven-own");
+    let wrapper = own.join("clang++");
+    let real = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+    let script = format!(
+        "#!/bin/sh\ncase \"$PWD\" in */emitted/image/*) echo 't.h:3: error: a cause' >&2; \
+         exit 1;;\nesac\nexec {real} \"$@\"\n"
+    );
+    fs::write(&wrapper, script).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let header = "#pragma once\nnamespace old { inline int f() { return 1; } }\n\
+                  inline int other() { return old::f(); }\n";
+    let compiler = format!("--compiler={real}={}", wrapper.display());
+    let (item, text) = seven("wp1146-seven-rejected", header, &[], &[&compiler]);
+    assert_eq!(what(&item)[..2], ["proof", "compiled/image_rejected"]);
+    let mut want: BTreeSet<_> = SEVEN[..5].iter().copied().collect();
+    want.insert(base(get_str(readers(&item), "witness").unwrap()));
+    let shown = SEVEN.into_iter().filter(|main| text.contains(&format!("/{main}")));
+    assert_eq!(shown.collect::<BTreeSet<_>>(), want, "{text}");
+    assert!(text.contains("7 reader(s)"), "{text}");
 }
 
 /// The compiler rejects the image for two reasons in two files. Its words are not

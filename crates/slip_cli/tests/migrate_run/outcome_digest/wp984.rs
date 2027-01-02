@@ -438,11 +438,11 @@ namespace legacy { struct U { int n; }; }\n";
             assert!(!rows(of, "rows").is_empty(), "{of:?}");
             // No compiler said more of it, also where it is not published.
             assert_eq!(ended.count("front_end_reading_only"), Some(1), "{tag}: {}", ended.out);
-            // The item of the line stands in the list, so the reader is with those that hold
-            // the image back. One of the rule has none.
+            // The other reader alone holds the image back: the line accepts its own beside it
+            // (WP-1146), as the rule does.
             let control = wp463_ladders::report(&ended.ran.summary).get("judged_control");
             let held = control.and_then(|c| c.get("unpublished")).map(|of| rows(of, "readers"));
-            assert_eq!(held.map(<[_]>::len), beside.then_some(1 + usize::from(!policy.is_empty())));
+            assert_eq!(held.map(<[_]>::len), beside.then_some(1));
             let line = "records overruled by an outcome digest equal but for texts: ";
             assert!(ended.out.lines().any(|l| l.starts_with(line)), "{tag}: {}", ended.out);
             let first = ended.out.lines().next().unwrap();
