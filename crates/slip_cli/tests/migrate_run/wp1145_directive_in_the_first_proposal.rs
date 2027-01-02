@@ -5,6 +5,7 @@
 use super::conflict_list::{at, items, what};
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
+use super::wp463_ladders::report;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 use super::wp1088_directive_under_the_judge::{
@@ -250,6 +251,83 @@ namespace legacy { namespace vend { namespace sub { inline int pick(long) { retu
     }
 }
 
+/// The directives refused in the first proposal.
+fn unproved(summary: &Value) -> Option<u64> {
+    get_u64(get_field(report(summary), "counts").unwrap(), "directive_visibility_unknown")
+}
+
+/// Two directives, and no edit reaches the first. The first proposal leaves the second as
+/// written and refuses both, so one judgment ends with a list at the second. Another
+/// proposal writes that one in full as `full`, and is published.
+fn both_declined(tag: &str, files: &[(&str, &str)], main: &str, line: u64, full: &str) {
+    let item: [Item; 1] = [(["spelling", "parse_expected_namespace_name", "gap"], "m.cpp", line)];
+    refused(&format!("1145-{tag}"), files, main, ("1", 1), &item);
+
+    let (tag, flags) = (format!("wp1145-{tag}-3"), ["-std=c++23"]);
+    let run = migrate_limited("3", &flags, &tag, main, files, "", &OPTIONS);
+    assert_eq!((run.stop(), judgments(&run.summary)), ("refusal_free", 2), "{:?}", run.summary);
+    assert_eq!(unproved(&run.summary), Some(2), "{:?}", run.summary);
+    assert_eq!(written(&run, "m.cpp")[1], full, "{}", run.patch);
+    same_value("c++23", &run.root, &run.summary, 0);
+}
+
+/// §1. A macro writes the name of the first directive, which finds the resident `acme::vend`
+/// in the image. The projection does not answer what it names, so it does not answer what
+/// `other` finds either, and `other` is not written in full.
+#[test]
+fn wp1145_a_name_that_the_projection_cannot_answer_is_left_as_written() {
+    let vend = (
+        "dep/vend.h",
+        "#pragma once
+namespace legacy { namespace vend { inline int pick(long) { return 1; } } }
+namespace legacy { namespace other { inline int more(long) { return 2; } } }\n",
+    );
+    let res =
+        ("dep/res.h", "#pragma once\nnamespace acme { namespace vend { struct Resident {}; } }\n");
+    let directives = "#define V vend\nusing namespace V;\nusing namespace other;";
+    let body = "inline int use() { return pick(1) + more(1) - 2; }";
+    let main = program(directives, body, "legacy::proj::use()");
+    both_declined("unanswered", &[vend, res], &main, 6, "using namespace ::legacy::other;");
+}
+
+/// §1. The name of the first directive has a comment in it, so no edit reaches it, and in the
+/// image it finds the resident `acme::vend::sub`. The projection reads it so. Read as if it
+/// still named `legacy::vend::sub`, it would prove `deep`, which finds nothing in the image.
+#[test]
+fn wp1145_a_directive_that_no_edit_reaches_is_read_as_it_is_written() {
+    let vend = (
+        "dep/vend.h",
+        "#pragma once
+namespace legacy { namespace vend { namespace sub {
+namespace deep { inline int pick(long) { return 1; } }
+} } }\n",
+    );
+    let res = (
+        "dep/res.h",
+        "#pragma once\nnamespace acme { namespace vend { namespace sub { struct Resident {}; } } }\n",
+    );
+    let main = simple("using namespace vend /* ours */ ::sub;\nusing namespace deep;");
+    let full = "using namespace ::legacy::vend::sub::deep;";
+    both_declined("unwritten", &[vend, res], &main, 5, full);
+}
+
+/// §1. The written name is an alias that stays, and `legacy` has a second `vend` in an inline
+/// namespace. So `::legacy::vend` is ambiguous, and the first proposal does not write it.
+#[test]
+fn wp1145_a_full_name_that_is_ambiguous_is_not_written() {
+    let vend = (
+        "dep/vend.h",
+        "#pragma once
+namespace legacy { namespace vend { inline int pick(long) { return 1; } } namespace V = vend; }
+namespace legacy { inline namespace v1 { namespace vend { inline int other() { return 2; } } } }\n",
+    );
+    let files = [vend, ("dep/res.h", "#pragma once\n")];
+    let item: [Item; 1] = [(["spelling", "parse_expected_namespace_name", "gap"], "m.cpp", 4)];
+    let main =
+        program("using namespace V;", "inline int use() { return 1; }", "legacy::proj::use()");
+    refused("1145-ambiguous", &files, &main, ("1", 1), &item);
+}
+
 /// §1. The search without the judged control proposes too. Before, it moved nothing here.
 #[test]
 fn wp1145_the_search_without_a_judged_control_gets_the_same_proposal() {
@@ -328,7 +406,8 @@ inline int h() { return 1; }
 /// Now the first image has the full name, which `b.cpp` does not declare.
 #[test]
 fn limit_wp1145_two_readers_and_a_resident_namespace_need_a_second_judgment() {
-    let res = ("dep/res.h", "#pragma once\nnamespace acme { namespace vend { struct Resident {}; } }\n");
+    let res =
+        ("dep/res.h", "#pragma once\nnamespace acme { namespace vend { struct Resident {}; } }\n");
     let own =
         "#pragma once\nnamespace legacy { namespace vend { inline int mine() { return 1; } } }\n";
     let user = "#pragma once
@@ -346,7 +425,7 @@ int b() { return legacy::proj::use() - 1; }\n";
 int b();
 int main() { return legacy::proj::use() - 1 + b(); }\n";
     let files = [VEND, res, ("own.h", own), ("u.h", user), ("b.cpp", b)];
-    let reader: [Item; 1] = [(["spelling", "TODO", "gap"], "u.h", 3)];
+    let reader: [Item; 1] = [(["spelling", "sema_no_member", "gap"], "u.h", 3)];
     refused("1145-resident-readers", &files, main, ("1", 1), &reader);
 
     let (tag, flags) = ("wp1145-resident-readers-3", ["-std=c++23"]);
