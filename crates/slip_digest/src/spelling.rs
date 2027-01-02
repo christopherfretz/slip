@@ -222,7 +222,9 @@ pub struct Obligation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Spelling {
     /// At least one name answers, and every answering name is a
-    /// reference whose origin has the obligation's key.
+    /// reference whose origin has the obligation's key. Where the unit is
+    /// asked for more than one key at the place, each name has one of them,
+    /// and some name has this one (`spec/landed/migrate/WP-1132.md`).
     Holds,
     /// No name Kiln records answers.
     NotSeen,
@@ -361,6 +363,24 @@ struct Row {
     role: Role,
 }
 
+/// The keys beside that of obligation `at` that this reader is asked for there by the role of
+/// a name: it reads the place more than once, and its readings named different entities
+/// (WP-1132). The obligations of one place follow each other, as in an overlay.
+fn beside(
+    obligations: &[Obligation],
+    requirements: &[Option<Requirement>],
+    at: usize,
+) -> Vec<Digest> {
+    let ob = &obligations[at];
+    let same = |o: &&Obligation| (o.hi, o.lo, &o.file) == (ob.hi, ob.lo, &ob.file);
+    let from = at - obligations[..at].iter().rev().take_while(same).count();
+    let place = obligations[from..].iter().zip(&requirements[from..]).enumerate();
+    let place = place.take_while(|(_, (o, _))| same(o));
+    let asked =
+        place.filter(|(i, (_, r))| from + i != at && matches!(r, Some(Requirement::Role(_))));
+    asked.map(|(_, (o, _))| o.key).collect()
+}
+
 fn check_all<'a, 'u>(
     mut check: Check<'a, 'u>,
     obligations: &[Obligation],
@@ -403,7 +423,8 @@ fn check_all<'a, 'u>(
                 Some(Requirement::Role(role)) => Some(role),
                 None => None,
             };
-            let (said, row) = check.one(&placed, ob, role);
+            let also = role.map_or(Vec::new(), |_| beside(obligations, requirements, i));
+            let (said, row) = check.one(&placed, ob, role, &also);
             rows.push(row);
             said
         })
@@ -534,11 +555,7 @@ fn check_definition(unit: &Unit<'_>, input: &Input<'_>, ob: &Obligation) -> Spel
             && (input.subject_path)(file) == ob.file)
             .then_some(id)
     });
-    let Some(id) = rows.next() else { return Spelling::NotSeen };
-    if rows.next().is_some() {
-        return Spelling::NotSeen;
-    }
-    match definition_evidence(unit, id, None) {
+    let said = |id| match definition_evidence(unit, id, None) {
         Some(DefinitionEvidence::Closed(set)) => {
             let key = set.key();
             if key == ob.key {
@@ -553,7 +570,18 @@ fn check_definition(unit: &Unit<'_>, input: &Input<'_>, ob: &Obligation) -> Spel
             Spelling::Fails { found: None, found_name: "<resolved definition-time binding>".into() }
         }
         None => Spelling::NotSeen,
-    }
+    };
+    // A place that is read more than once holds if each reading does, and one that finds
+    // another set refutes it, whatever the others say (WP-1132).
+    let Some(first) = rows.next() else { return Spelling::NotSeen };
+    rows.fold(said(first), |all, id| match (all, said(id)) {
+        (Spelling::Holds, one)
+        | (
+            Spelling::NotSeen | Spelling::Fails { found: None, .. },
+            one @ Spelling::Fails { found: Some(_), .. },
+        ) => one,
+        (all, _) => all,
+    })
 }
 
 /// A head obligation (`spec/landed/verify/WP-385.md`; macro-viability
@@ -1428,12 +1456,14 @@ impl<'a, 'u> Check<'a, 'u> {
 }
 
 impl Check<'_, '_> {
-    /// The answer, and for [`Spelling::Fails`] the row that refutes.
+    /// The answer, and for [`Spelling::Fails`] the row that refutes. `also` has the keys of
+    /// [`beside`]: a name can have one of them, and one name must have that of `ob`.
     fn one(
         &mut self,
         placed: &[Placed],
         ob: &Obligation,
         role: Option<Role>,
+        also: &[Digest],
     ) -> (Spelling, Option<Row>) {
         if ob.lo >= ob.hi || ob.file.is_empty() {
             return (Spelling::NotSeen, None);
@@ -1449,6 +1479,8 @@ impl Check<'_, '_> {
         }
         // §10.2 rules 4 and 5: every answering name has a referent whose
         // origin has the key; the first that does not is what was found.
+        let mut answered = false;
+        let mut another = None;
         for p in &answering {
             let row = Some(Row { name: p.name, role: p.role });
             let Some(referent) = p.referent else {
@@ -1462,19 +1494,32 @@ impl Check<'_, '_> {
                 && self.input.ast.decls.get(origin).kind() == DeclKind::Namespace
             {
                 // A5 (WP-141): a piece that names a namespace.
-                if let Err(found) = self.namespace(placed, p, origin, ob.key) {
-                    let found_name = self.name(found.as_ref(), origin);
-                    return (Spelling::Fails { found, found_name }, row);
+                let Err(found) = self.namespace(placed, p, origin, ob.key) else {
+                    answered = true;
+                    continue;
+                };
+                let found_name = self.name(found.as_ref(), origin);
+                let fails = (Spelling::Fails { found, found_name }, row);
+                if !also.iter().any(|&key| self.namespace(placed, p, origin, key).is_ok()) {
+                    return fails;
                 }
+                another.get_or_insert(fails);
                 continue;
             }
             let found = self.key(origin);
-            if found != Some(ob.key) {
-                let found_name = self.name(found.as_ref(), origin);
-                return (Spelling::Fails { found, found_name }, row);
+            if found == Some(ob.key) {
+                answered = true;
+                continue;
             }
+            let found_name = self.name(found.as_ref(), origin);
+            let fails = (Spelling::Fails { found, found_name }, row);
+            if !found.is_some_and(|key| also.contains(&key)) {
+                return fails;
+            }
+            another.get_or_insert(fails);
         }
-        (Spelling::Holds, None)
+        // No reading has the entity of `ob` any more, although each has one that is wanted.
+        another.filter(|_| !answered).unwrap_or((Spelling::Holds, None))
     }
 
     /// A5 (WP-141, `spec/digest.md` §3.4): whether the piece `p`, whose
@@ -2062,6 +2107,160 @@ mod tests {
             assert_eq!(answers, [Spelling::Holds, Spelling::NotSeen]);
         })
         .unwrap();
+    }
+
+    /// What the check says of `name` in `line.inc`, which `main.cpp` includes twice, asked for
+    /// what is `wanted`.
+    fn of_a_line(main: &str, line: &str, name: &str, wanted: Wanted<'_>) -> Vec<Spelling> {
+        let parse =
+            |main: &str, check: &(dyn Fn(&Unit<'_>, &Input<'_>) -> Vec<Spelling> + Sync)| {
+                let snippet = slip_kiln::snippet::Snippet {
+                    files: &[("main.cpp", main), ("line.inc", line)],
+                    main: "main.cpp",
+                    include: &[],
+                    std: "c++20",
+                };
+                let extra = slip_kiln::snippet::Extra::default();
+                slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+                    assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &|id| p.path(id).unwrap_or("").as_bytes().to_vec(),
+                        inclusions: Some(p.inclusions()),
+                    };
+                    check(p.unit(), &input)
+                })
+                .unwrap()
+            };
+        parse(main, &|unit, input| {
+            let keys: Vec<Digest> = match wanted {
+                Wanted::Entities(names) => {
+                    let mut keys = Keys::new(input);
+                    let entity = |name: &&str| {
+                        let decls = &input.ast.decls;
+                        decls.ids().find(|&d| crate::display_name(input.ast, d) == **name).unwrap()
+                    };
+                    names.iter().map(|name| keys.key_id(entity(name)).unwrap()).collect()
+                }
+                Wanted::SetOf(nth) => {
+                    let refs = unit.ast().written_refs.iter();
+                    let dependent = slip_kiln::kiln::ast::written_refs::REF_DEPENDENT;
+                    let mut calls =
+                        refs.filter(|(_, r)| r.role == Role::Expr && r.flags & dependent != 0);
+                    let (id, _) = calls.nth(nth).unwrap();
+                    match definition_evidence(unit, id, None) {
+                        Some(DefinitionEvidence::Closed(set)) => vec![set.key()],
+                        _ => panic!("no closed set in {main}"),
+                    }
+                }
+            };
+            let requirement = match wanted {
+                Wanted::Entities(_) => Requirement::Role(Role::Type),
+                Wanted::SetOf(_) => Requirement::DefinitionCandidates,
+            };
+            let lo = u32::try_from(line.find(name).unwrap()).unwrap();
+            let hi = lo + u32::try_from(name.len()).unwrap();
+            let asked =
+                keys.iter().map(|&key| Obligation { file: b"line.inc".to_vec(), lo, hi, key });
+            let asked: Vec<_> = asked.collect();
+            let walk = WalkInputs {
+                rules: &RuleTable::empty(),
+                read_only: ReadOnly::EVERY_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+            };
+            let needs = vec![Some(requirement); asked.len()];
+            check_spellings_and_heads_with_requirements(unit, input, &walk, &asked, &[], &needs).0
+        })
+    }
+
+    #[derive(Clone, Copy)]
+    enum Wanted<'a> {
+        Entities(&'a [&'a str]),
+        /// The set of the dependent call with this number.
+        SetOf(usize),
+    }
+
+    /// WP-1132 (`spec/verify.md` §10.2). Each name at the place has one of the entities that
+    /// the reader is asked for there, and each entity has a name.
+    #[test]
+    fn wp1132_a_line_that_is_read_twice_has_every_entity_that_is_asked_for() {
+        let types =
+            "namespace n { struct X; } namespace m { struct X; } namespace o { struct X; }\n";
+        let main = |first: &str, second: &str| {
+            format!(
+                "{types}namespace {first} {{ struct A {{\n#include \"line.inc\"\n}}; }}\n\
+                 namespace {second} {{ struct B {{\n#include \"line.inc\"\n}}; }}\n"
+            )
+        };
+        let ask = |first, second, keys: &[&str]| {
+            of_a_line(&main(first, second), "void f(X &);", "X", Wanted::Entities(keys))
+        };
+        let holds = |said: &[Spelling]| -> Vec<bool> {
+            let of = |one: &Spelling| match one {
+                Spelling::Holds => true,
+                Spelling::Fails { found: Some(_), .. } => false,
+                other => panic!("{other:?}"),
+            };
+            said.iter().map(of).collect()
+        };
+        assert_eq!(holds(&ask("n", "m", &["n::X", "m::X"])), [true, true]);
+        // One of them alone is not what both readings have.
+        assert_eq!(holds(&ask("n", "m", &["n::X"])), [false]);
+        assert_eq!(holds(&ask("n", "n", &["n::X"])), [true]);
+        // Both readings have the entity of the first now.
+        assert_eq!(holds(&ask("n", "n", &["n::X", "m::X"])), [true, false]);
+        // One reading has an entity that neither had.
+        assert_eq!(holds(&ask("n", "o", &["n::X", "m::X"])), [false, false]);
+        assert_eq!(holds(&ask("o", "m", &["n::X", "m::X"])), [false, false]);
+    }
+
+    /// WP-1132. Two places are never one, also where the keys and the text are equal, and a key
+    /// that this reader is not asked for is none of its own.
+    #[test]
+    fn wp1132_the_keys_beside_one_are_those_of_its_own_place() {
+        let ob = |file: &str, lo, hi, key| Obligation {
+            file: file.as_bytes().to_vec(),
+            lo,
+            hi,
+            key: Digest([key; 32]),
+        };
+        let asked = [
+            ob("a", 1, 2, 1),
+            ob("a", 1, 2, 2),
+            ob("a", 1, 2, 3),
+            ob("a", 1, 2, 4),
+            ob("a", 1, 3, 5),
+            ob("a", 2, 3, 6),
+            ob("b", 2, 3, 7),
+        ];
+        let role = Some(Requirement::Role(Role::Type));
+        let needs = [role, None, role, Some(Requirement::DefinitionCandidates), role, role, role];
+        let keys = |at| -> Vec<u8> {
+            beside(&asked, &needs, at).into_iter().map(|key| key.0[0]).collect()
+        };
+        assert_eq!([0, 2].map(keys), [vec![3], vec![1]]);
+        assert!([4, 5, 6].into_iter().all(|at| keys(at).is_empty()));
+    }
+
+    /// WP-1132. Every reading of a dependent name has the set of candidates.
+    #[test]
+    fn wp1132_a_set_of_candidates_is_that_of_every_reading() {
+        let line = "static int f(T t) { return q::pick(t); }";
+        let class = |name: &str, before: &str| {
+            format!("{before}\ntemplate <class T> struct {name} {{\n#include \"line.inc\"\n}};\n")
+        };
+        let sets = "namespace q { int pick(int); template <class T> int pick(T); }";
+        let more = "namespace q { int pick(long); }";
+        let same = class("A", sets) + &class("B", "");
+        assert_eq!(of_a_line(&same, line, "q::pick", Wanted::SetOf(0)), [Spelling::Holds]);
+        let another = class("A", sets) + &class("B", more);
+        for reading in [0, 1] {
+            let said = of_a_line(&another, line, "q::pick", Wanted::SetOf(reading));
+            assert!(matches!(said[..], [Spelling::Fails { found: Some(_), .. }]), "{said:?}");
+        }
     }
 
     #[test]

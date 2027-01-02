@@ -3,8 +3,10 @@
 //! the map's digests gives a verdict.
 use super::conflict_list::{items, what};
 use super::one_pass::ONE_PASS;
+use super::unplanned_reader::{apply, value_of};
 use super::without_a_verdict::{AMBIGUOUS, B, C, CALL, MAIN, Ran, failing};
 use super::wp438_judge::run_to_end;
+use super::wp463_ladders::rows;
 use super::*;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -34,6 +36,18 @@ type Files<'a> = &'a [(&'a str, &'a str)];
 
 /// A run in which R2 fails for the first `times` attempts at the unit.
 fn run(tag: &str, files: Files<'_>, fails: Option<(&'static str, u64)>, more: &[&str]) -> Ran {
+    let main = [AMBIGUOUS, CALL, MAIN].concat();
+    run_of(tag, (&main, "c++17"), files, fails, more)
+}
+
+/// The same with the text of `m.cpp` and a standard.
+fn run_of(
+    tag: &str,
+    (main, standard): (&str, &str),
+    files: Files<'_>,
+    fails: Option<(&'static str, u64)>,
+    more: &[&str],
+) -> Ran {
     let root = test_root(&format!("wp1119-{tag}"));
     for (file, _) in files {
         fs::create_dir_all(root.join("src").join(file).parent().unwrap()).unwrap();
@@ -41,10 +55,9 @@ fn run(tag: &str, files: Files<'_>, fails: Option<(&'static str, u64)>, more: &[
     let [rounds, declared] = ["rounds", "declared"].map(|f| root.join(f).display().to_string());
     let places = ["--rounds-dir", &rounds, "--declared", &declared];
     let options = [ONE_PASS, &places, more].concat();
-    let main = [AMBIGUOUS, CALL, MAIN].concat();
     TIMES.set(fails.map(|(_, times)| times));
     let (code, said, summary) = failing(fails.map(|(unit, _)| unit), || {
-        run_to_end(&root, "3", &main, "", files, (&options, "c++17"), |_| {})
+        run_to_end(&root, "3", main, "", files, (&options, standard), |_| {})
     });
     TIMES.set(None);
     Ran { root, code, said, summary }
@@ -248,17 +261,131 @@ fn wp1135_a_reader_whose_const_array_the_judge_evaluates_second_has_a_verdict() 
 }
 
 /// The whole program of the request, in the namespace that moves.
+fn moving() -> String {
+    let uses = "int g(int i) { return a[i]; }\n}\nint c(){return legacy::g(1);}\n";
+    ["namespace legacy {\n", KO2, uses].concat()
+}
+
 #[test]
 fn wp1135_the_same_declarations_move() {
-    let program = [
-        "namespace legacy {\n",
-        KO2,
-        "int g(int i) { return a[i]; }\n}\nint c(){return legacy::g(1);}\n",
-    ]
-    .concat();
-    let ran = run("ko2-moves", &[("b.cpp", B), ("c.cpp", &program)], None, &[]);
+    let ran = run("ko2-moves", &[("b.cpp", B), ("c.cpp", &moving())], None, &[]);
     ran.published("c++17");
     assert_eq!(counted(&ran), None);
+}
+
+/// A macro's body names a specialization whose argument is the address of a `const` array. With
+/// equal sums the written names of the expansions are compared between the image's parse and one
+/// more parse of the source (`BodyChecks::equal_sums`). The image's has the option and so meets
+/// `int[3]` before the array of `t`. Without it in the other, `h` has another key there.
+#[test]
+fn wp1135_a_macro_body_that_names_such_a_specialization_is_published() {
+    let reader = "namespace legacy {\n\
+        struct S { int m[3]; };\n\
+        template <class U> int f(U, S *s) { const int &n = s->m[1]; return n; }\n\
+        template <auto P> struct X {};\n\
+        struct T { const int m[3]; };\n\
+        extern const T t;\n\
+        const T t = {{4,5,6}};\n\
+        inline int h(X<static_cast<const void *>(&t.m)>) { return 7; }\n\
+        }\n\
+        #define CALL(x) (legacy::h({}) + (x))\n\
+        int g() { return CALL(1); }\n\
+        int c(){return g();}\n";
+    let main = "int b(); int c();\nint main(){return b()*10+c();}\n";
+    let units = ["m.cpp", "b.cpp", "c.cpp"];
+    let files = [("b.cpp", B), ("c.cpp", reader)];
+    let ran = run_of("macro-body", (main, "c++20"), &files, None, &[]);
+    let stop = get_str(&ran.summary, "stop_reason");
+    assert_eq!((ran.code, stop), (0, Some("refusal_free")), "{}", ran.said);
+    assert_eq!(counted(&ran), None);
+    assert_eq!(value_of(&ran.root, "src", &units, "c++20"), 18);
+    apply(&ran.root);
+    let text = fs::read_to_string(ran.root.join("src/c.cpp")).unwrap();
+    assert!(text.contains("acme::h({}) + (x)"), "{text}");
+    assert_eq!(value_of(&ran.root, "src", &units, "c++20"), 18);
+}
+
+/// `slip units --store <store> <args>` on the plan of `ran`, of `c.cpp`.
+fn units(ran: &Ran, args: &[&str]) -> (Option<i32>, String, String) {
+    let mut slip = proc::program(env!("CARGO_BIN_EXE_slip"));
+    slip.args(["units", "--plan", get_str(&ran.summary, "plan").unwrap(), "--store"]);
+    slip.arg(ran.root.join("store")).args(["--only", "c.cpp", "--fields"]).args(args);
+    let out = slip.output().unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (out.status.code(), text(out.stdout), text(out.stderr))
+}
+
+/// The run of a program with the array of KO2 and a constant pointer to it, in the namespace
+/// that moves, and the key of the value of the pointer. That value has the type of the array
+/// that was evaluated first (`spec/landed/migrate/WP-1130.md` §2), so a parse without the option
+/// gives it another digest. The value of the array itself has one digest in both.
+fn replayed(tag: &str) -> (Ran, String) {
+    let uses = "constexpr const void *p = &a;\nconst void *q() { return p; }\n\
+        int g(int i) { return a[i]; }\n}\nint c(){return legacy::g(1);}\n";
+    let reader = ["namespace legacy {\n", KO2, uses].concat();
+    let ran = run(tag, &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+    assert_eq!(ran.code, 0, "{}", ran.said);
+    let (code, listed, err) = units(&ran, &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let value = listed.lines().find(|line| line.ends_with("\tlegacy::p::<value>"));
+    let key = value.unwrap_or_else(|| panic!("{listed}")).split('\t').nth(1).unwrap().to_owned();
+    (ran, key)
+}
+
+/// Both sides were parsed again and have the digests of their shards, and the unit is equal.
+fn is_equal(ran: &Ran, key: &str, round: u64) {
+    let (code, said, err) = units(ran, &["--diff", key, "--round", &round.to_string()]);
+    assert_eq!(code, Some(0), "round {round}: {err}");
+    assert_eq!(said.lines().nth(1), Some("equal"), "{said}");
+    for side in ["pre\tunit\t", "post\tunit\t"] {
+        assert_eq!(said.lines().filter(|line| line.starts_with(side)).count(), 1, "{said}");
+    }
+}
+
+/// `slip verify` of the image that `ran` published, as the round `round`.
+fn verified_by_hand(ran: &Ran, round: u64) {
+    let [plan, overlay] = ["plan", "overlay"].map(|name| get_str(&ran.summary, name).unwrap());
+    let round = round.to_string();
+    for args in [
+        &["parse", "-j", "1", "--plan", plan][..],
+        &["verify", "-j", "1", "--plan", plan, "--overlay", overlay, "--round", &round],
+    ] {
+        let mut args = os(args);
+        args.extend(["--store".into(), ran.root.join("store").into()]);
+        if args[0] == "verify" {
+            args.extend(["--declared".into(), ran.root.join("declared").into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, None);
+        assert_eq!(code, 0, "{out}\n{err}");
+    }
+}
+
+/// `spec/landed/migrate/WP-1135.md` §1: `slip units --fields --diff` parses both sides of a
+/// judgment again, and each parse has the option of the shard that it is compared with. A
+/// `slip verify` has it on neither side, and nor have the parses that are compared with it.
+#[test]
+fn wp1140_the_replay_of_a_judgment_has_the_option_of_its_shards() {
+    let (ran, key) = replayed("ko2-replayed");
+    let passes = rows(&ran.summary, "judge_passes");
+    assert!(!passes.is_empty());
+    for pass in passes {
+        is_equal(&ran, &key, get_u64(pass, "verify_round").unwrap());
+    }
+    verified_by_hand(&ran, 5);
+    is_equal(&ran, &key, 5);
+}
+
+/// The limit of `spec/landed/migrate/WP-1135.md` §2. A shard does not say with which options it
+/// was made. Its round does, unless `slip verify` is given one that only a run has: then the
+/// image is parsed again with the option, and the command ends with an error and no answer.
+#[test]
+fn gap_wp1140_a_verify_by_hand_in_a_round_of_a_run_is_not_replayed() {
+    let (ran, key) = replayed("ko2-by-hand");
+    let round = (1 << 63) + 1000;
+    verified_by_hand(&ran, round);
+    let (code, said, err) = units(&ran, &["--diff", &key, "--round", &round.to_string()]);
+    assert_eq!((code, &*said), (Some(3), ""), "{err}");
+    assert!(err.contains("post-image TU digest differs: stored "), "{err}");
 }
 
 /// A reader whose edit changes which array is evaluated first. With `X` in `acme` the call

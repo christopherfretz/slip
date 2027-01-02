@@ -46,6 +46,19 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.21, 2027-01-02.** Update as above (the front end's revision is that of v0.20), rebuild, and use a new
+output directory with a new `--store`. **No option is new, removed or renamed, and no default changed.**
+
+One thing differs in a run: **a place in an included list file that one translation unit reads twice has an
+answer.** A line of a `.def` or `.inc` file that is included in two class bodies (or through two headers or
+two macros) was a place without an answer: each reader accepted what it read, and the image as a whole was
+refused, with a wall of record rows (v0.19) or with items of open places (v0.20). Such a place is now one
+place with all its readings, and the run judges it like any other. Left as items of open places, a refusal
+and never a wrong image: a unit in which one more reading of the line finds a member, a nested type or a
+local name of its own class beside two readings that find the namespace's; and a unit that reads the line
+twice where another unit reads it only as a member of its class. The smallest program that shows one of
+them is what to send back.
+
 **v0.20, 2027-01-02.** Update as above (**the front end's revision changed**: do not skip the
 `git submodule update` line), rebuild, and use a new output directory with a new `--store` (a store of an
 older version is not read as equal). **No option is new, removed or renamed, and no default changed**: the
@@ -76,8 +89,7 @@ What a run does differently:
   and the readers. The first line of `conflicts.txt` ends with their count, and `summary.json` has them
   under `conflicts.open_places`. Such an item offers no step: it is a hand edit, and the smallest program
   that shows it is what to send back. The one known cause, a place in an included list file that one
-  translation unit reads twice, is **still in this version**; its cure is in review and comes as the next
-  update.
+  translation unit reads twice, was still in v0.20; v0.21 cures it (above).
 - **Every reader of an item is in the JSON.** `conflicts.json` and each `conflicts.judgment-<n>.json` have
   `readers.all_readers`, sorted, beside the count and the first names. The text of a list is unchanged. The
   items of open places do not have the key yet.
@@ -143,8 +155,8 @@ Two things to know when you read a list of this version:
   `.inc` section) that one translation unit reads twice, through two headers or two macros. From v0.20 the
   places are items of the list (above); in v0.19 they are only in `summary.json`, `unpublished.slots`. Send
   back the line `why the search stopped: …` of the list's head and the count of the places, and by count
-  the files that they are in. A hand edit that gives each reading a section of its own cures it; the tool's own cure is under
-  way.
+  the files that they are in. A hand edit that gives each reading a section of its own cures it; the tool's own cure is in
+  v0.21.
 - **Keep only the stays that are truly yours.** A `stay` line taken from an older list to get past a gap
   holds its entity back, and everything tied to it (`stay_spreads`). Start this version's run with the
   `stay` lines for what must keep the old root, and no others.

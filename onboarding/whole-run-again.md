@@ -1,7 +1,7 @@
 # A further run over a whole code base: what to set, what to watch, what to bring back
 
 For a code base on which a pass of [up-front.md](up-front.md) over **every** command already ran. This file
-is the next such run, with the tool of **v0.18 or later** (what v0.19 and v0.20 add is in the [README](README.md)). Everything of [up-front.md](up-front.md) holds ("Rules",
+is the next such run, with the tool of **v0.18 or later** (what v0.19, v0.20 and v0.21 add is in the [README](README.md)). Everything of [up-front.md](up-front.md) holds ("Rules",
 "A whole code base: measure first", "The report"); this file adds what is particular to this run and
 repeats nothing else.
 
@@ -127,6 +127,7 @@ was wrong, and none failed in a new way.
 | `digest_unknown`, `RefersToUnkeyable(UnnamedClass)` | a class without a name, named by its first variable | *gone*. Left: where the unnamed class is the first to declare another class |
 | `digest_different`, `equal in core but for position` | a function with an `asm` statement, empty or one that the move only shifts | *gone* (v0.20). Left: an `asm` operand that is its own line number |
 | `gap unattributed (no_verdict)`, in every run | a constant array whose value two parses of one unit recorded with types that differ in `const` | *gone* (v0.20) |
+| a wall of record rows, or `each reader accepts what it reads, and the image as a whole is refused` | a line of an included list file that one unit reads twice, as in two class bodies | *gone* (v0.21). Left: one more reading of the line in the unit that finds a member of its own class |
 | `digest_unknown`, `InvalidRetainedSpecialization` | a kept specialization in an unnamed namespace that stays with its template | *gone*. It cannot stay when its template moves |
 | `opening_not_written`, `unkeyed_unit` | a reopened namespace with a using-directive or a `static_assert` | *gone* |
 | `opening_not_written`, `macro_body` | an owned macro whose body writes declarations into an opening | *gone* for file-local declarations and for a list file's braces. Left: a macro that writes an external-linkage function, with a `stay` policy beside it |

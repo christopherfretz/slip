@@ -89,8 +89,12 @@ impl Refuted {
         let (Some(slots), Some(readings)) = (&candidate.ordinary, &candidate.readers) else {
             return;
         };
-        for (&id, reading) in readings {
-            let CandidateReading::Slot(index) = *reading else { continue };
+        let slot = |(&id, reading): (&Digest, &CandidateReading)| match *reading {
+            CandidateReading::Slot(index) => Some((id, index)),
+            _ => None,
+        };
+        let asked = readings.iter().filter_map(slot);
+        for (id, index) in asked.flat_map(|(id, at)| slots.of(id, at).map(move |at| (id, at))) {
             let Some(&key) = bindings.get(&(index as u64)).and_then(|found| found.get(&id)) else {
                 continue;
             };
@@ -422,6 +426,7 @@ mod tests {
                     lo: 1,
                     hi: 2,
                     indices: BTreeMap::from([(0, usage), (1, usage)]),
+                    also: BTreeSet::new(),
                 }),
                 readers: Some(
                     [(reader, CandidateReading::Slot(0)), (other, CandidateReading::Slot(1))]
@@ -452,6 +457,43 @@ mod tests {
             if retired {
                 assert_eq!(refuted.base[&at], BTreeSet::from([reader]));
             }
+        }
+    }
+
+    /// WP-1132 (`spec/landed/migrate/WP-1132.md`): a reader that names two entities at a place is
+    /// one that refutes it, whichever of the two its image has lost.
+    #[test]
+    fn wp1132_a_place_read_twice_is_refuted_by_each_of_its_entities() {
+        use slip_verify::run::migration::{
+            CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, SlotUse,
+        };
+        let [reader, found] = [1, 2].map(|n| Digest([n; 32]));
+        let at = site(b"/x", 1, 2);
+        let trial = CandidateSite {
+            location: PhysicalSite { path: b"/x".to_vec(), lo: 1, hi: 2, pre_content: found },
+            ordinary: Some(OrdinarySlots {
+                lo: 1,
+                hi: 2,
+                indices: [0, 1].map(|n| (n, SlotUse::CandidateOnly)).into(),
+                also: BTreeSet::from([(reader, 1)]),
+            }),
+            readers: Some([(reader, CandidateReading::Slot(0))].into_iter().collect()),
+        };
+        let mut sweep = Sweep::default();
+        sweep.proposals.add(Proposal {
+            site: at.clone(),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+            subjects: vec![found],
+            unit: vec![],
+        });
+        let ladders = sweep.finish(&Offers::default(), &ContestTally::default()).ladders;
+        for failed in [0, 1] {
+            let bindings = BTreeMap::from([(failed, BTreeMap::from([(reader, found)]))]);
+            let (mut refuted, mut helped) = (Refuted::default(), BTreeSet::new());
+            refuted.observe(&at, &trial, &bindings, &BTreeSet::new(), &ladders, &mut helped);
+            assert_eq!(refuted.keys, BTreeSet::from([found]), "{failed}");
+            assert_eq!(refuted.readers, BTreeSet::from([reader]), "{failed}");
+            assert_eq!(helped, BTreeSet::from([reader]), "{failed}");
         }
     }
 

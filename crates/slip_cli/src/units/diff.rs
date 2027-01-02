@@ -17,6 +17,7 @@ use slip_model::{Digest, FileRef, Observer, Phase, RunRecord, Shard, Status};
 use crate::args::{UnitDiff, UnitsArgs};
 use crate::commands::{self, Failure, Result};
 use crate::image::Side;
+use crate::migrate_run::judged_round;
 use crate::verify_cmd::{MapRead, last_shards, read_map_shard, this_runs_shard};
 use crate::worker::post::{Loaded, reads};
 use crate::{status, verify_job, worker};
@@ -130,12 +131,19 @@ fn replay(
         declared.existing_openings(),
     )
     .map_err(input)?;
+    let mut options =
+        worker::map_parse_options(false, false, false, false, false, judged_round(pre.round));
+    options.pp_record = true;
     let (before, fields) = params
         .image
-        .parse_pp(observer, Side::Pre, Phase::Map, pre.round, true, |i| {
-            walk(i, &Declared::none(), None, &[], key)
+        .parse_unit(observer, Side::Pre, Phase::Map, pre.round, options, None, |unit, subject| {
+            (unit.errors() == 0).then(|| {
+                with_input(unit, subject, |i| walk(i, &Declared::none(), None, &[], key))
+                    .and_then(|f| f)
+            })
         })
         .map_err(input)?;
+    let fields = fields.flatten();
     let left = checked("pre", &pre, &before, fields)?;
     let right = post_fields(store, &params, observer, &post, &openings, key)?;
     if left.units.is_empty() && right.units.is_empty() {
@@ -164,6 +172,9 @@ fn post_fields(
     options.pp_record = true;
     // The stored walk's rows of skipped includes are in its TU digest (WP-242).
     options.resolve_skipped_includes |= !params.declared.rules().is_empty();
+    // Every judgment of a run is made with ladders ([`judged_round`]).
+    verify_job::directive_recording(&mut options, judged_round(post.round), Side::Post)
+        .map_err(input)?;
     let named = params.skipped_includes.owned_named(params.declared.files(), &params.image);
     let policy = params.skipped_includes.policy(&named);
     let (after, fields) = params

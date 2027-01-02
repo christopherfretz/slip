@@ -456,10 +456,12 @@ fn carry_obligations(
     // The next judge expects keys in T(k-1), the final judge in T(0).
     // Follow an existing reader through its exact Kiln range, retaining
     // the original key even when its namespace has since changed.
-    let mut original = BTreeMap::new();
+    // It has more than one where it reads the place more than once (WP-1132).
+    let mut original = BTreeMap::<_, Vec<_>>::new();
     for role in &prior.spelling_roles {
         let slot = prior.spellings[role.spelling as usize];
-        original.insert((slot.file, slot.lo, slot.hi, role.observer), (slot.key, *role));
+        let at = (slot.file, slot.lo, slot.hi, role.observer);
+        original.entry(at).or_default().push((slot.key, *role));
     }
     let mut roles = Vec::new();
     for source in [prior, next] {
@@ -486,7 +488,11 @@ fn carry_obligations(
                 ordinary = false;
                 if !earlier && let Some(i) = prior.find(path) {
                     let coord = (i as u64, role.pre_lo, role.pre_hi, role.observer);
-                    if let Some(&(key, old)) = original.get(&coord) {
+                    if let Some(held) = original.get(&coord) {
+                        let (key, old) = match held.as_slice() {
+                            [one] => *one,
+                            more => *more.iter().find(|(key, _)| *key == slot.key)?,
+                        };
                         slot.key = key;
                         role.pre_lo = old.pre_lo;
                         role.pre_hi = old.pre_hi;
@@ -1224,6 +1230,43 @@ mod tests {
         let mut reported = fold_with_movers(&[NEW]);
         include_movers(&mut reported, &prior, &frames[1], &mut BTreeMap::new());
         assert_eq!(reported.mover_units, [F]);
+    }
+
+    /// WP-1132 (`spec/landed/migrate/WP-1132.md`): a reader that names two entities at a place
+    /// has an obligation for each. A later pass that edits the place keeps each under its own key.
+    #[test]
+    fn wp1132_a_later_judgment_asks_for_every_entity_of_a_place_read_twice() {
+        use slip_model::overlay::{Content, Obligation, OverlayFile, OverlaySpan, SpellingRole};
+        let reader = Digest([9; 32]);
+        let image = |keys: [Digest; 2]| {
+            let [pre, post] = [F, G].map(|content| Content { size: 20, content });
+            let spans = vec![OverlaySpan { pre_lo: 4, pre_hi: 8, post_lo: 4, post_hi: 8 }];
+            let path = b"/line.inc".to_vec();
+            let role = |spelling| SpellingRole {
+                spelling,
+                observer: reader,
+                role: 2,
+                pre_lo: 4,
+                pre_hi: 8,
+                candidate_only: true,
+            };
+            Overlay {
+                edits: F,
+                files: vec![OverlayFile { path, pre, post, spans }],
+                spellings: keys.map(|key| Obligation { file: 0, lo: 4, hi: 8, key }).into(),
+                heads: vec![],
+                spelling_roles: vec![role(0), role(1)],
+                residue: vec![],
+            }
+        };
+        // The pass before gave F the key NEW, which this one reads.
+        let base = Bank { overlay: Arc::new(image([F, G])), ..renamed().base.unwrap() };
+        let mut carried = Overlay { spellings: vec![], ..image([F, G]) };
+        carried.spelling_roles.clear();
+        carry_obligations(&base, &image([G, NEW]), &mut carried, &Creations::default()).unwrap();
+        carried.validate().unwrap();
+        assert_eq!(carried.spellings, image([F, G]).spellings);
+        assert_eq!(carried.spelling_roles, image([F, G]).spelling_roles);
     }
 
     #[test]

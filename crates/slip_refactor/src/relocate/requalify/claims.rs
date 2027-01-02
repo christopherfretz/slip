@@ -1755,15 +1755,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
     // WP-898: what a refusal merges, by name.
     let mut names_at: BTreeMap<(FileId, u64, u64), BTreeSet<Vec<u8>>> = BTreeMap::new();
+    let part_claimed = places_partly_claimed(unit, &rows, &groups, &judge_offers);
     for (k, group) in groups {
         let edits = |c: &&Claim| matches!(c.stance, Stance::Refuse { .. } | Stance::Replace { .. });
         let edited: Vec<_> = group.iter().filter(edits).map(|c| c.anchor).collect();
-        if !judge_offers.is_empty() && group.len() != 1 {
-            for claim in &group {
-                judge_offers.remove(&claim.anchor);
-            }
-        }
+        // WP-1132: a place that this unit reads more than once is one place with all its
+        // readings, and has an offer if each of them has.
+        let offer = (!judge_offers.is_empty() && group.len() != 1)
+            .then(|| group.iter().map(|c| judge_offers.remove(&c.anchor)).collect())
+            .and_then(Offer::of_readings)
+            .filter(|_| !part_claimed.contains(&k));
         if let Some(c) = settle(group, &mut counters)? {
+            judge_offers.extend(offer.map(|offer| (c.anchor, offer)));
             // `settle` also refuses edits that differ.
             if builder.judged && matches!(c.stance, Stance::Refuse { .. }) {
                 let names = edited.into_iter().map(|anchor| spelled_name(ast, anchor));
@@ -1855,7 +1858,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         };
         let offer = judge_offers.remove(&c.anchor).filter(|_| {
             !taken
-                && ((tier == tiers::T0 && votes == 1) || tier == tiers::T1)
+                && (tier == tiers::T0 || tier == tiers::T1)
                 && !matches!(
                     &c.stance,
                     Stance::Refuse { reason: Why::Other(Reason::ShadowDeclined), .. }
@@ -2035,6 +2038,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 original,
                 start: offer.start,
                 candidates: offer.candidates,
+                also: offer.also,
             });
             if unanswered {
                 builder.note_last_claim(OFFERED_NOTE.to_vec());
@@ -2399,6 +2403,49 @@ fn lookup_blocker_note(why: Why, blockers: &[Digest], taken: bool) -> Option<Vec
     }
     let list = blockers.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
     Some(format!("{LOOKUP_BLOCKER_NOTE}{list}").into_bytes())
+}
+
+/// Of the places that this unit claims more than once with an offer each time, those that it
+/// also reads without a claim (WP-1132, `spec/landed/migrate/WP-1132.md`): as a class's own
+/// member, a nested type, a local or a template parameter, or as a name that the rule does not
+/// reach. Kiln's table has a row for every name read (its `spec/ast.md` §18.4), and a row reads
+/// the place if its name ends there and starts in it, as the check of an image has it
+/// (`spec/verify.md` §10.2 rule 3).
+fn places_partly_claimed(
+    unit: &Unit<'_>,
+    rows: &[Row],
+    groups: &BTreeMap<(FileId, u64, u64), Vec<Claim>>,
+    offers: &HashMap<WrittenRefId, Offer>,
+) -> HashSet<(FileId, u64, u64)> {
+    // By the end of a place, where the ones that end there start.
+    let mut by_end: HashMap<(FileId, u64), Vec<u64>> = HashMap::new();
+    for (&(file, lo, hi), group) in groups {
+        if group.len() > 1 && group.iter().all(|c| offers.contains_key(&c.anchor)) {
+            by_end.entry((file, hi)).or_default().push(lo);
+        }
+    }
+    let mut out = HashSet::new();
+    if by_end.is_empty() {
+        return out;
+    }
+    let (refs, tokens) = (&unit.ast().written_refs, unit.tokens());
+    for row in rows {
+        let span = refs.get(row.id).range;
+        // Almost every name is plain text that ends elsewhere.
+        let ends = || unit.sm().offset_of(span.hi).map(|(file, hi)| (file, u64::from(hi)));
+        if !span.hi.is_macro() && !ends().is_some_and(|end| by_end.contains_key(&end)) {
+            continue;
+        }
+        let Ok(name) = ranges::file_range_or_why_in(&tokens, span) else { continue };
+        let (lo, end) = (u64::from(name.lo), (name.file, u64::from(name.hi)));
+        for &from in by_end.get(&end).into_iter().flatten() {
+            let place = (end.0, from, end.1);
+            if from <= lo && groups[&place].iter().all(|c| c.anchor != row.id) {
+                out.insert(place);
+            }
+        }
+    }
+    out
 }
 
 /// The claims of one site as one (§11.8). Tier-0 `replace`s that write
