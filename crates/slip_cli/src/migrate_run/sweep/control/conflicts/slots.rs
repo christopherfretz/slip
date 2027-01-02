@@ -119,6 +119,7 @@ impl Judged<'_> {
             ("count", json_u64(all.len() as u64)),
             ("first", Value::Array(first)),
             ("witness", Value::Null),
+            ("all_readers", Value::Array(all.into_iter().map(Value::Str).collect())),
         ])
     }
 }

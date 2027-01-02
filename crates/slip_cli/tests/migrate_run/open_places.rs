@@ -239,6 +239,40 @@ fn wp1133_forty_open_places_of_a_file_are_one_item() {
     }
 }
 
+/// §2: `first` and the text have three of the readers of the places, and `all_readers` has each
+/// of them by name, in every list and in the summary.
+#[test]
+fn wp1149_an_item_of_open_places_names_every_reader() {
+    let files = open(&[("ops.inc", section("Add", 1))]);
+    let more = ["y.cpp", "a.cpp", "x.cpp"].map(|file| (file, "#include \"link.h\"\n"));
+    let all = ["a.cpp", "eval.cpp", "link.cpp", "m.cpp", "x.cpp", "y.cpp"];
+    for standard in STANDARDS {
+        let ran = run("names", ("3", standard), &files, &more);
+        let first = all[..3].iter().map(|file| (*file).to_owned()).collect();
+        let wanted = Open { readers: 6, first, ..info("ops.inc", 1, &[2]) };
+        let (_, text) = ran.refused(&[wanted]);
+        let line = text.lines().find(|line| line.contains("read by 6 reader(s): ")).unwrap();
+        assert_eq!(line.matches(".cpp").count(), 3, "{text}");
+
+        let named = |item: &Value| -> Vec<_> {
+            strings(readers(item), "all_readers").into_iter().map(base).collect()
+        };
+        let list = |file: &str| {
+            json::parse(&fs::read(ran.root.join("rounds").join(file)).unwrap()).unwrap()
+        };
+        for list in ["conflicts.json", "conflicts.judgment-1.json"].map(list) {
+            let open: Vec<_> = items(&list).iter().filter(|item| what(item) == SLOT).collect();
+            assert!(!open.is_empty(), "{text}");
+            for item in open {
+                assert_eq!(named(item), all, "{text}");
+            }
+        }
+        let control = ran.control();
+        let summary = get_field(get_field(&control, "conflicts").unwrap(), "open_places").unwrap();
+        assert_eq!(items(summary).iter().map(named).collect::<Vec<_>>(), [all], "{text}");
+    }
+}
+
 /// §2: the places of two files are two items.
 #[test]
 fn wp1133_two_files_with_open_places_are_two_items() {
