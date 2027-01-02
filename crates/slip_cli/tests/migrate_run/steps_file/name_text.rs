@@ -531,7 +531,7 @@ fn wp1146_one_more_row_keeps_a_reader_refused_beside_an_accepted_one() {
     }
 }
 
-/// §1: the rule about spelled texts, which needs no line, has always counted for each reader.
+/// §1: the rule about spelled texts, which needs no line, counts for each reader.
 /// The output no longer calls such a reader not confirmed where the run publishes nothing.
 #[test]
 fn wp1146_a_reader_of_spelled_texts_is_accepted_beside_a_refused_one() {
@@ -577,6 +577,40 @@ fn wp1146_an_image_that_is_refused_for_itself_leaves_the_reader_accepted() {
             assert_eq!(accepted(&list), (Some(2), Some(1)), "{list:?}");
         }
         assert_eq!(waived(&summary_of(&root)).0, [1, 1]);
+    }
+}
+
+/// §1, the same image with a reader of spelled texts, which need no line: it is accepted and has
+/// no item. With `only` it had one of the kind `digest_different`, and was counted refused. With
+/// `first` the records accepted it before too, and the test holds that nothing changed.
+#[test]
+fn wp1146_spelled_texts_have_no_item_in_an_image_refused_for_itself() {
+    let main = "void fail(const char *) {}\n#define CHECK(x) ((x) ? 0 : (fail(#x), 1))\n\
+                namespace legacy { inline int g() { return 7; } }\n\
+                namespace legacy { int hook(int x) { return x; } }\n\
+                int main() { return CHECK(legacy::g() == 7); }\n";
+    let hook = "#pragma once\nnamespace acme { int hook(int); }\n";
+    for digest in MODES {
+        let root = test_root(&format!("wp1146-spelled-image-{digest}"));
+        let mut program = program(&root, "c++17", digest, main);
+        program.files.push(("dep/there.h", hook.to_owned()));
+        program.files.push(("b.cpp", "#include \"dep/there.h\"\n".to_owned()));
+        let (code, out) = program.run("");
+        assert_eq!(code, 1, "{out}");
+        program.nothing(&out);
+        let lists = lists(&root);
+        assert!(lists.len() > 1, "{out}");
+        for list in &lists {
+            let kinds: Vec<_> = rows(list, "items").iter().map(|item| text(item, "kind")).collect();
+            assert_eq!(kinds, ["ownership_merge"], "{digest}: {out}");
+            assert_eq!(accepted(list), (Some(2), None), "{digest}: {list:?}");
+        }
+        // With `first` the records accept the reader, and its texts are not asked about.
+        let table = match digest {
+            ONLY => "; 1 accepted for the texts in their outcome digests; 0 refused\n",
+            _ => "; 0 accepted by the compiled comparison; 0 refused\n",
+        };
+        assert!(out.contains(table), "{digest}: {out}");
     }
 }
 
