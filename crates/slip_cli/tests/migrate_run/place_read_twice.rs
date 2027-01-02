@@ -189,3 +189,12 @@ fn wp1132_a_local_reading_beside_two_others_is_published() {
 fn gap_wp1132_one_reading_of_the_namespace_and_one_of_a_member() {
     run("one-of-the-namespace", 5).refused();
 }
+
+/// A class that stays in the old namespace reads `legacy::Info`, and one of the new namespace the
+/// global `Info`. With the line as it is written each would find what the other had, once
+/// `legacy::Info` is moved. The obligations of the place do not say which reading had which, and
+/// the image is refused by its outcome digest.
+#[test]
+fn wp1132_two_readings_that_would_swap_their_entities_are_refused() {
+    run("two-that-would-swap", 5).refused();
+}
