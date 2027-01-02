@@ -1,0 +1,32 @@
+00:14:10 make -k lib/all: exit 2
+00:14:37 test support, clang-tblgen: exit 0
+00:14:37 generated files that differ from the commit: 0
+00:19:06 make -k tools/clang/all: exit 2
+00:19:06 bin/clang: not linked
+00:19:15 make -k ClangUnitTests: exit 2
+00:19:15 tests: programs built 1, run 1 (whole 1); tests passed 8, failed 0; shards that ended otherwise 0
+all done
+00:20:21 compiled again at gnu++20: 5
+00:20:47 make -k lib/all: exit 2
+00:20:54 make -k tools/clang/all: exit 2
+00:21:03 make -k ClangUnitTests: exit 2
+00:21:03 tests: programs built 1, run 1 (whole 1); tests passed 8, failed 0; shards that ended otherwise 0
+00:21:03 finished
+00:21:19 compiled again at gnu++20: 4
+00:21:58 make -k lib/all: exit 2
+00:22:22 compiled again at gnu++20: 24
+00:23:20 make -k lib/all: exit 2
+00:23:35 compiled again at gnu++20: 19
+00:24:10 make -k lib/all: exit 2
+00:24:18 compiled again at gnu++20: 8
+00:31:52 X86RegisterInfo.cpp.o: the one of g++ 13
+00:32:01 compiled again at gnu++20: 9
+00:32:08 make -k lib/all: exit 0
+00:32:45 make -k tools/clang/all: exit 0
+00:32:45 bin/clang: linked
+00:32:45 clang --version: exit 0; clang version 19.1.7
+00:32:45 hello in C: exit 0; hello from C
+00:32:45 hello in C++: exit 0; hello from C++ 6
+00:35:14 make -k ClangUnitTests: exit 0
+00:35:16 tests: programs built 28, run 28 (whole 28); tests passed 18214, failed 1; shards that ended otherwise 0
+00:35:16 finished3

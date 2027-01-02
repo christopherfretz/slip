@@ -1,0 +1,43 @@
+0.	Program arguments: root/build/bin/clang-19 -cc1 -triple x86_64-unknown-linux-gnu -emit-obj -dumpdir x- -disable-free -clear-ast-before-backend -disable-llvm-verifier -discard-value-names -main-file-name x.cpp -mrelocation-model pic -pic-level 2 -pic-is-pie -mframe-pointer=none -fmath-errno -ffp-contract=on -fno-rounding-math -mconstructor-aliases -funwind-tables=2 -target-cpu x86-64 -tune-cpu generic -debugger-tuning=gdb -fdebug-compilation-dir=fullm/hello -fcoverage-compilation-dir=fullm/hello -resource-dir root/build/lib/clang/19 -internal-isystem /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14 -internal-isystem /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/x86_64-linux-gnu/c++/14 -internal-isystem /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/backward -internal-isystem root/build/lib/clang/19/include -internal-isystem /usr/local/include -internal-isystem /usr/lib/gcc/x86_64-linux-gnu/14/../../../../x86_64-linux-gnu/include -internal-externc-isystem /usr/include/x86_64-linux-gnu -internal-externc-isystem /include -internal-externc-isystem /usr/include -O2 -fdeprecated-macro -ferror-limit 19 -fgnuc-version=4.2.1 -fskip-odr-check-in-gmf -fcxx-exceptions -fexceptions -vectorize-loops -vectorize-slp -faddrsig -D__GCC_HAVE_DWARF2_CFI_ASM=1 -o /tmp/x-a778cc.o -x c++ x.cpp
+1.	<eof> parser at end of file
+Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
+0  clang-19  0x.. llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 40
+1  clang-19  0x.. llvm::sys::RunSignalHandlers() + 253
+2  clang-19  0x..
+3  libc.so.6 0x..
+4  clang-19  0x.. llvm::LiveVariables::~LiveVariables() + 31
+5  clang-19  0x..
+6  clang-19  0x..
+7  clang-19  0x..
+8  clang-19  0x..
+9  clang-19  0x.. llvm::PMTopLevelManager::~PMTopLevelManager() + 72
+10 clang-19  0x..
+11 clang-19  0x.. llvm::EmitBackendOutput(llvm::DiagnosticsEngine&, llvm::HeaderSearchOptions const&, llvm::CodeGenOptions const&, llvm::TargetOptions_clang const&, llvm::LangOptions const&, llvm::StringRef, llvm::Module*, llvm::BackendAction, llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem>, std::unique_ptr<llvm::raw_pwrite_stream, std::default_delete<llvm::raw_pwrite_stream>>, llvm::BackendConsumer*) + 5029
+12 clang-19  0x.. llvm::BackendConsumer::HandleTranslationUnit(llvm::ASTContext&) + 1969
+13 clang-19  0x.. llvm::ParseAST(llvm::Sema&, bool, bool) + 649
+14 clang-19  0x.. llvm::FrontendAction::Execute() + 86
+15 clang-19  0x.. llvm::CompilerInstance::ExecuteAction(llvm::FrontendAction&) + 1108
+16 clang-19  0x.. llvm::ExecuteCompilerInvocation(llvm::CompilerInstance*) + 682
+17 clang-19  0x.. cc1_main(llvm::ArrayRef<char const*>, char const*, void*) + 6054
+18 clang-19  0x..
+19 clang-19  0x.. clang_main(int, char**, llvm::ToolContext const&) + 4565
+20 clang-19  0x.. main + 87
+21 libc.so.6 0x..
+22 libc.so.6 0x.. __libc_start_main + 133
+23 clang-19  0x.. _start + 33
+clang++: error: unable to execute command: Segmentation fault (core dumped)
+clang++: error: clang frontend command failed due to signal (use -v to see invocation)
+clang version 19.1.7
+Target: x86_64-unknown-linux-gnu
+Thread model: posix
+InstalledDir: root/build/bin
+clang++: note: diagnostic msg: 
+********************
+
+PLEASE ATTACH THE FOLLOWING FILES TO THE BUG REPORT:
+Preprocessed source(s) and associated run script(s) are located at:
+clang++: note: diagnostic msg: /tmp/x-ce2e44.cpp
+clang++: note: diagnostic msg: /tmp/x-ce2e44.sh
+clang++: note: diagnostic msg: 
+
+********************

@@ -1,12 +1,15 @@
-all of clang, twenty names renamed, 19 hand edits, tool = main 5e1a7d032b81 + front end 18ee6cfd5249 (unlanded), 1,242 units, 64 CPUs, judgments run 1 (of 3 allowed): judgment y at minute 93.3 (began 50.0); ended by itself y (exit 0); published y (2,118 files); list n: 0 items, 0 roots, conflicts 0, gaps 0, items without a step 0; readers accepted 1,242, refused 0, image not parsed 0, no verdict 0; parsing units with an equal digest 1,235 of 1,242, the other 7 equal in the core; stayers 0 of 14,429; workers 50; peaks 13.5 GiB (top process) / 60.7 GiB (all processes, sampled); built with our own toolchain (kiln++ of the same front-end commit, gnu++23, libstdc++ 13): moved tree objects 1,246 of 1,246 (980 of clang, 266 of its tests); linked y; hello y; tests 18,214 of 18,215 in 28 programs; the unmoved tree the same in each of these, units that build unmoved and not moved 0, tests with another result 0; built with the cross-toolchain (g++ 13): objects 980 of 980; linked y; hello y; tests 18,214 of 18,215 in 28 programs (the one fails unmoved too); hand edits after the move 1 (13 more lines for the texts of generators)
+all of clang, twenty names renamed, 19 hand edits, tool = main 5e1a7d032b81 + front end 18ee6cfd5249 (unlanded), 1,242 units, 64 CPUs, judgments run 1 (of 3 allowed): judgment y at minute 93.3 (began 50.0); ended by itself y (exit 0); published y (2,118 files); list n: 0 items, 0 roots, conflicts 0, gaps 0, items without a step 0; readers accepted 1,242, refused 0, image not parsed 0, no verdict 0; parsing units with an equal digest 1,235 of 1,242, the other 7 equal in the core; stayers 0 of 14,429; workers 50; peaks 13.5 GiB (top process) / 60.7 GiB (all processes, sampled); built with our own toolchain (kiln++ of the same front-end commit, gnu++23, libstdc++ 13): moved tree objects 1,246 of 1,246 (980 of clang, 266 of its tests), linked y, and with LLVM's own libraries from g++ 13 hello y and tests 18,214 of 18,215, all as in the unmoved tree; BUT THE MOVED CLANG IS NOT CORRECT: with LLVM's own libraries from kiln++ too it crashes on hello C++ at -O1 and above (unmoved: never), and 23 tests are lost in 15 crashed shards, because `clang::LiveVariables` became a second `llvm::LiveVariables`, which no unit of the run declares; built with the cross-toolchain (g++ 13): objects 980 of 980; linked y; hello y; tests 18,214 of 18,215 in 28 programs (the one fails unmoved too); hand edits after the move 1 (13 more lines for the texts of generators)
 
 Every figure is `tool = main 5e1a7d032b81 + front end 18ee6cfd5249 (unlanded)`, with nineteen hand edits, from ONE run, unless it says otherwise. The front-end commit is under review there. The hand edits are not reviewed. The *unmoved tree* is the run's input, with the twenty renames and the 19 edits. A *reading* is what I conclude from code and counts. Places are relative to `clang`.
 
 **Did all of clang publish? Yes, in one judgment: 14,429 of 14,429 names moved, and every one of the 1,242 readers accepts.**
 
-- **The nineteenth edit did it.** The 2,173 places that held back the eighth pass are closed. Nothing else changed that the result depends on: the same 6,036 edits at the start, the same digests.
-- **Our own toolchain builds the moved tree, and the tests pass as before the move.** Every clang object and every test object compiles, `bin/clang` links and works, and 18,214 of 18,215 unit tests pass. The unmoved tree, built at the same time, gives exactly the same. The one failing test fails in both.
-- **With g++ 13 the moved clang compiles, links, runs and passes its unit tests** as the unmoved one does. That needs one line by hand, in a generator's source that the run's database does not show.
+- **The 2,173 places that held back the eighth pass are closed.** *Reading:* the nineteenth edit did it. The tool and the front end are newer than then, too; but the eighth pass closed the same places with this edit alone, with its own tool, in a move of `clang::interp`. The run began from the same 6,036 edits, and the digests came out as then.
+- **The moved clang builds, but it is not correct: it has two classes `llvm::LiveVariables`.** LLVM's code generator has a class of that name, and clang's own got the same name by the move. The linker says nothing and uses clang's destructor for both. With LLVM's own libraries built by `kiln++`, the moved clang crashes on a small C++ program at `-O1` and above; the unmoved one does not. Renaming clang's class cures it (section (c)).
+- **The run could not see this.** None of its 1,242 units declares LLVM's class. That is the known limit: a clash is found *within the database*. In a small example, one added unit that only includes LLVM's header makes the run refuse, with the rename as the next step.
+- **Two more classes clash in the same way:** `Interpreter` and `Dependence`. Nothing failed because of them here.
+- **Every unit that builds unmoved builds moved too**, with our own toolchain and with g++ 13.
+- **With g++ 13 the moved clang passes its unit tests** as the unmoved one does; the clash is there, but that build does not trip over it. It needs one line by hand, in a generator's source that the run's database does not show.
 - **The patch alone is not the whole move.** The generators and three `.td` files still hold the old name in their texts. A build that writes the generated files again needs 13 more lines.
 
 ## (b) Beside the eighth pass
@@ -38,7 +41,11 @@ Every figure is `tool = main 5e1a7d032b81 + front end 18ee6cfd5249 (unlanded)`, 
 
 ### Our own toolchain (kiln++ at 18ee6cfd5249)
 
-This is the gate. Both trees were built at the same time, each in its own build folder, sharing the 64 job slots: the **unmoved** tree (the run's input) and the **moved** one (plus the edits after the move). The configuration is the run's own: `-std=gnu++23`, `-O3`, `-DNDEBUG`, libstdc++ 13. The 3 C files go to the C compiler.
+**Correction.** The first table says that the two trees are equal. They are equal as counts, but the moved clang is not correct. It crashes when LLVM's own libraries are built by `kiln++` too (second table).
+
+Both trees were built at the same time, each in its own build folder, sharing the 64 job slots: the **unmoved** tree (the run's input) and the **moved** one (plus the edits after the move). The configuration is the run's own: `-std=gnu++23`, `-O3`, `-DNDEBUG`, libstdc++ 13. C and assembler files go to the C compiler.
+
+**1. Clang by `kiln++`, LLVM's own libraries by g++ 13**
 
 | | Unmoved | Moved |
 |---|---|---|
@@ -51,24 +58,83 @@ This is the gate. Both trees were built at the same time, each in its own build 
 | CPU of the compiles, minutes | 210 | 206 |
 | Median / slowest object, s of CPU | 9.2 / 76 | 9.0 / 72 |
 | Largest compile, MiB | 653 | 655 |
+| From first to last compile, minutes | 7.6 | 7.8 |
 
-**The comparison**
+**2. LLVM's own libraries, googletest and both TableGen programs by `kiln++` too**
 
-- Units that build unmoved and not moved: **0**.
-- Units that build moved and not unmoved: 0.
-- Units that fail in both: 0, so there is nothing for the front end's team.
-- Tests with another result: **0**, test by test.
-- The one test that fails does so in both trees and with g++ 13 too: `ASTNodeKind.Name`, from the twenty renames (see the next section).
+| | Unmoved | Moved |
+|---|---|---|
+| C++ objects of LLVM's part | 1,874 of 1,875 | 1,874 of 1,875 |
+| `bin/clang` linked; `--version`; hello in C | y; y; y | y; y; y |
+| **hello in C++, `-O2`** | y | **n: clang crashes** |
+| The same program, ten times at each of `-O1`, `-O2`, `-O3` | 0 crashes of 30 | **30 crashes of 30** |
+| The same at `-O0` | 0 of 10 | 0 of 10 |
+| **Tests passed / failed** | 18,214 / 1 | **18,191 / 1** |
+| Test shards that crashed | 0 | **15**, with 23 tests in them, all of `ClangReplInterpreterTests` and `ClangReplInterpreterExceptionTests` |
+| Moved tree, with clang's class renamed: hello in C++; tests | | 0 crashes of 40; 18,214 / 1 |
+| Largest compile, MiB | 1,063 | 1,087 |
 
-**LLVM's own libraries**, googletest and `clang-tblgen` are the ones that g++ 13 built, in both trees. A build of these with `kiln++` as well is under way.
+### Why the moved clang crashes
 
-**How it was built.** The two folders were configured for g++ 13 and filled by it. Then clang's own compile and link rules were pointed at `kiln-cxx.py`, all of clang's objects and libraries were deleted, and `make` built them again (`kiln-build.sh`). `-fno-lifetime-dse`, which only g++ knows, is left out, as in the run's database. Each call had at most 8 GB of address space. From the first compile to the last it took 7.6 minutes (unmoved) and 7.8 (moved), with both builds on the machine. `bin/clang` of the moved tree names `kiln version 1.4.0` as a maker, beside g++ 13 for LLVM's libraries.
+- **Two classes, one name.** `clang::LiveVariables` (`include/clang/Analysis/Analyses/LiveVariables.h`) is `llvm::LiveVariables` after the move. LLVM has had a class `llvm::LiveVariables` all along (`llvm/CodeGen/LiveVariables.h`), with other members.
+- **The linker takes one destructor for both.** Clang's is a strong symbol (`T`), LLVM's is an implicit one and weak (`W`). So the linker keeps clang's and reports nothing. The crash is in `llvm::LiveVariables::~LiveVariables()`, called by LLVM's pass manager.
+- **Proof.** Clang's class got the name `LiveVariables_clang`, in four files (`hand/trial/LiveVariables.patch`), and nothing else changed. The crashes are gone, and the tests give what the unmoved tree gives.
+- **Why g++ 13 did not show it.** The clash is in that build too. But g++ put LLVM's destructor inline, so its libraries hold no symbol `llvm::LiveVariables::~LiveVariables()` that could be mixed up. Table 1 uses those libraries. That is luck, not correctness.
+
+### Did a unit of the run declare LLVM's class? No.
+
+Clang 19 listed every name that each unit declares (`declared-names.py`), in the unmoved tree. LLVM's `LiveVariables` is declared by 0 units of the run and by 397 units and headers outside it. For `Interpreter` it is 0 and 3, for `Dependence` 0 and 14. As a control, `llvm::StringRef` is declared by 1,232 units of the run. Three of the run's units are generated driver files, which the script counts with the others; the dependency files of the builds say the same for them: no object of clang read one of the three headers. So this is the limit that the tool states (no collision *within the database*) and not a defect.
+
+**The remedy, in the small** (`small/`): two classes `LiveVariables` in two namespaces.
+
+| The run's units | Result |
+|---|---|
+| only the file with the class that moves | publishes, and the clash is there |
+| the same and one unit that only has `#include "dep.h"` | refuses: one item, `collision/declaration`, with the step `rename legacy::LiveVariables LiveVariables_legacy class` |
+
+### All names of this kind
+
+`analysis/same-names/names.md` lists the 78 names that are declared both in `clang` and in `llvm`:
+
+| What it is in clang | How many | A clash? |
+|---|---|---|
+| a class of its own | **3**, and 5 members of them | **yes** |
+| a using-declaration of LLVM's own name | 28 | no, the same thing |
+| a namespace | 19 | no, namespaces merge; no class is in both |
+| a template parameter | 2 | no |
+| functions and operators | 21 | no: see below |
+
+| Class | LLVM's | A unit of the run reads LLVM's | The run listed it | Symbols: clang's; LLVM's |
+|---|---|---|---|---|
+| `LiveVariables` | `llvm/CodeGen/LiveVariables.h` | n | n | destructor: strong; weak |
+| `Interpreter` | `lib/ExecutionEngine/Interpreter/Interpreter.h` | n | n | destructor and vtable: strong; strong. No program here links both |
+| `Dependence` | `llvm/Analysis/DependenceAnalysis.h` | n | n | none on both sides, only inline members |
+
+- **Functions:** the symbol tables of all libraries (`same-names.py`) have 5 entries that both sides define in the moved tree only. All 5 belong to `LiveVariables` and `Interpreter`. *Reading:* the other functions of one name take a clang type as a parameter, so they are overloads. I read the plain ones in clang's headers; the function templates I did not compare.
+- **Sources that this build does not compile** (other targets, tools) were searched by text for classes and enums named like one of clang's. No fourth class came up: the other hits are in an inner namespace, in an unnamed one or inside a class.
+
+### The comparison
+
+- Units that build unmoved and not moved: **0**. Units that build moved and not unmoved: 0.
+- Units of clang that fail in both: 0.
+- Tests with another result: 0 with table 1, **23 with table 2** (not run, because their shard crashed).
+- The one test that fails does so everywhere, with g++ 13 too: `ASTNodeKind.Name`, from the twenty renames (see the next section).
+
+### For the front end's team
+
+- **`llvm/lib/Target/X86/X86RegisterInfo.cpp` does not compile with `kiln++`.** In the unmoved tree, after about 10 minutes at one core and 1 GiB, it ends with `thread 'kiln' has overflowed its stack`, at C++17, C++20 and C++23. g++ 13 needs 4 s. A profile shows the time in the constant evaluator (`kiln_oven`). The full command line is in `analysis/kiln-build/command-X86RegisterInfo.txt`. In the moved tree I stopped it after 7 minutes. Both trees got the object of g++ 13 instead.
+- `AArch64RegisterInfo.cpp` compiles, but takes 132 s of CPU. The next slowest takes 70.
+- **69 files of LLVM's own are not valid C++23**, and `kiln++` rejects them in both trees. Clang 19 rejects all 69 too; g++ 13 rejects 67 and accepts `ELFObjcopy.cpp` and `ELFObject.cpp`. All were compiled at C++20, and there `kiln++` takes them. So these are no findings.
+
+### How it was built
+
+The two folders were configured for g++ 13 and filled by it. Then the compile and link rules were pointed at `kiln-cxx.py`, the objects and libraries were deleted, and `make` built them again (`kiln-build.sh` for clang, `kiln-llvm.sh` for the rest, `kiln-std20.py` for the 69 files). `-fno-lifetime-dse`, which only g++ knows, is left out, as in the run's database. Each call had at most 8 GB of address space. 131 objects of clang in table 2 are those of table 1, also by `kiln++`. Both builds of LLVM's part together held at most 13.2 GiB (sampled, without file cache), in the part before the X86 file.
 
 A mistake of mine, not a finding: the first links failed in both trees, because the script called the driver as `kiln` and not as `kiln++`, and that does not link the C++ library. With the right name all links were made; no object was affected.
 
 ### Cross-toolchain (g++ 13)
 
-The moved tree, `-DNDEBUG`, `-O3`, `-std=c++23`, 64 job slots. Not the gate; a second opinion.
+The moved tree, `-DNDEBUG`, `-O3`, `-std=c++23`, 64 job slots. Not the gate; a second opinion. **It passes, and still has the two classes `llvm::LiveVariables`** (see above).
 
 | Step | Result |
 |---|---|
@@ -151,6 +217,7 @@ It did not run. The first was enough.
 
 ## Limits
 
+- **A clash with a name that no unit of the database declares is not found.** This pass has three (section (c)).
 - **Code that no command of the database compiles is not moved**, by a standing ruling out of scope. One probe: of six units that have such code behind `NDEBUG`, five do not parse in the moved tree with assertions on, and all six do in the unmoved one (for example `lib/CodeGen/CGBuiltin.cpp:21861`, `clang::RISCV::` in an `assert`).
 
 ## (g) What was not measured
@@ -159,7 +226,10 @@ It did not run. The first was enough.
 - clang's own lit tests (`check-clang`), with any compiler. Only its unit tests and two hello programs ran.
 - Any spread of the run: one run.
 - Whether the learned estimate of the judgment would hold with less memory.
-
+- Names that only LLVM sources outside this build's configuration declare (other targets, for example) were searched by text, and only for classes and enums; functions and variables there were not.
+- Whether `Interpreter` or `Dependence` can do harm in some program. No program of this build links LLVM's `Interpreter` library.
+- The remedy on clang itself: the small run on three real units showed nothing, because with so few units every name stays.
+- What in `X86RegisterInfo.cpp` makes `kiln++` overflow its stack.
 
 ## Files
 
@@ -167,8 +237,11 @@ It did not run. The first was enough.
 |---|---|
 | `HAND-EDITS.md`, `hand/` | the 19 hand edits of the run |
 | `hand/after/` | the edits after the move |
-| `analysis/` | the run's tables in full; `analysis/gxx-build/`, `analysis/kiln-build/` the two builds |
+| `hand/trial/` | the rename that cures the crash; not an edit of the run |
+| `analysis/` | the run's tables in full; `analysis/gxx-build/`, `analysis/kiln-build/` the builds; `analysis/same-names/` the names that clash |
 | `tree.sh`, `parse-edited.sh`, `run.sh`, `collect.sh` | the source, the run, its tables |
 | `llvm-libs.sh`, `build.sh`, `built.py`, `hello.sh`, `regen.py`, `tests.sh`, `run-tests.py` | the build with g++ 13 |
-| `twin.sh`, `kiln-build.sh`, `kiln-cxx.py`, `compare-trees.py` | the unmoved copy, the builds with `kiln++` and their comparison |
+| `twin.sh`, `kiln-build.sh`, `kiln-llvm.sh`, `kiln-std20.py`, `kiln-cxx.py`, `compare-trees.py` | the unmoved copy, the builds with `kiln++` and their comparison |
+| `declared-names.py`, `same-names.py` | the names that clang and LLVM share |
+| `small/`, `remedy.sh` | the clash in a small example; the same on three real units |
 | `both-trees.sh` | for objects that g++ rejects: not needed, never run |

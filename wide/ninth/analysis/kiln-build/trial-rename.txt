@@ -1,0 +1,8 @@
+make tools/clang/all: exit 0
+hello C++ -O0: compile failed 0 of 10, no right output 0 of 10
+hello C++ -O1: compile failed 0 of 10, no right output 0 of 10
+hello C++ -O2: compile failed 0 of 10, no right output 0 of 10
+hello C++ -O3: compile failed 0 of 10, no right output 0 of 10
+make ClangUnitTests: exit 0
+programs built 28, run 28 (whole 28); tests passed 18214, failed 1; shards that ended otherwise 0
+done

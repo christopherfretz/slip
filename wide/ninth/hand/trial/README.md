@@ -1,0 +1,1 @@
+A trial, not one of the run's edits. `LiveVariables.patch` goes on the moved tree and gives clang's class `LiveVariables` the name `LiveVariables_clang`, in four files. It shows what makes the moved clang crash: section (c) of the report.
