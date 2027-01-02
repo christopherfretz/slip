@@ -434,3 +434,35 @@ int main() { return legacy::proj::use() - 1 + b(); }\n";
     assert_eq!(written(&run, "u.h"), ["namespace acme { namespace proj {"], "{}", run.patch);
     same_value("c++23", &run.root, &run.summary, 0);
 }
+
+/// §3. The same two readers, each with a `pick` in its part of `legacy::vend`, and a resident
+/// that only `m.cpp` reads. The header parses as written in both, but in `m.cpp` the resident
+/// takes the call, so nothing is published at one judgment or at three.
+#[test]
+fn limit_wp1145_a_resident_that_takes_a_call_of_one_reader_ends_with_a_list() {
+    let res = (
+        "dep/res.h",
+        "#pragma once\nnamespace acme { namespace vend { inline int pick(int) { return 2; } } }\n",
+    );
+    let own = "#pragma once
+namespace legacy { namespace vend { inline int pick(short) { return 1; } } }\n";
+    let user = "#pragma once
+namespace legacy { namespace proj {
+using namespace vend;
+inline int use() { return pick(1); }
+} }\n";
+    let b = "#include \"own.h\"
+#include \"u.h\"
+int b() { return legacy::proj::use() - 1; }\n";
+    let main = "#include \"dep/vend.h\"
+#include \"dep/res.h\"
+#include \"u.h\"
+int b();
+int main() { return legacy::proj::use() - 1 + b(); }\n";
+    let files = [VEND, res, ("own.h", own), ("u.h", user), ("b.cpp", b)];
+    let no_member = ["spelling", "sema_no_member", "gap"];
+    let both: [Item; 2] = [(no_member, "u.h", 3), (no_member, "u.h", 4)];
+    refused("1145-resident-call", &files, main, ("1", 1), &both);
+    let call: [Item; 1] = [(no_member, "u.h", 4)];
+    refused("1145-resident-call", &files, main, ("3", 2), &call);
+}
