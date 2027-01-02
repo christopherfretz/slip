@@ -17,16 +17,44 @@ enum Run {
     LooksPast,
 }
 
+/// Three kept names, of which those at 30 and at 50 have a late spelling.
+fn late_names() -> Projection {
+    let mut p = kept_names();
+    for lo in [30, 50] {
+        assert!(p.ladders.retry(&at(lo), &write(b"a::f")));
+    }
+    p
+}
+
+/// The names at 10 and at 30 are one, and every judgment of the run is made.
+fn no_judgment_left(engine: &mut Engine<'_, '_>) {
+    for (lo, text) in [(10, b"f"), (30, b"f"), (50, b"g")] {
+        engine.late.groups.insert(at(lo), Some((text.to_vec(), ENTITY)));
+    }
+    engine.judges = engine.basis.args.judge_rounds;
+}
+
+/// The image with the answer `m` of its one reader, which refuses it.
+fn judged(image: Prepared, m: Measured) -> Control {
+    let readers = BTreeMap::from([(READER.0, protocol::Reader::default())]);
+    let judgment = Rc::new(protocol::Judgment { evidence: m, readers });
+    Control { id: image.id, image, judgment, accepted: BTreeSet::new() }
+}
+
+/// The places that step in `units`.
+fn places_of(engine: &Engine<'_, '_>, units: &[Unit]) -> Vec<Site> {
+    let deltas = units.iter().flat_map(|unit| &unit.deltas);
+    let places: BTreeSet<_> = deltas.map(|delta| engine.steps[delta].0.clone()).collect();
+    places.into_iter().collect()
+}
+
 /// The places that step after an image with three kept names. The one at 10 is settled for the
 /// one reader and has its first text. Those at 30, of the same name, and at 50 have a late
 /// spelling. The reader refuses the image at 10 and at 50, and the end does not accept the
 /// reader. The late spellings have had their half of the judgments, so each name that is refused
 /// takes its text back, at all of its places.
 fn steps_after(run: Run) -> Vec<Site> {
-    let mut p = kept_names();
-    for lo in [30, 50] {
-        assert!(p.ladders.retry(&at(lo), &write(b"a::f")));
-    }
+    let mut p = late_names();
     if let Run::LooksPast = run {
         p.trace.past.plans = 1;
     }
@@ -42,24 +70,45 @@ fn steps_after(run: Run) -> Vec<Site> {
     }
     with_basis("wp1147-settled", |basis| {
         with_unedited_of(p, &Basis { fold: &fold, ..*basis }, |engine, image| {
-            for (lo, text) in [(10, b"f"), (30, b"f"), (50, b"g")] {
-                engine.late.groups.insert(at(lo), Some((text.to_vec(), ENTITY)));
-            }
-            engine.judges = engine.basis.args.judge_rounds;
+            no_judgment_left(engine);
             if let Run::Waives = run {
                 let [id, evidence] = ["0123456789abcdef"; 2].map(str::to_owned);
                 let line = WaiverStep { line: 1, differs: false, id, evidence, reason: "x".into() };
                 engine.driver.waivers.push(line);
             }
-            let readers = BTreeMap::from([(READER.0, protocol::Reader::default())]);
-            let judgment = Rc::new(protocol::Judgment { evidence: m, readers });
-            let c = Control { id: image.id, image, judgment, accepted: BTreeSet::new() };
+            let c = judged(image, m);
             assert!(!engine.end_accepts(&c).unwrap(), "{run:?}");
             let units = engine.next_or_end(&c, &protocol::Ledger::default()).unwrap();
             assert!(!engine.ends_accepted, "{run:?}");
-            let deltas = units.iter().flat_map(|unit| &unit.deltas);
-            let places: BTreeSet<_> = deltas.map(|delta| engine.steps[delta].0.clone()).collect();
-            places.into_iter().collect()
+            places_of(engine, &units)
+        })
+    })
+}
+
+/// The places that step after the last of these judgments of one image. Each is the list of
+/// the places that the reader refuses. In the first the one at 10 is settled, and in a later
+/// one none is. The end accepts the image in none.
+fn places(judgments: &[&[u64]]) -> Vec<Site> {
+    let p = late_names();
+    let mut answers = Vec::new();
+    for refused in judgments {
+        let sites: Vec<_> = refused.iter().map(|&lo| at(lo)).collect();
+        answers.push(measured(&p, &sites, &sites));
+    }
+    answers[0].settled.insert(at(10), BTreeSet::from([READER]));
+    let fold = fold_with_movers(&[UNIT]);
+    with_basis("wp1148-settled", |basis| {
+        with_unedited_of(p, &Basis { fold: &fold, ..*basis }, |engine, mut image| {
+            no_judgment_left(engine);
+            let mut last = Vec::new();
+            for m in answers {
+                let c = judged(image, m);
+                let units = engine.next_or_end(&c, &protocol::Ledger::default()).unwrap();
+                assert!(!engine.ends_accepted, "{judgments:?}");
+                last = places_of(engine, &units);
+                image = c.image;
+            }
+            last
         })
     })
 }
@@ -90,6 +139,19 @@ fn wp1147_a_plan_that_cannot_be_published_holds_no_place_back() {
     for run in [Run::Split, Run::LooksPast] {
         assert_eq!(steps_after(run), [at(30), at(50)], "{run:?}");
     }
+}
+
+/// Nothing else steps and the end does not accept the image, so the settled place steps
+/// (section 1, point 3). And a place that was held back after one judgment steps after a later
+/// one in which it is not settled (point 2).
+///
+/// Mutants, in `next_or_end`: (1) the `self.withheld.clear()` at the end of the block
+/// `if may_end && ..` removed, for the first assertion; (2) the one at the top of the function
+/// removed, for the second.
+#[test]
+fn wp1148_a_place_is_held_back_only_while_others_step() {
+    assert!(!places(&[&[10]]).is_empty());
+    assert!(!places(&[&[10, 50], &[10]]).is_empty());
 }
 
 /// A judgment refuses a name at 50 while a late spelling of it stands at 30, so the name steps
