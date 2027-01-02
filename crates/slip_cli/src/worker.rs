@@ -128,6 +128,8 @@ pub struct MapTask {
     /// When set, a job reads the definition sets of its reader again and does
     /// nothing else.
     reread: Option<crate::migrate_run::reread::Rereader>,
+    /// A judge compares its parses with the plain maps ([`map_parse_options`]).
+    judged: bool,
     /// The transform thread of a script request (`docs/wp/WP-092.md` rule
     /// 2), started at its first job.
     script: transform::ScriptThread,
@@ -204,6 +206,7 @@ pub(crate) fn map_script_job(
         Some(&mut state.loaded),
         base_img.as_ref().map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
         None,
+        false,
     )
 }
 
@@ -493,6 +496,7 @@ impl Task for MapTask {
             files.as_ref().map(|(id, o)| (*id, o)),
             transform.as_ref().map(|(t, _)| t),
         );
+        let symbols = self.symbols.as_ref().filter(|_| transform.is_none() && files.is_none());
         map_shard_with_reach_net(
             &job.observer,
             job.round,
@@ -504,10 +508,8 @@ impl Task for MapTask {
             base_img
                 .as_ref()
                 .map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
-            self.symbols
-                .as_ref()
-                .filter(|_| transform.is_none() && files.is_none())
-                .map(|(rules, by)| (store, by.asked(&job.observer, rules))),
+            symbols.map(|(rules, by)| (store, by.asked(&job.observer, rules))),
+            self.judged,
         )
     }
 }
@@ -602,7 +604,9 @@ fn map_shard(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
 ) -> Result<Shard, String> {
-    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None, None, None)
+    map_shard_with_reach_net(
+        observer, round, negatives, transform, owned, false, None, None, None, false,
+    )
 }
 
 /// Kiln recording options for plain / judge / transform map passes (WP-482).
@@ -616,9 +620,14 @@ pub(crate) fn map_parse_options(
     has_owned: bool,
     reach_net: bool,
     on_calling_thread: bool,
+    judged: bool,
 ) -> ParseOptions<'static> {
     let mut parse = ParseOptions::default();
     parse.lookups = negatives;
+    // The judge compares the digests of its parses with this one's. The option has the
+    // front end evaluate more, which can change what it records of a value
+    // (`spec/landed/migrate/WP-1135.md`). Nothing here reads its rows.
+    parse.odr_uses = judged;
     // Every digested parse records the written-reference table: the
     // digest's ledger of written names reads it (`spec/digest.md` §2.4,
     // WP-156 fix round 3, L0). Plain `slip parse` never reads
@@ -725,6 +734,7 @@ fn map_shard_with_reach_net(
     mut script: Option<&mut transform::LoadedScript<'_>>,
     base_image: Option<(Digest, Digest, &Overlay, &Store)>,
     symbols: Option<(&Store, Asked<'_>)>,
+    judged: bool,
 ) -> Result<Shard, String> {
     let rules = RuleTable::empty();
     let options = Options {
@@ -748,6 +758,7 @@ fn map_shard_with_reach_net(
         owned.is_some(),
         options.reach_net,
         script.is_some(),
+        judged,
     );
     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
     let directory = &observer.command.directory;
@@ -2099,6 +2110,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.closed_world = args.every_compile_planned;
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
+    task.map.judged = args.judged_map;
     task.map.start_up_census.clone_from(&args.start_up_census);
     if let (Some(dir), Some(rule)) = (&args.migrate_reread, &task.map.survey_rule) {
         task.map.reread =
@@ -2436,9 +2448,10 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
-        let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None, None)
-                .unwrap();
+        let shard = super::map_shard_with_reach_net(
+            &obs, 1, false, None, None, true, None, None, None, false,
+        )
+        .unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard
@@ -2502,9 +2515,10 @@ int use() { return hdr_a() + hdr_b(); }
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
-        let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None, None)
-                .unwrap();
+        let shard = super::map_shard_with_reach_net(
+            &obs, 1, false, None, None, true, None, None, None, false,
+        )
+        .unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard
@@ -2745,20 +2759,25 @@ int use() { return hdr_a() + hdr_b(); }
         );
         // 7. Plain / judge pre-image map (without and with owned lists)
         assert_eq!(
-            super::map_parse_options(true, false, false, false, false).effective_recording(),
+            super::map_parse_options(true, false, false, false, false, false).effective_recording(),
             rec(true, true, false, false, false, false, true)
         );
         assert_eq!(
-            super::map_parse_options(true, false, true, false, false).effective_recording(),
+            super::map_parse_options(true, false, true, false, false, false).effective_recording(),
             rec(true, true, false, true, false, false, true)
+        );
+        // The plain map that a judge with ladders compares its parses with (WP-1135).
+        assert_eq!(
+            super::map_parse_options(true, false, false, false, false, true).effective_recording(),
+            rec(true, true, false, false, false, true, true)
         );
         // 8. Transform map & reach_net map
         assert_eq!(
-            super::map_parse_options(true, true, false, false, false).effective_recording(),
+            super::map_parse_options(true, true, false, false, false, false).effective_recording(),
             rec(true, true, true, true, false, false, true)
         );
         assert_eq!(
-            super::map_parse_options(true, false, false, true, false).effective_recording(),
+            super::map_parse_options(true, false, false, true, false, false).effective_recording(),
             rec(true, true, true, false, false, false, true)
         );
 

@@ -497,6 +497,33 @@ int main() { return legacy::proj::rx::Util::read() + legacy::proj::rx::peek(); }
     assert_eq!(ran.published().len(), 4);
 }
 
+/// A limit, and no user is to move. `Util::read` and the assert name `help` through the macro, and
+/// each has `Tag` in owned text. If all but `Util` moved, `Util::read` would have the path to `Tag`,
+/// and both texts would find `help` by the argument. The tool before WP-1123 published that. Here
+/// both declarations stay for `Util`, the assert does not find `Tag`, and no item has a step.
+#[test]
+fn gap_wp1123_adl_through_the_macro_in_an_assert() {
+    let topic = "#pragma once
+#define SET_HELP() namespace { struct Tag {}; static int help(Tag, int) { return 1; } }
+#define HELP(x) help(x, 0)
+";
+    let main = "#include \"dep/topic.h\"
+#include \"util.h\"
+namespace legacy { namespace proj { namespace rx {
+SET_HELP();
+int Util::read() { Tag t; return HELP(t) - 1; }
+int a() { return 0; }
+static_assert(sizeof(HELP(Tag{})) > 0, \"\");
+} } }
+int main() { return legacy::proj::rx::Util::read() + legacy::proj::rx::a(); }
+";
+    let files = [("dep/topic.h", topic), ("util.h", UTIL)];
+    let ran = run("argument-assert", main, &files, STAY);
+    ran.undeclared(("m.cpp", 8, 27), &["stay_spreads", "sema_undeclared_var_use"]);
+    let ran = run("argument-assert-moves", main, &files, "");
+    assert_eq!(ran.published(), []);
+}
+
 /// A limit. `Util::read` has the name in owned text, as an argument of a read-only macro. So
 /// it holds nothing and they move, but that text takes no path to a member of an unnamed
 /// namespace. The step is a `stay` of the function, and with it the run publishes.

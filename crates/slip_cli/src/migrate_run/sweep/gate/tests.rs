@@ -1,12 +1,15 @@
 //! `spec/landed/migrate/WP-1072.md` §1 and §2: what a judgment says in which one reader has
 //! no verdict.
 use super::*;
+use crate::args::DigestUse;
 use crate::migrate_run::issues::tests::{fold_with_movers, track};
 use crate::migrate_run::judge::tests::with_basis;
 use crate::migrate_run::judge_sites::tests::verified_reader;
+use crate::migrate_run::second::tests::over;
 use crate::migrate_run::sweep::{ContestTally, Offers, Physical, Sweep, site};
 use slip_model::declared::Declared;
 use slip_model::migrate::MigrateRule;
+use slip_model::outcome_digest::UnitVerdict;
 use slip_model::overlay::{Content, Obligation, OverlayFile, OverlaySpan};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::verdict::{Finding, FindingKind, VerdictKind};
@@ -18,6 +21,8 @@ use slip_verify::run::{Header, MapShard, Report};
 
 const HEARD: Digest = Digest([1; 32]);
 const LOST: Digest = Digest([2; 32]);
+/// A second reader of what `HEARD` reads.
+const ALSO: Digest = Digest([9; 32]);
 const ENTITY: Digest = Digest([5; 32]);
 const PLAN: Digest = Digest([6; 32]);
 const DECLARED: Digest = Digest([7; 32]);
@@ -75,23 +80,34 @@ fn overlay(n: usize) -> Overlay {
     out
 }
 
-/// The reader of the first two files. `failed` is the place whose name it finds to be
-/// another one; then verify has a finding against the entity too.
-fn heard(header: &Header, failed: Option<usize>) -> Shard {
+/// What a reader has against the place whose name it finds to be another one.
+#[derive(Clone, Copy)]
+struct Against {
+    /// The entity that it finds there.
+    found: Option<Digest>,
+    /// Verify has a finding against the entity of the name too.
+    finding: bool,
+}
+
+const FINDING: Against = Against { found: Some(LOST), finding: true };
+
+/// A reader of the first two files. `failed` is the place whose name it finds to be
+/// another one.
+fn heard(id: Digest, header: &Header, failed: Option<usize>, against: Against) -> Shard {
     let input = |path: &str| FileRef { path: path.into(), size: 36, content: NEW };
-    let mut shard = verified_reader(HEARD, header, IMAGE, &input(FILES[0]), true);
+    let mut shard = verified_reader(id, header, IMAGE, &input(FILES[0]), true);
     shard.inputs = Some(vec![input(FILES[0]), input(FILES[1])]);
     let held = (0..3).filter(|place| Some(*place) != failed);
     shard.spellings = Some(Spellings {
         seen: 3,
         held: held.map(|first| Span { first: first as u64, count: 1 }).collect(),
         failed: failed
-            .map(|index| Failed { index: index as u64, found: Some(LOST), name: "f".into() })
+            .map(|index| Failed { index: index as u64, found: against.found, name: "f".into() })
             .into_iter()
             .collect(),
         incomplete: vec![],
     });
-    if let Some(place) = failed {
+    if let Some(place) = failed.filter(|_| against.finding) {
         for counter in &mut shard.counters {
             if matches!(&*counter.name, "verify.findings" | "verify.findings.changed") {
                 counter.value = 1;
@@ -147,6 +163,18 @@ struct Said {
 
 /// One judgment by these readers. They are asked for the places that they read.
 fn judge(readers: &[Digest], failed: Option<usize>, judged_control: bool) -> Said {
+    let uses = DigestUse::Off;
+    judge_by(readers, failed, (judged_control, uses), |_| FINDING, BTreeMap::new())
+}
+
+/// The same with what each reader has against the place, and what the digest says of it.
+fn judge_by(
+    readers: &[Digest],
+    failed: Option<usize>,
+    (judged_control, uses): (bool, DigestUse),
+    against: impl Fn(Digest) -> Against,
+    over: BTreeMap<Digest, Over>,
+) -> Said {
     let declared = Declared::none();
     let header = Header {
         plan: PLAN,
@@ -165,7 +193,8 @@ fn judge(readers: &[Digest], failed: Option<usize>, judged_control: bool) -> Sai
     report.enable_ladder_findings();
     report.overlay(IMAGE, &overlay);
     for (n, id) in readers.iter().enumerate() {
-        let shard = if *id == LOST { lost(&header) } else { heard(&header, failed) };
+        let shard =
+            if *id == LOST { lost(&header) } else { heard(*id, &header, failed, against(*id)) };
         let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
         report.add_at(n as u64, id, b"/src/a.cpp", Some(&shard), pre);
     }
@@ -194,11 +223,12 @@ fn judge(readers: &[Digest], failed: Option<usize>, judged_control: bool) -> Sai
     let input =
         JudgeInput { plan: PLAN, declared: DECLARED, round: 1, overlay: IMAGE, sites: &sites };
     let checked = report.migration_verdicts_heard(input, &BTreeSet::new()).unwrap();
-    let tracks = [track(HEARD, &FILES[..2]), track(LOST, &FILES[1..])];
+    let tracks = [track(HEARD, &FILES[..2]), track(LOST, &FILES[1..]), track(ALSO, &FILES[..2])];
     let tracks: Vec<_> = tracks.into_iter().filter(|t| readers.contains(&t.observer)).collect();
     let fold = fold_with_movers(&[]);
-    let verdict =
+    let mut verdict =
         publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new(), (&fold, &tracks));
+    verdict.over = over;
     let mut pass = Sweep::default();
     for site in &slots {
         pass.proposals.add(Proposal {
@@ -211,7 +241,7 @@ fn judge(readers: &[Digest], failed: Option<usize>, judged_control: bool) -> Sai
     let mut p = pass.finish(&Offers::default(), &ContestTally::default());
     with_basis("wp1072-gate", |basis| {
         let mut args = basis.args.clone();
-        args.judged_control = judged_control;
+        (args.judged_control, args.outcome_digest) = (judged_control, uses);
         let mut plan = basis.plan.clone();
         plan.observers.truncate(readers.len());
         let basis = Basis { args: &args, plan: &plan, tracks: &tracks, ..*basis };
@@ -299,5 +329,55 @@ fn wp1072_nothing_is_attributed_without_the_judged_control_or_without_any_verdic
         assert_eq!(said.judged.blame.no_verdict, BTreeSet::from([LOST]));
         assert!(said.judged.blame.failures.is_empty() && said.judged.blame.sites.is_empty());
         assert!(said.slots.is_empty() && !said.judged.publishes());
+    }
+}
+
+/// `spec/landed/migrate/WP-1128.md` §1: where the digest judges, a name that finds another
+/// entity speaks against its readers alone, and not against the image, if the digest of EACH
+/// reader that finds it is equal. It is refused all the same: only the end of the search,
+/// which tells the name, accepts the reader.
+#[test]
+fn wp1128_a_refuted_name_is_of_its_readers_where_each_digest_is_equal() {
+    use UnitVerdict::{Different, Equal, EqualInCore, Unknown};
+    let only = (true, DigestUse::Only);
+    let over = |of: &[(Digest, UnitVerdict)]| -> BTreeMap<Digest, Over> {
+        of.iter().map(|&(id, unit)| (id, over(id, unit, None).unwrap())).collect()
+    };
+    // Verify has a finding against the reader, or accepts it.
+    for finding in [true, false] {
+        let against = Against { finding, ..FINDING };
+        let said = |readers: &[Digest], how, over| {
+            let said = judge_by(readers, Some(1), how, |_| against, over);
+            let judged = said.judged;
+            assert_eq!(said.slots[&at(1)], SiteAnswer::Refuted);
+            assert_eq!(judged.bindings[&at(1)], readers.iter().copied().collect());
+            assert!(!judged.clean() && !judged.publishes());
+            let blamed = judged.blame.failures.get(&at(1)) == Some(&"binding");
+            assert_eq!(blamed, judged.but_for().is_none(), "{:?}", judged.blame.failures);
+            judged.but_for().cloned()
+        };
+        let both = BTreeSet::from([HEARD, ALSO]);
+        let equal = || over(&[(HEARD, Equal), (ALSO, Equal)]);
+        assert_eq!(said(&[HEARD], only, over(&[(HEARD, Equal)])), Some([HEARD].into()));
+        assert_eq!(said(&[HEARD, ALSO], only, equal()), Some(both));
+        for uses in [DigestUse::Off, DigestUse::First] {
+            assert_eq!(said(&[HEARD, ALSO], (true, uses), equal()), None);
+        }
+        for unit in [Different, EqualInCore, Unknown] {
+            assert_eq!(said(&[HEARD], only, over(&[(HEARD, unit)])), None, "{unit:?}");
+            let one = over(&[(HEARD, Equal), (ALSO, unit)]);
+            assert_eq!(said(&[HEARD, ALSO], only, one), None, "{unit:?}");
+        }
+        // One of them has no digest, or its compiler does not say what the digest says.
+        assert_eq!(said(&[HEARD, ALSO], only, over(&[(HEARD, Equal)])), None);
+        assert_eq!(said(&[HEARD], only, BTreeMap::new()), None);
+        let mut disagrees = equal();
+        disagrees.get_mut(&ALSO).unwrap().answer = Some(second::tests::said("other code"));
+        assert_eq!(said(&[HEARD, ALSO], only, disagrees), None);
+        // And no record says what one of them finds.
+        let unfound = |id| Against { found: (id == HEARD).then_some(LOST), finding };
+        let said = judge_by(&[HEARD, ALSO], Some(1), only, unfound, equal());
+        assert!(said.judged.blame.failures.contains_key(&at(1)));
+        assert_eq!(said.judged.but_for(), None);
     }
 }

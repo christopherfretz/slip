@@ -3,8 +3,10 @@
 //! the map's digests gives a verdict.
 use super::conflict_list::{items, what};
 use super::one_pass::ONE_PASS;
+use super::unplanned_reader::{apply, value_of};
 use super::without_a_verdict::{AMBIGUOUS, B, C, CALL, MAIN, Ran, failing};
 use super::wp438_judge::run_to_end;
+use super::wp463_ladders::rows;
 use super::*;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -34,6 +36,18 @@ type Files<'a> = &'a [(&'a str, &'a str)];
 
 /// A run in which R2 fails for the first `times` attempts at the unit.
 fn run(tag: &str, files: Files<'_>, fails: Option<(&'static str, u64)>, more: &[&str]) -> Ran {
+    let main = [AMBIGUOUS, CALL, MAIN].concat();
+    run_of(tag, (&main, "c++17"), files, fails, more)
+}
+
+/// The same with the text of `m.cpp` and a standard.
+fn run_of(
+    tag: &str,
+    (main, standard): (&str, &str),
+    files: Files<'_>,
+    fails: Option<(&'static str, u64)>,
+    more: &[&str],
+) -> Ran {
     let root = test_root(&format!("wp1119-{tag}"));
     for (file, _) in files {
         fs::create_dir_all(root.join("src").join(file).parent().unwrap()).unwrap();
@@ -41,10 +55,9 @@ fn run(tag: &str, files: Files<'_>, fails: Option<(&'static str, u64)>, more: &[
     let [rounds, declared] = ["rounds", "declared"].map(|f| root.join(f).display().to_string());
     let places = ["--rounds-dir", &rounds, "--declared", &declared];
     let options = [ONE_PASS, &places, more].concat();
-    let main = [AMBIGUOUS, CALL, MAIN].concat();
     TIMES.set(fails.map(|(_, times)| times));
     let (code, said, summary) = failing(fails.map(|(unit, _)| unit), || {
-        run_to_end(&root, "3", &main, "", files, (&options, "c++17"), |_| {})
+        run_to_end(&root, "3", main, "", files, (&options, standard), |_| {})
     });
     TIMES.set(None);
     Ran { root, code, said, summary }
@@ -232,36 +245,174 @@ const KO2: &str = "struct S { int m[3]; };\n\
     template <class T> int f(T, S *s) { const int &n = s->m[1]; return n; }\n\
     constexpr int a[3] = {1, 2, 3};\n";
 
-/// Today's behaviour. The judge's parse evaluates `n` and so meets `int[3]` before `a`, and the
-/// map's does not. The front end names the type in the value of `a` after the first. Each
-/// attempt has the same odd value, so judging again does not help. With KO2 answered the reader
-/// is accepted, and this test turns into that.
+/// `spec/landed/migrate/WP-1135.md` §1. The judge's parse evaluates `n` and so meets `int[3]`
+/// before `a`. The front end names the type in the value of `a` after the first, so the map
+/// has the judge's digests only if its parse evaluates `n` too.
 #[test]
-fn gap_wp1119_const_array_type_by_order() {
+fn wp1135_a_reader_whose_const_array_the_judge_evaluates_second_has_a_verdict() {
     let reader = [KO2, C].concat();
-    let ran = run("ko2", &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
-    assert_eq!(ran.code, 1, "{}", ran.said);
-    assert!(!ran.root.join("final.patch").exists(), "{}", ran.said);
-    let judged = judgments(&ran);
-    assert_eq!(counted(&ran), Some([1, 2 * judged, 1]));
-    let line =
-        |k| format!("c.cpp, its pre-image digests were not the map's (derived c.cpp; attempt {k})");
-    let lines: Vec<_> = (0..judged).flat_map(|_| (1..=2).map(line)).collect();
-    assert_eq!(again(&ran), lines);
-    let files = evidence(&ran);
-    assert_eq!(files.len() as u64, 3 * judged);
-    for text in files.values() {
-        // Also in the second judgment: no attempt reads what R2 refused in the first.
-        assert!(text.starts_with("the parse is of this job\n"), "{text}");
-        assert_eq!(text.matches("\ngroup ").count(), 1, "{text}");
-        assert!(text.contains("a second walk of this parse gives the same"), "{text}");
-        assert!(text.contains(" a::<value>\n"), "{text}");
+    // The same reader without the template has no reference to evaluate.
+    let plain = reader.replace(KO2.lines().nth(1).unwrap(), "");
+    for (tag, reader) in [("ko2", reader), ("ko2-plain", plain)] {
+        let ran = run(tag, &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+        ran.published("c++17");
+        assert_eq!((counted(&ran), again(&ran).len(), evidence(&ran).len()), (None, 0, 0));
     }
+}
 
-    // The same reader without the template, whose reference the judge's option evaluates.
-    let template = KO2.lines().nth(1).unwrap();
-    let reader = reader.replace(template, "");
-    let ran = run("ko2-plain", &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+/// The whole program of the request, in the namespace that moves.
+fn moving() -> String {
+    let uses = "int g(int i) { return a[i]; }\n}\nint c(){return legacy::g(1);}\n";
+    ["namespace legacy {\n", KO2, uses].concat()
+}
+
+#[test]
+fn wp1135_the_same_declarations_move() {
+    let ran = run("ko2-moves", &[("b.cpp", B), ("c.cpp", &moving())], None, &[]);
     ran.published("c++17");
     assert_eq!(counted(&ran), None);
+}
+
+/// A macro's body names a specialization whose argument is the address of a `const` array. With
+/// equal sums the written names of the expansions are compared between the image's parse and one
+/// more parse of the source (`BodyChecks::equal_sums`). The image's has the option and so meets
+/// `int[3]` before the array of `t`. Without it in the other, `h` has another key there.
+#[test]
+fn wp1135_a_macro_body_that_names_such_a_specialization_is_published() {
+    let reader = "namespace legacy {\n\
+        struct S { int m[3]; };\n\
+        template <class U> int f(U, S *s) { const int &n = s->m[1]; return n; }\n\
+        template <auto P> struct X {};\n\
+        struct T { const int m[3]; };\n\
+        extern const T t;\n\
+        const T t = {{4,5,6}};\n\
+        inline int h(X<static_cast<const void *>(&t.m)>) { return 7; }\n\
+        }\n\
+        #define CALL(x) (legacy::h({}) + (x))\n\
+        int g() { return CALL(1); }\n\
+        int c(){return g();}\n";
+    let main = "int b(); int c();\nint main(){return b()*10+c();}\n";
+    let units = ["m.cpp", "b.cpp", "c.cpp"];
+    let files = [("b.cpp", B), ("c.cpp", reader)];
+    let ran = run_of("macro-body", (main, "c++20"), &files, None, &[]);
+    let stop = get_str(&ran.summary, "stop_reason");
+    assert_eq!((ran.code, stop), (0, Some("refusal_free")), "{}", ran.said);
+    assert_eq!(counted(&ran), None);
+    assert_eq!(value_of(&ran.root, "src", &units, "c++20"), 18);
+    apply(&ran.root);
+    let text = fs::read_to_string(ran.root.join("src/c.cpp")).unwrap();
+    assert!(text.contains("acme::h({}) + (x)"), "{text}");
+    assert_eq!(value_of(&ran.root, "src", &units, "c++20"), 18);
+}
+
+/// `slip units --store <store> <args>` on the plan of `ran`, of `c.cpp`.
+fn units(ran: &Ran, args: &[&str]) -> (Option<i32>, String, String) {
+    let mut slip = proc::program(env!("CARGO_BIN_EXE_slip"));
+    slip.args(["units", "--plan", get_str(&ran.summary, "plan").unwrap(), "--store"]);
+    slip.arg(ran.root.join("store")).args(["--only", "c.cpp", "--fields"]).args(args);
+    let out = slip.output().unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (out.status.code(), text(out.stdout), text(out.stderr))
+}
+
+/// The run of the program of KO2 in the namespace that moves, and the key of the value of `a`.
+fn replayed(tag: &str) -> (Ran, String) {
+    let ran = run(tag, &[("b.cpp", B), ("c.cpp", &moving())], None, &[]);
+    assert_eq!(ran.code, 0, "{}", ran.said);
+    let (code, listed, err) = units(&ran, &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let value = listed.lines().find(|line| line.ends_with("\tlegacy::a::<value>"));
+    let key = value.unwrap_or_else(|| panic!("{listed}")).split('\t').nth(1).unwrap().to_owned();
+    (ran, key)
+}
+
+/// Both sides were parsed again and have the digests of their shards, and the unit is equal.
+fn is_equal(ran: &Ran, key: &str, round: u64) {
+    let (code, said, err) = units(ran, &["--diff", key, "--round", &round.to_string()]);
+    assert_eq!(code, Some(0), "round {round}: {err}");
+    assert_eq!(said.lines().nth(1), Some("equal"), "{said}");
+    for side in ["pre\tunit\t", "post\tunit\t"] {
+        assert_eq!(said.lines().filter(|line| line.starts_with(side)).count(), 1, "{said}");
+    }
+}
+
+/// `slip verify` of the image that `ran` published, as the round `round`.
+fn verified_by_hand(ran: &Ran, round: u64) {
+    let [plan, overlay] = ["plan", "overlay"].map(|name| get_str(&ran.summary, name).unwrap());
+    let round = round.to_string();
+    for args in [
+        &["parse", "-j", "1", "--plan", plan][..],
+        &["verify", "-j", "1", "--plan", plan, "--overlay", overlay, "--round", &round],
+    ] {
+        let mut args = os(args);
+        args.extend(["--store".into(), ran.root.join("store").into()]);
+        if args[0] == "verify" {
+            args.extend(["--declared".into(), ran.root.join("declared").into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, None);
+        assert_eq!(code, 0, "{out}\n{err}");
+    }
+}
+
+/// `spec/landed/migrate/WP-1135.md` §1: `slip units --fields --diff` parses both sides of a
+/// judgment again, and each parse has the option of the shard that it is compared with. A
+/// `slip verify` has it on neither side, and nor have the parses that are compared with it.
+#[test]
+fn wp1140_the_replay_of_a_judgment_has_the_option_of_its_shards() {
+    let (ran, key) = replayed("ko2-replayed");
+    let passes = rows(&ran.summary, "judge_passes");
+    assert!(!passes.is_empty());
+    for pass in passes {
+        is_equal(&ran, &key, get_u64(pass, "verify_round").unwrap());
+    }
+    verified_by_hand(&ran, 5);
+    is_equal(&ran, &key, 5);
+}
+
+/// The limit of `spec/landed/migrate/WP-1135.md` §2. A shard does not say with which options it
+/// was made. Its round does, unless `slip verify` is given one that only a run has: then the
+/// image is parsed again with the option, and the command ends with an error and no answer.
+#[test]
+fn gap_wp1140_a_verify_by_hand_in_a_round_of_a_run_is_not_replayed() {
+    let (ran, key) = replayed("ko2-by-hand");
+    let round = (1 << 63) + 1000;
+    verified_by_hand(&ran, round);
+    let (code, said, err) = units(&ran, &["--diff", &key, "--round", &round.to_string()]);
+    assert_eq!((code, &*said), (Some(3), ""), "{err}");
+    assert!(err.contains("post-image TU digest differs: stored "), "{err}");
+}
+
+/// The limit of `spec/landed/migrate/WP-1135.md` §3. With `X` in `acme` the call finds the
+/// template there too, whose default argument evaluates an `S`. So the image meets `int[3]`
+/// before `a`, and the source `const int[3]`. Nothing of `a` changed, and the reader is
+/// refused for it: no image is published. With KO2 answered it is, and this test turns into
+/// that.
+#[test]
+fn gap_wp1135_an_edit_exchanges_two_evaluations() {
+    let program = |value: &str| {
+        format!(
+            "struct S {{ int m[3]; }};\n\
+             namespace acme {{ template <class T, int N = {value}> int pick(T, long) {{ return N; }} }}\n\
+             namespace legacy {{ struct X {{}}; inline int pick(X, int) {{ return 1; }} }}\n\
+             int u() {{ return pick(legacy::X{{}}, 0); }}\n\
+             constexpr int a[3] = {{1, 2, 3}};\n\
+             int c() {{ return u() * a[1]; }}\n"
+        )
+    };
+    let other = program("sizeof(T)");
+    run("no-exchange", &[("b.cpp", B), ("c.cpp", &other)], None, &[]).published("c++17");
+
+    let exchanged = program("S{{sizeof(T) == 1, 2, 3}}.m[1]");
+    let ran = run("exchange", &[("b.cpp", B), ("c.cpp", &exchanged)], None, &[]);
+    assert_eq!(ran.code, 1, "{}", ran.said);
+    assert!(!ran.root.join("final.patch").exists(), "{}", ran.said);
+    // It has a verdict: both sides of the source are parsed alike.
+    assert_eq!(counted(&ran), None);
+    let list = ran.list();
+    let counts = get_field(&list, "readers").unwrap();
+    let counts = ["refused", "no_verdict"].map(|name| get_u64(counts, name));
+    assert_eq!(counts, [Some(1), Some(0)], "{list:?}");
+    let [item] = items(&list) else { panic!("{list:?}") };
+    let said = get_str(item, "message").unwrap();
+    assert!(said.ends_with("1 live row(s) are not equal, first variable `a` different"), "{said}");
 }

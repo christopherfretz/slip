@@ -31,7 +31,8 @@ const OWNED: (bool, bool) = (false, true);
 const READ_ONLY: (bool, bool) = (false, false);
 
 fn cause<'a>(class: &'a str, sides: &[Side]) -> Cause<'a> {
-    Cause { id: "0123456789abcdef", class, sides: sides.to_vec(), evidence: "ee", equal: false }
+    let (id, sides) = ("0123456789abcdef", sides.to_vec());
+    Cause { id, class, sides, evidence: "ee", ..Cause::default() }
 }
 
 fn of(cause: &Cause<'_>, taken: &[&str], cxx20: bool) -> Vec<Resolution> {
@@ -235,6 +236,28 @@ fn wp951_what_is_no_collision_has_no_true_resolution() {
     assert!(proposed([&of(&alone, &[], false)[..]].into_iter(), "").is_empty());
     let binding = Cause { class: "collision/binding", ..proof };
     assert!(of(&binding, &[], false).iter().all(|r| r.step != "waive"));
+}
+
+/// WP-1134: the stays of the notes come behind the steps that the item has, `rerun` among them,
+/// and one that is there is not added again.
+#[test]
+fn wp1134_the_stays_of_the_notes_come_last_and_once() {
+    let [f, g, h] = [(1, "old::f"), (2, "old::g"), (3, "old::h")]
+        .map(|(n, name)| side(n, name, KeyKind::Function, MOVES));
+    let (args, names) = (run(), Names::of(&[]));
+    let rules =
+        Rules { args: &args, kept: BTreeMap::new(), names: &names, root: "old", cxx20: false };
+    let noted = vec![g, f.clone(), h];
+    for (class, own) in [
+        ("spelling", &["rerun", "stay old::f !"][..]),
+        ("collision/declaration", &["rerun", "rename old::f f_old function", "stay old::f"]),
+    ] {
+        let cause = Cause { noted: noted.clone(), ..cause(class, std::slice::from_ref(&f)) };
+        let mut steps = vec![rerun(&["::f".into()], 1)];
+        steps.extend(rules.of(&cause));
+        rules.add_noted(&cause, &mut steps);
+        assert_eq!(said(&steps), [own, &["stay old::g !", "stay old::h !"]].concat());
+    }
 }
 
 /// The command has the run's own database, files and store, and `slip rename`

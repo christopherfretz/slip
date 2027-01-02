@@ -225,7 +225,8 @@ int main() {{ return 0; }}
 
 /// (4) A gap. A directive for the class's own namespace finds the class too, so the name has
 /// a declaration that stays (the using-declaration) and one that moves (the class). No one
-/// namespace is its path, and the plan has no late spelling for it.
+/// namespace is its path, and the plan has no late spelling for it. The step of the item is the
+/// `stay` of a class (WP-1134).
 #[test]
 fn gap_wp1126_a_class_found_through_a_declaration_and_a_directive() {
     let ran = DECLARED.refused("5");
