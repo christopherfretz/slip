@@ -369,27 +369,28 @@ fn wp1045_a_directive_is_an_item_where_a_reader_uses_the_part_that_stays() {
 
 /// The relative name is another namespace in each reader, so no one text is right for both: each
 /// reader's own is refused by the other one. The nearer namespace is read-only, or owned and
-/// moves with the block, where the text as written is right for `b.cpp`.
+/// moves with the block, where the text as written is right for `b.cpp`. The
+/// first image has the full name that a reader's plan writes (WP-1145). Beside the read-only one
+/// both plans write one, so the text as written is not tried, and the list is of the image with
+/// the first of the two.
 #[test]
 fn wp1036_a_directive_is_left_where_two_readers_find_two_namespaces() {
     let near = "#pragma once\nnamespace legacy::proj::vend { enum N { real_id = 1 }; }\n";
-    let unread: &[_] = &["parse_expected_namespace_name"];
     let far: (_, &[_], &[_]) = ("::legacy::vend", &["Added", "Removed"], &["b.cpp"]);
-    let stays: &[(_, &[_], &[_])] = &[
-        ("vend", unread, &["b.cpp", "m.cpp"]),
-        ("::legacy::proj::vend", &["sema_no_member"], &["m.cpp"]),
-        far,
-    ];
-    let moves = &[("vend", unread, &["m.cpp"][..]), far];
-    for (name, file, forms) in
-        [("near-read-only", "dep/near.h", stays), ("near-owned", "near.h", moves)]
-    {
+    let stays: &[(_, &[_], &[_])] =
+        &[("::legacy::proj::vend", &["sema_no_member"], &["m.cpp"]), far];
+    let moves: &[(_, &[_], &[_])] =
+        &[far, ("vend", &["parse_expected_namespace_name"], &["m.cpp"])];
+    for (name, file, found, forms) in [
+        ("near-read-only", "dep/near.h", ("spelling", "sema_no_member", "m.cpp"), stays),
+        ("near-owned", "near.h", ("proof", "using_directive", "b.cpp"), moves),
+    ] {
         left(
             name,
             &[("dep/vend.h", VEND), (file, near)],
             ("", "using namespace vend;\n"),
             &format!("#include \"{file}\"\n{B}"),
-            ("proof", "using_directive", "b.cpp"),
+            found,
             forms,
         );
     }
