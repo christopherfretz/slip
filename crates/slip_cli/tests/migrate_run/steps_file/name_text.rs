@@ -604,7 +604,7 @@ fn wp1146_spelled_texts_have_no_item_in_an_image_refused_for_itself() {
             assert_eq!(kinds, ["ownership_merge"], "{digest}: {out}");
             assert_eq!(accepted(list), (Some(2), None), "{digest}: {list:?}");
         }
-        // With `first` the compiler accepts the reader before its texts are asked about.
+        // With `first` the records accept the reader, and its texts are not asked about.
         let table = match digest {
             ONLY => "; 1 accepted for the texts in their outcome digests; 0 refused\n",
             _ => "; 0 accepted by the compiled comparison; 0 refused\n",
