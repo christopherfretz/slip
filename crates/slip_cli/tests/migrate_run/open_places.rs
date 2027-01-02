@@ -253,6 +253,43 @@ fn wp1133_an_open_place_is_listed_beside_a_clash() {
     }
 }
 
+/// §3: the plan that looks past the clash has errors at the directives of the old root, which
+/// blind more places. Its items are of another image: the count, the summary and the first
+/// line are of the image that was proposed, which each reader accepts.
+#[test]
+fn wp1133_what_only_a_plan_past_a_clash_shows_is_not_counted() {
+    let files = program(BOTH, &[("ops.inc", section("Add", 1))]);
+    for standard in STANDARDS {
+        let ran = run("past", ("3", standard), &files, &CLASH);
+        assert_eq!(ran.code, 1, "{}", ran.said);
+        let [list, text] = ["conflicts.json", "conflicts.txt"]
+            .map(|file| fs::read_to_string(ran.root.join("rounds").join(file)).unwrap());
+        let list = json::parse(list.as_bytes()).unwrap();
+        let (past, proposed): (Vec<_>, Vec<_>) =
+            items(&list).iter().partition(|item| item.get("seen_past").is_some());
+        let refused = |item: &&&Value| get_u64(readers(item), "count") > Some(0);
+        // What the two conditions of §3 leave out is there.
+        let (slots, errors): (Vec<_>, Vec<_>) =
+            past.iter().partition(|item| what(item)[1] == "slot");
+        assert!(slots.iter().any(|item| get_str(item, "answer") == Some("Blinded")), "{text}");
+        assert!(errors.iter().filter(refused).count() > 0, "{text}");
+
+        let kinds: Vec<_> = proposed.iter().map(|item| what(item)[1]).collect();
+        assert_eq!(kinds, ["ownership_merge", "slot"], "{text}");
+        let control = ran.control();
+        let summary = get_field(&control, "conflicts").unwrap();
+        for of in [&list, summary] {
+            let of = get_field(of, "open_places").unwrap();
+            assert_eq!(["places", "files"].map(|key| get_u64(of, key)), [Some(1); 2], "{text}");
+        }
+        let in_summary = items(get_field(summary, "open_places").unwrap());
+        let in_summary = in_summary.iter().map(|of| open_of(of, get_str(of, "file").unwrap()));
+        assert_eq!(in_summary.collect::<Vec<_>>(), [info("ops.inc", 1, &[2])]);
+        let first = format!("{WHOLE}: 1 open place(s) in 1 file(s)");
+        assert_eq!(text.lines().next(), Some(&*first), "{text}");
+    }
+}
+
 /// §1: a reader that needs its outcome digest is refused again when the image is. What the
 /// records have against it explains nothing, and the place is the one item.
 #[test]

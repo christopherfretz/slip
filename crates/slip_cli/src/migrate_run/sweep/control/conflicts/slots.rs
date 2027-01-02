@@ -63,19 +63,21 @@ impl Judged<'_> {
     pub(super) fn open_places(&self, items: &[&Item], unparsed: bool) -> Vec<Row> {
         let mut of = BTreeMap::<(&[u8], &str), (SiteAnswer, Vec<Site>)>::new();
         for (site, answer) in &self.p.checked_slots {
+            let explained = || items.iter().any(|item| is_at(item, site, &self.root));
             // What waits for a reader without a verdict is that reader's item (WP-1072).
             let listed = !self.m.unheard.contains(site)
                 && match answer {
                     SiteAnswer::Confirmed => false,
                     // The errors of the readers that were asked are the cause, unless
-                    // another one reads the name.
+                    // another one reads the name. An item at the place has its cause.
                     SiteAnswer::Blinded => {
-                        !unparsed || self.m.open.get(site).is_some_and(|open| open.parsed)
+                        (!unparsed || self.m.open.get(site).is_some_and(|open| open.parsed))
+                            && !explained()
                     }
                     // The name of a directive is open on purpose (WP-1045).
                     _ if directive(self.table, site) => false,
                     // What a reader says against the place is that reader's item.
-                    SiteAnswer::Refuted => !items.iter().any(|item| is_at(item, site, &self.root)),
+                    SiteAnswer::Refuted => !explained(),
                     // An item that says what the name finds there is of the same cause.
                     SiteAnswer::Unobserved => {
                         let found = |item: &&&Item| item.row.kind == DENOTES_OTHER;

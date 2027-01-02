@@ -585,6 +585,30 @@ fn wp1133_open_places_are_a_row_for_each_file_and_answer() {
     assert_eq!(listed(&items, false), says(&[blinded, refuted, two, partly, one]));
 }
 
+/// `spec/landed/migrate/WP-1133.md` §1: a blinded place that an item is at is in no second
+/// item, and an item at another place does not hide it.
+#[test]
+fn wp1133_a_blinded_place_with_an_item_at_it_is_listed_once() {
+    let mut p = projection();
+    p.checked_slots.insert(at(10), SiteAnswer::Blinded);
+    let mut m = measured(&p, &[], &[]);
+    let open = gate::Open { asked: [reader(1)].into(), others: vec![reader(2)], parsed: true };
+    m.open.insert(at(10), open);
+    let (path, lo, ..) = coordinates(&at(10));
+    let (path, lo) = (path.to_vec(), lo);
+    for (said_at, slots) in [(lo, 0), (lo + 100, 1)] {
+        let mut error = Row::new(Some(reader(1)), Class::Spelling, "sema_ambiguous_reference");
+        error.at = Some(At::Offset(path.clone(), said_at));
+        let items = group(vec![error], &name);
+        for unparsed in [false, true] {
+            let rows = with(&m, &Physical::default(), &p, |judged| {
+                judged.open_places(&items.iter().collect::<Vec<_>>(), unparsed)
+            });
+            assert_eq!(rows.len(), slots, "an item at {said_at}, unparsed: {unparsed}");
+        }
+    }
+}
+
 /// `spec/landed/migrate/WP-1133.md` §2: the id is of the file and the answer, the evidence of
 /// the places, and the item comes after the other roots.
 #[test]
