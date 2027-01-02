@@ -123,7 +123,8 @@ pub fn recheck_definitions(
                         spell::unplanned_key(unit, id, rule, rename, &named).ok_or(*failure)
                     }
                 }?;
-                if result.insert(at, key).is_some() {
+                // A place that the unit reads more than once has one answer (WP-1132).
+                if result.insert(at, key).is_some_and(|other| other != key) {
                     return Err(Failure::Unavailable);
                 }
             }
@@ -342,6 +343,76 @@ template<class T> void g(T y) { acme::look(y); legacy::own(y); } }
         keys.into_iter().map(|(_, key)| key).collect()
     }
 
+    /// The declarations under the old root.
+    fn every_mover(unit: &Unit<'_>, rule: &MigrateRule) -> BTreeSet<Digest> {
+        let ast = unit.ast();
+        with_input(unit, &<[u8]>::to_vec, |input| {
+            let mut keys = Keys::new(input);
+            let mut ns = NsCache::new(rule);
+            world::identity_declarations(ast)
+                .filter(|&d| ns.under_from(ast, d))
+                .filter_map(|d| {
+                    let holder = namespace_scope_unit(ast, &keys, ast.entity_key(d));
+                    keys.unit_id(holder).ok()
+                })
+                .collect()
+        })
+        .unwrap()
+    }
+
+    /// WP-1132 (`spec/landed/migrate/WP-1132.md`): a place that a unit reads more than once has
+    /// one answer. Both class templates find `legacy::own::pick` by the line, so the movement gives
+    /// both readings one key. Another `own::pick` in the second namespace is another set,
+    /// and the place has no key then.
+    #[test]
+    fn wp1132_a_place_read_twice_is_rechecked_as_one() {
+        let program = |other: &str| {
+            format!(
+                "namespace legacy {{ namespace own {{ template<class T> int pick(T); }} }}\n\
+                 namespace legacy {{ namespace a {{ template<class T> struct A {{\n\
+                 #include \"line.inc\"\n}}; }} }}\n\
+                 namespace legacy {{ namespace b {{ {other} template<class T> struct B {{\n\
+                 #include \"line.inc\"\n}}; }} }}\n"
+            )
+        };
+        let (one, two) = (program(""), program("namespace own { template<class T> int pick(T); }"));
+        let line: &str = "int get(T t) { return own::pick(t); }\n";
+        let files = [
+            ("one.cpp", one.as_bytes()),
+            ("two.cpp", two.as_bytes()),
+            ("line.inc", line.as_bytes()),
+        ];
+        let scratch = Scratch::in_test_root_or_temp("wp1132-recheck").unwrap();
+        let tree = Tree::new(&scratch, "recheck", &files).unwrap();
+        let mut options = ParseOptions::default();
+        options.written = true;
+        options.pp_record = true;
+        options.odr_uses = true;
+        let ask = |main| {
+            let observer = tree.observer(main, "c++20", &[]);
+            let ran = tree.parse(&observer, &options, |unit| {
+                let lo = u32::try_from(line.find("own").unwrap()).unwrap();
+                let refs = &unit.ast().written_refs;
+                let at = refs.iter().filter_map(|(id, _)| {
+                    let span = slip_kiln::written::expression_name_span(unit, id)?;
+                    let at = file_range_of_span_in(&unit.tokens(), span)?;
+                    (unit.sm().text(at.file) == line && at.lo == lo).then_some(at)
+                });
+                let at: Vec<_> = at.collect();
+                assert_eq!(at.len(), 2, "two readings of one place");
+                let site = with_input(unit, &<[u8]>::to_vec, |input| {
+                    ((input.subject_path)(at[0].file), at[0].lo, at[0].hi)
+                });
+                let rule = MigrateRule::parse("legacy", "acme").unwrap();
+                let sites = BTreeSet::from([site.unwrap()]);
+                recheck_definitions(unit, &rule, &every_mover(unit, &rule), &sites)
+            });
+            ran.unwrap().1.unwrap()
+        };
+        assert_eq!(ask("one.cpp").map(|keys| keys.len()), Ok(1));
+        assert_eq!(ask("two.cpp"), Err(Failure::Unavailable));
+    }
+
     /// The answer for no site, for each qualified call alone, and how many keys
     /// the calls have together.
     type Answers =
@@ -351,16 +422,8 @@ template<class T> void g(T y) { acme::look(y); legacy::own(y); } }
     fn answers(unit: &Unit<'_>) -> Answers {
         let ast = unit.ast();
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let (movers, sites) = with_input(unit, &<[u8]>::to_vec, |input| {
-            let mut keys = Keys::new(input);
-            let mut ns = NsCache::new(&rule);
-            let movers: BTreeSet<_> = world::identity_declarations(ast)
-                .filter(|&d| ns.under_from(ast, d))
-                .filter_map(|d| {
-                    let holder = namespace_scope_unit(ast, &keys, ast.entity_key(d));
-                    keys.unit_id(holder).ok()
-                })
-                .collect();
+        let movers = every_mover(unit, &rule);
+        let sites = with_input(unit, &<[u8]>::to_vec, |input| {
             let sites: Vec<DefinitionSite> = ast
                 .written_refs
                 .iter()
@@ -369,7 +432,7 @@ template<class T> void g(T y) { acme::look(y); legacy::own(y); } }
                 .filter_map(|span| file_range_of_span_in(&unit.tokens(), span))
                 .map(|at| ((input.subject_path)(at.file), at.lo, at.hi))
                 .collect();
-            (movers, sites)
+            sites
         })
         .unwrap();
         let text = |at: &DefinitionSite| {

@@ -7731,8 +7731,10 @@ file is in the parse's `inputs`:
    string claim of the edit for both sides (§4.4).
 
 A name in a macro argument that is substituted twice gives two
-references with one name range; each must have the key. So does a name
-in a replacement list, once per expansion of its definition (tier 2):
+references with one name range; each must have the key. Where a migration asks
+the reader for more than one key at the place, each must have one of them, and
+each key must be there (`spec/landed/migrate/WP-1132.md`). The same holds for a
+name in a replacement list, once per expansion of its definition (tier 2):
 `#define SIZE() sizeof(legacy::S)` expanded in three functions gives three
 references with the one range of `S` in the `#define`. For a call under a
 namespace rule each reference must instead select what it selected before
@@ -7747,9 +7749,11 @@ verdict (§10.4) and judged over the run.
 (`migrate.md` §11.4) has an expected binding for each required reader.
 Use the planned observer ID, including the command and input identity used
 by verification. Two commands for the same main file can give two distinct
-answers. Associate each answer with the site's exact post-image range using
-the overlay's edit correspondence and Kiln's written-reference ranges. Use
-the role and pre-image key space of rules 1 and 4. For a dependent name with
+answers. A reader that reads the site more than once has one answer for each
+of its readings, and an expected binding for each entity that they name
+(`spec/landed/migrate/WP-1132.md`). Associate each answer with the site's
+exact post-image range using the overlay's edit correspondence and Kiln's
+written-reference ranges. Use the role and pre-image key space of rules 1 and 4. For a dependent name with
 a complete definition-time candidate record from Kiln (WP-5210), compare
 the complete keyed set to the reader's expected set. The comparison includes
 the declaration key, the found declaration key and the recorded lookup mode
