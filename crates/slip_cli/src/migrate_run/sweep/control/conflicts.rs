@@ -822,6 +822,15 @@ fn add_silent(rows: &mut Vec<Row>, refused: &BTreeSet<Digest>, unread: &dyn Fn(&
     }
 }
 
+/// Whether a reader of `rows` has an item of its own of the two declarations that `row`, a reason
+/// against the image, says become one (`spec/landed/migrate/WP-1154.md` §1). Where the digest
+/// judges, such a row of a reader is there only after [`Judged::under_digest`], so
+/// [`Judged::reasons`] did not see it.
+fn has_own_item(row: &Row, rows: &[Row]) -> bool {
+    let of_pair = |own: &Row| own.class == Class::Declaration && own.rivals == row.rivals;
+    row.class == Class::Declaration && rows.iter().any(of_pair)
+}
+
 /// One item for each cause, in the order of the list. `name` orders the readers.
 /// Neither the order of the rows nor the reader they come from decides anything.
 fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
@@ -2684,6 +2693,7 @@ impl Judged<'_> {
                 if others.is_empty() {
                     return None;
                 }
+                others.retain(|row| !has_own_item(row, &rows));
                 let mut rows = rows.clone();
                 rows.retain(|row| !is_joined(row));
                 rows.extend(others);
