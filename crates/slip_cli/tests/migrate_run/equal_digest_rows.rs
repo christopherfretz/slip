@@ -20,9 +20,9 @@ const ALIAS_RES: &str = "#pragma once\n#include \"dep/dep.h\"\n\
 
 /// The program of WP-979: a directive that names, by a macro, a namespace of which a part
 /// moves. The records have two rows of it, and the outcome digest is equal.
-const PART_DEP: &str = "#pragma once\nnamespace legacy::part::shared {\n\
+pub(super) const PART_DEP: &str = "#pragma once\nnamespace legacy::part::shared {\n\
     class Info { public: int v() const { return 1; } };\n}\n";
-const PART: &str = "#include \"dep/part.h\"\n#define SHARED part::shared\n\
+pub(super) const PART: &str = "#include \"dep/part.h\"\n#define SHARED part::shared\n\
     namespace legacy::part::shared { struct Own { int n; }; }\n\
     namespace legacy {\nusing namespace SHARED;\n\
     int own(const Info *i) { return i ? i->v() : Own{0}.n; }\n}\n";
@@ -33,7 +33,8 @@ const MAIN: &str = "int main() { return legacy::own(nullptr); }\n";
 const HOOK: &str = "namespace legacy { int hook(int x){return x;} }\n";
 const HOOK_DEP: &str = "namespace acme { int hook(int); }\n";
 const SEES: &str = "#include \"dep/d.h\"\n";
-const CLASH: [(&str, &str); 3] = [("hook.cpp", HOOK), ("sees.cpp", SEES), ("dep/d.h", HOOK_DEP)];
+pub(super) const CLASH: [(&str, &str); 3] =
+    [("hook.cpp", HOOK), ("sees.cpp", SEES), ("dep/d.h", HOOK_DEP)];
 
 struct Ran {
     root: case_scratch::Scratch,
