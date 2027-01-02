@@ -19,7 +19,7 @@ use slip_model::migrate::{
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
 use slip_model::{Digest, Shard};
-use slip_reduce::ladder::{Ladder, Ladders, Site};
+use slip_reduce::ladder::{Ladder, Ladders, Rung, Site};
 
 use super::{json_obj, json_u64, map_to_json, publication, sweep::coordinates};
 use crate::commands::{Failure, Result};
@@ -457,9 +457,20 @@ struct Index<'a> {
     /// The callees that keep their name and have a path for the next form
     /// (`Ladder::goes_from_name`).
     names: BTreeSet<&'a Site>,
+    /// WP-1126: see [`kept_names`].
+    kept: BTreeSet<&'a Site>,
     /// The callees that a path is written for, before their name or after it
     /// (`Ladder::goes_to_name`, `Ladder::came_from_name`).
     paths: BTreeSet<&'a Site>,
+}
+
+/// WP-1126: the kept names that have their text and a late spelling (`Ladder::late`). A ladder
+/// with late rungs is one of a kept name. The judged search alone goes to them, so for the other
+/// one there is none.
+fn kept_names<'a>(survey: &Survey, ladders: &'a Ladders) -> BTreeSet<&'a Site> {
+    let kept = |l: &Ladder| !l.late().is_empty() && l.chosen() == &Rung::Base;
+    let sites = ladders.sites.iter().filter(|(_, l)| survey.place_spelled && kept(l));
+    sites.map(|(site, _)| site).collect()
 }
 
 impl<'a> Index<'a> {
@@ -479,6 +490,7 @@ impl<'a> Index<'a> {
             movers,
             callees: BTreeMap::new(),
             names: BTreeSet::new(),
+            kept: kept_names(survey, ladders),
             paths: ladders.sites.iter().filter(path).map(|(site, _)| site).collect(),
         };
         for (site, ladder) in &ladders.sites {
@@ -622,7 +634,14 @@ impl<'a> Index<'a> {
         }
     }
 
+    #[cfg(test)]
     fn diagnostic(&self, d: &Diagnostic) -> Target {
+        self.placed(d).0
+    }
+
+    /// What an error is put on. With a kept name (WP-1126) come the places that the error
+    /// names beside it.
+    fn placed(&self, d: &Diagnostic) -> (Target, Option<Matches>) {
         let mut found = Matches::default();
         for site in &d.sites {
             let path = &site.file.path;
@@ -671,9 +690,18 @@ impl<'a> Index<'a> {
             && let Some(at) = found.unchanged.get(&0)
             && let [name] = at.iter().filter(|at| self.names.contains(at)).collect::<Vec<_>>()[..]
         {
-            return Target::Unedited(name.clone());
+            return (Target::Unedited(name.clone()), None);
         }
-        found.resolve()
+        // WP-1126: an error at a kept name with a late spelling is an error of the name. What the
+        // notes of the error point to, a unit that moves or an import (rank 3), is no cause. A
+        // write at the caret, the callee around it and the instantiation (ranks 0 to 2) go first.
+        if found.edited.range(..=2).next().is_none()
+            && let Some(at) = found.unchanged.get(&0)
+            && let [name] = at.iter().filter(|at| self.kept.contains(at)).collect::<Vec<_>>()[..]
+        {
+            return (Target::Unedited(name.clone()), Some(found));
+        }
+        (found.resolve(), None)
     }
 
     /// WP-1038: the callee of the call around `at`, a place of the image, if it is written with
@@ -936,6 +964,24 @@ impl Signals {
     }
 }
 
+/// WP-1126: what the notes of an error say that is put on a kept name. The error is of that
+/// again once no late spelling of the name is left.
+#[derive(Debug, PartialEq)]
+pub(super) struct Notes {
+    /// The units that move and hold a note.
+    pub movers: BTreeSet<Digest>,
+    /// The one that the error would be put on without the name.
+    pub unit: Option<Digest>,
+}
+
+impl Notes {
+    fn of(found: Matches) -> Self {
+        let movers = found.units.clone();
+        let unit = if let Target::Unit(key) = found.resolve() { Some(key) } else { None };
+        Self { movers, unit }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Round {
     pub sites: BTreeMap<Site, Signals>,
@@ -960,6 +1006,8 @@ pub(super) struct Round {
     /// index in the evidence.
     pub diagnostic_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
     pub finding_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
+    /// The notes of the diagnostics that are put on a kept name, by the same index.
+    pub notes: BTreeMap<(Digest, usize), Notes>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -1135,7 +1183,8 @@ impl Round {
             })
         });
         for (ordinal, d) in diagnostics {
-            let mut target = index.diagnostic(d);
+            let (mut target, found) = index.placed(d);
+            self.notes.extend(found.map(|found| ((id, ordinal), Notes::of(found))));
             if let Target::Unit(key) = target
                 && let Some(tags) = self.tags.remove(&(id, ordinal))
             {
@@ -1278,7 +1327,7 @@ mod tests {
     use slip_model::overlay::{OverlayFile, OverlaySpan};
     use slip_model::verdict::SourcePoint;
     use slip_model::verdict::{FindingKind, Where};
-    use slip_reduce::ladder::{Base, Insertion, Piece, Proposal, Proposals, Range, Rung};
+    use slip_reduce::ladder::{Base, Insertion, Piece, Proposal, Proposals, Range};
 
     const PATH: &[u8] = b"/src/pattern.h";
     const KEY: Digest = Digest([2; 32]);
@@ -1759,6 +1808,91 @@ mod tests {
         // The path was before the name, so nothing is left.
         ladders.sites.extend(name(u32::MAX));
         assert_eq!(target(&ladders, &error), Target::Edited(range(0)));
+    }
+
+    /// WP-1126: a kept name with a late spelling, which has its text.
+    fn kept_name(site: &Site) -> Ladder {
+        let mut proposals = Proposals::default();
+        let path = Rung::replace(vec![Piece::Literal(b"::a::b".to_vec())]);
+        proposals.add_late(site.clone(), [(0, path)]);
+        proposals.reduce(|_, _| Base { rank: 0, start: false }).sites.remove(site).unwrap()
+    }
+
+    /// WP-1126: an error at a kept name with a late spelling is put on the name. The units that
+    /// its notes are in do not take it, be it one or two. Without a late spelling, or after one
+    /// was chosen, the answer is that of `Matches::resolve`.
+    #[test]
+    fn wp1126_the_notes_of_an_error_do_not_take_it_from_a_kept_name() {
+        let (mut survey, image, mut ladders, mut movers) = fixture();
+        survey.place_spelled = true;
+        let one = diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)]);
+        let target = |survey: &Survey, ladders: &Ladders, movers: &BTreeSet<Digest>| {
+            Index::new(survey, &image, ladders, movers).diagnostic(&one)
+        };
+        let without = ladders.clone();
+        ladders.sites.insert(range(2), kept_name(&range(2)));
+        assert_eq!(target(&survey, &without, &movers), Target::Unit(KEY));
+        assert_eq!(target(&survey, &ladders, &movers), Target::Unedited(range(2)));
+        // A search that does not go to late spellings keeps the unit.
+        survey.place_spelled = false;
+        assert_eq!(target(&survey, &ladders, &movers), Target::Unit(KEY));
+        survey.place_spelled = true;
+        let other = Digest([19; 32]);
+        movers.insert(other);
+        let second = MemberUnit { lo: 6, hi: 7, key: other };
+        survey.members.entry(PATH.to_vec()).or_default().insert(second);
+        assert_eq!(target(&survey, &without, &movers), Target::Unattributed);
+        assert_eq!(target(&survey, &ladders, &movers), Target::Unedited(range(2)));
+        // What the notes say is kept beside the name.
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let notes = |error| index.placed(error).1.map(Notes::of);
+        let movers_of =
+            |keys: &[Digest], unit| Notes { movers: keys.iter().copied().collect(), unit };
+        assert_eq!(notes(&one), Some(movers_of(&[KEY, other], None)));
+        let only = BTreeSet::from([KEY]);
+        let index = Index::new(&survey, &image, &ladders, &only);
+        assert_eq!(index.placed(&one).1.map(Notes::of), Some(movers_of(&[KEY], Some(KEY))));
+        // The same error beside the name is no error of it.
+        let beside = diag(&[(Kind::Caret, 6), (Kind::Declaration, 10)]);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&beside), Target::Unattributed);
+        // Two such names at the caret: neither is taken.
+        let mut two = ladders.clone();
+        let wider = Site::Range(Range { path: PATH.to_vec(), lo: 2, hi: 4 });
+        two.sites.insert(wider.clone(), kept_name(&wider));
+        assert_eq!(target(&survey, &two, &movers), Target::Unattributed);
+        // A place whose late spelling is chosen is a write like any other.
+        let late = Rung::replace(vec![Piece::Literal(b"::a::b".to_vec())]);
+        assert!(ladders.choose_late(&range(2), &late));
+        assert!(Index::new(&survey, &image, &ladders, &movers).kept.is_empty());
+    }
+
+    /// WP-1126: an edit that only a declaration note points to (rank 3) does not take the error
+    /// from the kept name. An edited instantiation (2), the callee around the error (1) and a
+    /// write at it (0) do.
+    #[test]
+    fn wp1126_only_a_write_that_the_error_lies_in_goes_before_a_kept_name() {
+        let (mut survey, image, mut ladders, movers) = callee_of_two();
+        survey.place_spelled = true;
+        ladders.sites.insert(range(2), kept_name(&range(2)));
+        survey.deliveries.entry(range(0)).or_default().insert((PATH.to_vec(), 6, KEY));
+        let target = |survey: &Survey, ladders: &Ladders, sites: &[(Kind, u32)]| {
+            Index::new(survey, &image, ladders, &movers).diagnostic(&diag(sites))
+        };
+        let note = (Kind::Declaration, 10);
+        assert_eq!(target(&survey, &ladders, &[note]), Target::Edited(range(0)));
+        let noted = [(Kind::Caret, 5), note];
+        assert_eq!(target(&survey, &ladders, &noted), Target::Unedited(range(2)));
+        let framed = [(Kind::Caret, 5), (Kind::Frame, 2), note];
+        assert_eq!(target(&survey, &ladders, &framed), Target::Edited(range(0)));
+        let at_a_write = [(Kind::Caret, 5), (Kind::Caret, 7), note];
+        assert_eq!(target(&survey, &ladders, &at_a_write), Target::Edited(range(4)));
+        // The name is the argument of a call whose callee is written with a path.
+        let (at, name) = (range(4), Site::Range(Range { path: PATH.to_vec(), lo: 6, hi: 7 }));
+        survey.calls.insert(at.clone(), 7);
+        ladders.sites.insert(name, kept_name(&range(6)));
+        let argument = [(Kind::Caret, 10), note];
+        assert_eq!(target(&survey, &ladders, &argument), Target::Edited(at));
     }
 
     /// WP-973 §4: only a declaration that differs, or that one image alone has, leads to the
