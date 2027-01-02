@@ -321,3 +321,37 @@ inline int h() { return 1; }
     assert_eq!(written(&run, "u.h"), want, "{}", run.patch);
     same_value("c++23", &run.root, &run.summary, 0);
 }
+
+/// §3, limit. Two readers of one header. In `m.cpp` the namespace of the written name stays, in
+/// `b.cpp` it moves, and the destination has a resident namespace of that name. Before, the
+/// directive was left as written, both readers parsed it, and the first judgment published.
+/// Now the first image has the full name, which `b.cpp` does not declare.
+#[test]
+fn limit_wp1145_two_readers_and_a_resident_namespace_need_a_second_judgment() {
+    let res = ("dep/res.h", "#pragma once\nnamespace acme { namespace vend { struct Resident {}; } }\n");
+    let own =
+        "#pragma once\nnamespace legacy { namespace vend { inline int mine() { return 1; } } }\n";
+    let user = "#pragma once
+namespace legacy { namespace proj {
+using namespace vend;
+inline int use() { return 1; }
+} }\n";
+    let b = "#include \"own.h\"
+#include \"dep/res.h\"
+#include \"u.h\"
+int b() { return legacy::proj::use() - 1; }\n";
+    let main = "#include \"dep/vend.h\"
+#include \"dep/res.h\"
+#include \"u.h\"
+int b();
+int main() { return legacy::proj::use() - 1 + b(); }\n";
+    let files = [VEND, res, ("own.h", own), ("u.h", user), ("b.cpp", b)];
+    let reader: [Item; 1] = [(["spelling", "TODO", "gap"], "u.h", 3)];
+    refused("1145-resident-readers", &files, main, ("1", 1), &reader);
+
+    let (tag, flags) = ("wp1145-resident-readers-3", ["-std=c++23"]);
+    let run = migrate_limited("3", &flags, tag, main, &files, "", &OPTIONS);
+    assert_eq!((run.stop(), judgments(&run.summary)), ("refusal_free", 2), "{:?}", run.summary);
+    assert_eq!(written(&run, "u.h"), ["namespace acme { namespace proj {"], "{}", run.patch);
+    same_value("c++23", &run.root, &run.summary, 0);
+}
