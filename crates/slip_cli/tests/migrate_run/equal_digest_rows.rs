@@ -13,9 +13,9 @@ const BOUND: [&str; 2] = ["collision/binding", "denotes_other"];
 
 /// `wide/seventh/small/alias-beside-its-class`: before the move `Int` finds the alias only,
 /// and after it also the class that the alias names.
-const ALIAS_DEP: &str = "#pragma once\nnamespace neu { struct Int { int v = 0; }; }\n";
+const ALIAS_DEP: &str = "#pragma once\nnamespace acme { struct Int { int v = 0; }; }\n";
 const ALIAS_RES: &str = "#pragma once\n#include \"dep/dep.h\"\n\
-    namespace legacy { struct Here {}; namespace inner { using Int = neu::Int; \
+    namespace legacy { struct Here {}; namespace inner { using Int = acme::Int; \
     struct Other { Int i; }; } }\n";
 
 /// The program of WP-979: a directive that names, by a macro, a namespace of which a part
@@ -108,14 +108,37 @@ fn with_clash<'a>(files: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     files.iter().copied().chain(CLASH).collect()
 }
 
-/// §1, a row of the reader bars it. The name that finds another entity is the one item, and
+/// The alias beside its class, and the directive whose rows the digest overrules.
+fn alias_and_part() -> String {
+    format!(
+        "#include \"res.h\"\n{PART}using namespace legacy;\nusing namespace legacy::inner;\n\
+         int main() {{ Here h; Int i; Other o; return i.v + o.i.v + own(nullptr); }}\n"
+    )
+}
+
+/// §1, the image bars the reader. The name that finds another entity is the one item of it, and
 /// the rows of the directive and of the alias are counted.
 #[test]
 fn wp1127_a_name_that_finds_another_is_the_only_item_of_its_reader() {
-    let main = format!(
-        "#include \"res.h\"\n{PART}using namespace legacy;\nusing namespace legacy::inner;\n\
-         int main() {{ Here h; Int i; Other o; return i.v + o.i.v + own(nullptr); }}\n"
-    );
+    let main = alias_and_part();
+    let files = with_clash(&[
+        ("m.cpp", &*main),
+        ("res.h", ALIAS_RES),
+        ("dep/dep.h", ALIAS_DEP),
+        ("dep/part.h", PART_DEP),
+    ]);
+    for standard in STANDARDS {
+        let ran = run("alias", ("1", standard), "", &files, &[]);
+        let (list, text) = ran.refused(1);
+        assert_eq!(kinds(&list), [BOUND, MERGE], "{text}");
+        ran.not_listed(1, 2);
+    }
+}
+
+/// WP-1128: without the clash nothing holds that reader, since its digest is equal.
+#[test]
+fn wp1128_a_name_beside_the_rows_of_a_directive_is_published() {
+    let main = alias_and_part();
     let files = [
         ("m.cpp", &*main),
         ("res.h", ALIAS_RES),
@@ -123,10 +146,10 @@ fn wp1127_a_name_that_finds_another_is_the_only_item_of_its_reader() {
         ("dep/part.h", PART_DEP),
     ];
     for standard in STANDARDS {
-        let ran = run("alias", ("1", standard), "", &files, &["--from", "legacy", "--to", "neu"]);
-        let (list, text) = ran.refused(1);
-        assert_eq!(kinds(&list), [BOUND], "{text}");
-        ran.not_listed(1, 2);
+        for judgments in ["1", "40"] {
+            let name = format!("alias-alone-{judgments}");
+            run(&name, (judgments, standard), "", &files, &[]).published();
+        }
     }
 }
 
