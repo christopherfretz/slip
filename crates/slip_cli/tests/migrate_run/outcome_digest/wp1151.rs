@@ -13,34 +13,52 @@ fn published_and_prints(tag: &str, main: &str, expected: &str) {
     assert_eq!(ended.image("m.cpp"), main.replace("legacy", "acme"));
     // `published` has built the program of each tree.
     for tree in ["src", "image"] {
-        let out = proc::program(&ended.ran.root.join(tree).join("prog")).output().unwrap();
+        let out = proc::program(ended.ran.root.join(tree).join("prog")).output().unwrap();
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{tag}: {tree}");
     }
 }
 
-/// Each of four objects holds the addresses of the three others, and a number that is converted
-/// from a constant of a floating type. Such a number is read at the end of the namespace, and the
-/// front end of before WP-1151 then did not come to an end of the four. Without it, it did.
+/// Each of four objects has a list of the addresses of the three others, and a number that is
+/// converted from a constant of a floating type, which the front end reads at the end of the
+/// namespace. The front end of before WP-1151 did not come to an end of them. The second program
+/// has the addresses in the objects and no number; that front end read it, too.
 #[test]
 fn wp1151_constants_that_point_at_each_other_are_read_and_published() {
     let main = "extern \"C\" int printf(const char *, ...);
 namespace legacy {
 const double d = 1;
-struct N { const N *a, *b, *c; int v; };
+struct N { const N *const *others; int v; };
 extern const N n0;
 extern const N n1;
 extern const N n2;
 extern const N n3;
-const N n0 = {&n1, &n2, &n3, int(d)};
-const N n1 = {&n0, &n2, &n3, int(d)};
-const N n2 = {&n0, &n1, &n3, int(d)};
-const N n3 = {&n0, &n1, &n2, int(d)};
+static const N *const others0[] = {&n1, &n2, &n3};
+static const N *const others1[] = {&n0, &n2, &n3};
+static const N *const others2[] = {&n0, &n1, &n3};
+static const N *const others3[] = {&n0, &n1, &n2};
+const N n0 = {others0, int(d)};
+const N n1 = {others1, int(d)};
+const N n2 = {others2, int(d)};
+const N n3 = {others3, int(d)};
+inline int depth() { return n0.others[0]->others[1]->others[2] == &n3; }
+}
+int main() { printf(\"%d\\n\", legacy::depth()); }\n";
+    published_and_prints("wp1151-lists", main, "1\n");
+    let main = "extern \"C\" int printf(const char *, ...);
+namespace legacy {
+struct N { const N *a, *b, *c; };
+extern const N n0;
+extern const N n1;
+extern const N n2;
+extern const N n3;
+const N n0 = {&n1, &n2, &n3};
+const N n1 = {&n0, &n2, &n3};
+const N n2 = {&n0, &n1, &n3};
+const N n3 = {&n0, &n1, &n2};
 inline int depth() { return n0.a->b->c == &n3; }
 }
 int main() { printf(\"%d\\n\", legacy::depth()); }\n";
-    published_and_prints("wp1151-cycle", main, "1\n");
-    let addresses = main.replace(" int v;", "").replace(", int(d)}", "}");
-    published_and_prints("wp1151-addresses", &addresses, "1\n");
+    published_and_prints("wp1151-addresses", main, "1\n");
 }
 
 /// The array designates objects that are defined after it. The initializer of `b` reads `a`
