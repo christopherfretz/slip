@@ -2692,6 +2692,8 @@ mod pin_adoption;
 mod block_scope_links;
 #[path = "migrate_run/place_read_twice.rs"]
 mod place_read_twice;
+#[path = "migrate_run/zz_review_member_reading.rs"]
+mod zz_review_member_reading;
 
 #[path = "migrate_run/preferred_type.rs"]
 mod preferred_type;
