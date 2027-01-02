@@ -466,3 +466,75 @@ int main() { return legacy::proj::use() - 1 + b(); }\n";
     let call: [Item; 1] = [(no_member, "u.h", 4)];
     refused("1145-resident-call", &files, main, ("3", 2), &call);
 }
+
+/// Two readers of a header that looks nothing up through its directive. `m.cpp` has `value` in
+/// a function of its own and reads `legacy::vend` with `vend` in it and `acme::vend` with
+/// `resident`. `b.cpp` reads `legacy::vend` with `own` in it.
+fn own_use(value: &str, vend: &str, resident: &str, own: &str) -> (Vec<(String, String)>, String) {
+    let header = |root: &str, body: &str| {
+        format!("#pragma once\nnamespace {root} {{ namespace vend {{ {body} }} }}\n")
+    };
+    let user = "#pragma once
+namespace legacy { namespace proj {
+using namespace vend;
+inline int one() { return 1; }
+} }\n";
+    let b = "#include \"own.h\"
+#include \"u.h\"
+int b() { return legacy::proj::one() - 1; }\n";
+    let files = [
+        ("dep/vend.h", header("legacy", vend)),
+        ("dep/res.h", header("acme", resident)),
+        ("own.h", header("legacy", own)),
+        ("u.h", user.to_owned()),
+        ("b.cpp", b.to_owned()),
+    ];
+    let main = format!(
+        "#include \"dep/vend.h\"
+#include \"dep/res.h\"
+#include \"u.h\"
+namespace legacy {{ namespace proj {{
+inline int use() {{ return {value}; }}
+}} }}
+int b();
+int main() {{ return legacy::proj::use() - 1 + b(); }}\n"
+    );
+    (files.map(|(path, text)| (path.to_owned(), text)).into(), main)
+}
+
+/// What one judgment says of both programs: `b.cpp` does not declare the full name.
+const AT_DIRECTIVE: [Item; 1] = [(["spelling", "sema_no_member", "gap"], "u.h", 3)];
+
+/// §3, "Where the header itself calls a function": here `m.cpp` and not the header has the call.
+#[test]
+fn limit_wp1145_a_call_in_a_reader_file_that_the_resident_takes_is_published_at_the_second_judgment()
+ {
+    let (files, main) = own_use(
+        "pick(1)",
+        "inline int pick(long) { return 1; }",
+        "inline int pick(int) { return 2; }",
+        "inline int pick(short) { return 1; }",
+    );
+    let files: Vec<_> = files.iter().map(|(path, text)| (&**path, &**text)).collect();
+    refused("1145-own-call", &files, &main, ("1", 1), &AT_DIRECTIVE);
+
+    let (tag, flags) = ("wp1145-own-call-3", ["-std=c++23"]);
+    let run = migrate_limited("3", &flags, tag, &main, &files, "", &OPTIONS);
+    assert_eq!((run.stop(), judgments(&run.summary)), ("refusal_free", 2), "{:?}", run.summary);
+    same_value("c++23", &run.root, &run.summary, 0);
+}
+
+/// §3, "where nothing looks a name up through the directive": here a literal suffix of `m.cpp` does.
+#[test]
+fn limit_wp1145_a_suffix_in_a_reader_file_ends_with_a_list() {
+    let suffix = "inline int operator\"\"_v(unsigned long long)";
+    let (files, main) = own_use(
+        "1_v",
+        &format!("{suffix} {{ return 1; }}"),
+        &format!("{suffix} {{ return 2; }}"),
+        "inline int mine() { return 1; }",
+    );
+    let files: Vec<_> = files.iter().map(|(path, text)| (&**path, &**text)).collect();
+    refused("1145-own-suffix", &files, &main, ("1", 1), &AT_DIRECTIVE);
+    refused("1145-own-suffix", &files, &main, ("3", 2), &AT_DIRECTIVE);
+}
