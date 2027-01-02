@@ -213,6 +213,7 @@ fn judge_by(
                     lo: post_lo,
                     hi: post_hi,
                     indices: BTreeMap::from([(n, SlotUse::CandidateOnly)]),
+                    also: BTreeSet::new(),
                 }),
                 readers: Some(asked.map(|&id| (id, CandidateReading::Slot(n))).collect()),
             }

@@ -1858,7 +1858,9 @@ For a D-1 candidate (`migrate.md` §11.9), optional critical section 4
 observer of an ordinary spelling obligation. Each row is `spelling: uv`,
 `observer: digest`, `role: u8`, `pre_lo: uv`, `pre_hi: uv`, and
 `candidate_only: bool`, prefixed by the row count. Rows are strictly
-ascending by `(spelling, observer)`. The spelling index must name an
+ascending by `(spelling, observer)`. An observer that reads a place more than
+once has a row for each entity that it names there
+(`spec/landed/migrate/WP-1132.md`). The spelling index must name an
 ordinary obligation, and the role must be defined by the plan's Kiln pin.
 The two offsets locate the physical candidate in that file's pre-image.
 An exact applied span or unchanged range must map those offsets to the

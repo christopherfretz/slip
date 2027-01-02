@@ -79,6 +79,13 @@ mod renames;
 pub(crate) fn pre_lane(pass: u64) -> u64 {
     judge::FIRST_JUDGE_ROUND + pass - 1
 }
+/// Whether the map or the verify shard of `round` is of the judge of a run, so that its parse had
+/// `odr_uses`: the unruled map, and each judgment, for all of them have ladders. No shard says
+/// with which options it was made, but its round does: `slip migrate run` numbers these from
+/// [`judge::FIRST_JUDGE_ROUND`] (`spec/landed/migrate/WP-1135.md` §1).
+pub(crate) fn judged_round(round: u64) -> bool {
+    round >= judge::FIRST_JUDGE_ROUND
+}
 pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
     Ok(store
         .scratch_dir()

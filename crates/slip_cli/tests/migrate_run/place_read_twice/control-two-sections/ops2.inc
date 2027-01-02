@@ -1,0 +1,1 @@
+bool emitAdd(const Info &);

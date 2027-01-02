@@ -1,5 +1,6 @@
 //! D-1 migration verdicts over an existing verify report (§10.2 and §10.5).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -64,6 +65,17 @@ pub struct OrdinarySlots {
     pub lo: u64,
     pub hi: u64,
     pub indices: BTreeMap<usize, SlotUse>,
+    /// The obligations of a reader beside that of its [`CandidateReading::Slot`]: it reads
+    /// the place more than once, and its readings named different entities (WP-1132).
+    pub also: BTreeSet<(Digest, usize)>,
+}
+
+impl OrdinarySlots {
+    /// Every obligation of a reader, whose reading is the slot `index`.
+    pub fn of(&self, reader: Digest, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let also = self.also.range((reader, usize::MIN)..=(reader, usize::MAX));
+        std::iter::once(index).chain(also.map(|&(_, index)| index))
+    }
 }
 
 /// One provisional spelling, with its required readers identified by plan ID.
@@ -95,14 +107,22 @@ pub fn final_sites(overlay: &Overlay) -> Option<Vec<CandidateSite>> {
         };
         let (slots, readers) = by_site.entry(physical).or_insert_with(|| {
             (
-                OrdinarySlots { lo: spelling.lo, hi: spelling.hi, indices: BTreeMap::new() },
+                OrdinarySlots {
+                    lo: spelling.lo,
+                    hi: spelling.hi,
+                    indices: BTreeMap::new(),
+                    also: BTreeSet::new(),
+                },
                 BTreeMap::new(),
             )
         });
-        if (slots.lo, slots.hi) != (spelling.lo, spelling.hi)
-            || readers.insert(role.observer, CandidateReading::Slot(index)).is_some()
-        {
+        if (slots.lo, slots.hi) != (spelling.lo, spelling.hi) {
             return None;
+        }
+        // A reader that reads the place more than once has a row for each entity.
+        match readers.entry(role.observer) {
+            Entry::Vacant(first) => _ = first.insert(CandidateReading::Slot(index)),
+            Entry::Occupied(_) => _ = slots.also.insert((role.observer, index)),
         }
         let usage =
             if role.candidate_only { SlotUse::CandidateOnly } else { SlotUse::AlsoUnconditional };
@@ -1213,6 +1233,7 @@ impl<'a> CheckedSites<'a> {
             overlay,
             file,
             physical_slots,
+            site.ordinary.as_ref(),
             readers,
             observers,
             &mut self.attributed_parse_errors,
@@ -1271,6 +1292,7 @@ impl<'a> CheckedSites<'a> {
         if slots.lo >= slots.hi
             || slots.hi > overlay.overlay.files[file].post.size
             || slots.indices.is_empty()
+            || !slots.also.iter().all(|(_, index)| slots.indices.contains_key(index))
             || !slots.indices.keys().all(|&index| {
                 !self.claimed_slots.contains(&index)
                     && overlay.overlay.spellings.get(index).is_some_and(|spelling| {
@@ -1346,10 +1368,21 @@ fn can_scope(state: State) -> bool {
     matches!(state, State::Verified | State::Mismatch | State::Unchanged | State::NotParsed)
 }
 
+/// What the readings of one reader say of a place together: one that refutes it does so for
+/// all, and one without a record leaves it open (WP-1132).
+fn every(answers: impl Iterator<Item = SiteAnswer>) -> SiteAnswer {
+    answers.fold(SiteAnswer::Confirmed, |all, one| match (all, one) {
+        (SiteAnswer::Refuted, _) | (_, SiteAnswer::Refuted) => SiteAnswer::Refuted,
+        (SiteAnswer::Confirmed, one) => one,
+        (all, _) => all,
+    })
+}
+
 fn site_answer(
     overlay: &OverlayRun,
     file: usize,
     slots: Option<&OrdinarySlots>,
+    ordinary: Option<&OrdinarySlots>,
     readers: &CandidateReaders,
     observers: &BTreeMap<Digest, &ObserverRow>,
     attributed_parse_errors: &mut AttributedErrors,
@@ -1370,7 +1403,10 @@ fn site_answer(
             CandidateReading::Answer(answer) => answer,
             CandidateReading::BaseInputs if row.at_base(overlay) => SiteAnswer::Confirmed,
             CandidateReading::BaseInputs => SiteAnswer::Unobserved,
-            CandidateReading::Slot(index) => row.spelling_answer(index),
+            CandidateReading::Slot(index) => match ordinary {
+                Some(all) => every(all.of(*id, index).map(|index| row.spelling_answer(index))),
+                None => SiteAnswer::Unobserved,
+            },
         };
         let read_file = row.post_files.contains(&file);
         let parsed = row.compared;
