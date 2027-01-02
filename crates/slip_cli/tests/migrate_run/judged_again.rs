@@ -289,6 +289,21 @@ fn wp1130_an_edit_that_exchanges_two_evaluations_has_a_verdict() {
     }
 }
 
+/// The same where Slip's own records judge and not the front end's outcome digest: the
+/// digest of the value of `a` is of `spec/digest-kinds.md` §1.7, `array_value`.
+#[test]
+fn wp1130_the_records_accept_an_edit_that_exchanges_two_evaluations() {
+    for (tag, value) in [("no-exchange", NO_ARRAY), ("exchange", AN_ARRAY)] {
+        let root = test_root(&format!("wp1130-records-{tag}"));
+        let main = [AMBIGUOUS, CALL, MAIN].concat();
+        let files: Files<'_> = &[("b.cpp", B), ("c.cpp", &exchange(value, ""))];
+        let options: &[&str] = &["--judged-control", "--records-only"];
+        let (code, said, summary) =
+            run_to_end(&root, "3", &main, "", files, (options, "c++17"), |_| {});
+        Ran { root, code, said, summary }.published("c++17");
+    }
+}
+
 /// The limit of `spec/landed/migrate/WP-1130.md` §2. The value of `p` has the type of the array
 /// it designates, as the front end recorded it, and that is still the type evaluated first. So
 /// the reader is refused although nothing of `p` changed. The cure is the front end's.
