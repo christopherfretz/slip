@@ -44,6 +44,59 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.19, 2027-01-01.** Update as above (the front end's revision is that of v0.18, so the
+`git submodule update` line changes nothing), rebuild, and use a new output directory with a new `--store`.
+**No option is new, removed or renamed, and no default changed**: the commands and the steps file are those
+of v0.18, and [whole-run-again.md](whole-run-again.md) holds as it is written. [up-front.md](up-front.md)
+has a new part, "What each step is", under "While it runs": read it once before a long run.
+
+What a run does differently:
+
+- **File-local declarations that a read-only macro writes into your namespace go with their users.** A
+  macro of a read-only header can write an unnamed namespace, a `static` function or variable, or an
+  unnamed enum into an opening of a namespace that moves. Before, these always moved; a user that stays (by
+  a `stay` line or by a rule) then no longer found them, and the run ended with `use of undeclared
+  identifier` and no step. Now they move if every user moves, and stay if every user stays. With users on
+  both sides the run ends with ONE item, `macro_locals_split`, that names the declarations and the users
+  of each side. Its step is a `stay` of the users that would move; a second call of the macro in the other
+  part is a hand edit, and the item says so.
+- **The list says which spellings were not tried.** Where the move hides a plain name or makes it
+  ambiguous, the tool has a late spelling (`::name`, or the full path). It tries that only after a judgment
+  refused the name, and only while `--judge-rounds` leaves room: with 3, once. An item whose place still
+  has such a spelling says `not tried: …` and offers the step `rerun`. **Take that step before a hand edit
+  or a `stay`:** the same command with `--judge-rounds 5` or more (the default is 40). If the next list says
+  that every spelling was tried, its first step is the way.
+- **An error at a name that the image keeps is the name's.** A name that found one declaration before and
+  finds two after (`reference to … is ambiguous`) now gets its late spellings tried, like any refused name.
+  Before, the error was put on a moving declaration that its notes name, and no number of judgments cured
+  it.
+- **Fewer rows in the list.** A reader whose digest is equal, and that stays refused only because something
+  else holds the image, no longer shows its record rows as items: nobody can act on them. The item that
+  holds the image is there as before. Who is accepted and what is published do not change.
+- **A reader whose parse of the unchanged source differed once is judged again**, up to twice more in the
+  same judgment, each time in a new process. Fewer items `gap unattributed (no_verdict)`. A reader that
+  differs in every parse still ends without a verdict; one cause of that kind is known, in the front end,
+  and its cure comes with the next version.
+- **A kept `using namespace` of the old root.** The tool keeps such a directive in a reader for a namespace
+  that is found through it only if that reader itself declares something that stays there. Before, one
+  stayer anywhere in the code kept the directive in every reader, and a kept directive that names nothing
+  any more ended in an error.
+- **The first judgment starts more workers under the same `--memory`.** Its estimate of a unit is closer,
+  and it learns from the jobs that end. Results are equal byte for byte.
+
+Two things to know when you read a list of this version:
+
+- **A wall of record rows, or a list whose head says that each reader accepts what it reads and the image
+  as a whole is refused.** That is most likely ONE known gap: a place in an included list file (a `.def` or
+  `.inc` section) that one translation unit reads twice, through two headers or two macros. The places are
+  not in the list: they are in `summary.json`, `unpublished.slots`. Send back the line `why the search
+  stopped: …` of the list's head and the count of `unpublished.slots`, and by count the files that they
+  are in. A hand edit that gives each reading a section of its own cures it; the tool's own cure is under
+  way.
+- **Keep only the stays that are truly yours.** A `stay` line taken from an older list to get past a gap
+  holds its entity back, and everything tied to it (`stay_spreads`). Start this version's run with the
+  `stay` lines for what must keep the old root, and no others.
+
 **v0.18, 2027-01-01.** Update as above (**the front end's revision changed again**: do not skip the
 `git submodule update` line), rebuild, and use a new output directory with a new `--store`. A store of an
 older version opens without an error, but no result in it is used again (the digest's scheme changed), and

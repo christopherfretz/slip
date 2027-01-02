@@ -24,7 +24,11 @@ pub(super) struct Measured {
     pub misnamed: BTreeSet<Site>,
     /// Those that only a reader without a verdict leaves open ([`gate::Judged::unheard`]).
     pub unheard: BTreeSet<Site>,
-    /// The moving units that a rejection names without a site, and why.
+    /// What the notes of each error at a kept name say ([`blame::Round::notes`]).
+    pub notes: BTreeMap<(Digest, usize), blame::Notes>,
+    /// The moving units that a rejection names without a site, and why. Those of `notes` are
+    /// here too: only the stay after a search reads this, and then no spelling has cured what
+    /// the last image still has (WP-1126).
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
     pub around: BTreeMap<Digest, &'static str>,
@@ -98,6 +102,22 @@ impl Rows {
     pub fn add(&mut self, id: Digest, row: Digest, reason: &'static str, detail: Value) {
         self.first.entry(id.0).or_insert(row.0);
         self.all.insert((id.0, row.0), (reason, detail));
+    }
+
+    /// Name the units that the rows are put on, with the readers of each. WP-1126: the unit
+    /// that only the notes of an error at a kept name lead to is one of them from here on.
+    fn name(&mut self, blame: &mut blame::Round) {
+        for key in blame.units.keys() {
+            let signals = blame.declarations.get(key);
+            let readers = signals.into_iter().flat_map(|signals| &signals.readers);
+            self.named.entry(*key).or_default().extend(readers);
+        }
+        for (&(reader, _), notes) in &blame.notes {
+            if let Some(key) = notes.unit {
+                blame.units.entry(key).or_insert("diagnostic");
+                self.named.entry(key).or_default().insert(reader);
+            }
+        }
     }
 
     /// Say where this row is.
@@ -236,6 +256,10 @@ impl Basis<'_> {
 /// the summary.
 const WITHOUT: &str = "readers_without_a_verdict";
 
+/// WP-1122. Why the search proposes nothing where a name has spellings that are left.
+const LATE_IS_OVER: &str = "the half of the judgments of `--judge-rounds` in which the search \
+                            tries other spellings of kept names is used up; with more it goes on";
+
 /// The end of a search that published nothing, for a person.
 fn why_stopped(stop: protocol::Stop, forward: &str) -> &'static str {
     use protocol::Stop;
@@ -283,6 +307,7 @@ impl Measured {
             frame,
             failures: BTreeSet::new(),
             misnamed: BTreeSet::new(),
+            notes: BTreeMap::new(),
             unheard: BTreeSet::new(),
             units: BTreeMap::new(),
             around: BTreeMap::new(),
@@ -358,12 +383,14 @@ impl Measured {
         &self,
         (stop, forward): (protocol::Stop, &str),
         rejected: &BTreeSet<protocol::Digest>,
+        untried: bool,
     ) -> Vec<(String, Value)> {
         let without = self.without_a_verdict();
         let lost = without.len();
         let others = rejected.iter().any(|id| !without.contains(&Digest(*id)));
         let mut why = match stop {
             protocol::Stop::Rejected if lost > 0 && !others => "no other reader rejects the image",
+            protocol::Stop::Rejected if untried => LATE_IS_OVER,
             _ => why_stopped(stop, forward),
         }
         .to_owned();
@@ -514,11 +541,7 @@ impl Engine<'_, '_> {
         rows.near = std::mem::take(&mut judged.blame.near);
         let by_rows = report.migration_refused_by_rows();
         self.overrule_directives(round, &judged.verdict, &by_rows, &mut readers, &rows)?;
-        for key in judged.blame.units.keys() {
-            let signals = judged.blame.declarations.get(key);
-            let readers = signals.into_iter().flat_map(|signals| &signals.readers);
-            rows.named.entry(*key).or_default().extend(readers);
-        }
+        rows.name(&mut judged.blame);
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -549,6 +572,7 @@ impl Engine<'_, '_> {
             frame: Frame::like(self.p, &image.frame),
             failures: judged.blame.failures.into_keys().collect(),
             misnamed,
+            notes: judged.blame.notes,
             unheard: judged.unheard,
             units: judged.blame.units,
             around: judged.blame.around,

@@ -247,6 +247,7 @@ mod tests {
             local_entities: &BTreeMap::new(),
             residents: &BTreeMap::new(),
             local_residents: &BTreeMap::new(),
+            readers: &crate::fold::Readers::default(),
             proposes: false,
         };
         let mut fold = U3Aliases::new();

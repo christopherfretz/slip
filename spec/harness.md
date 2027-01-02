@@ -4140,6 +4140,11 @@ such tests prints which kind each root is, and fails in the same case.
   `SLIP_REQUIRE_ALL`.
 - `tests/transform/` — the transform tests themselves, run by the
   `transform` step of the gate.
+- `tests/acceptance/real/` — the acceptance suite: small programs, each a
+  test of the binary `acceptance_real` of `slip_cli`, which runs
+  `slip migrate run` on it and is red when the run does not end as the
+  program's row in `expected.tsv` says, a better end too, until the row says
+  so (`spec/landed/harness/WP-1124.md`).
 - `xtask/tests/corpus_rename.rs` — §6.5 over a local corpus of three
   units (a `.git`, a link and a subdirectory beside them) with stand-in
   `slip`, clang, `cmake` and `make` and the real `patch`: a rename that

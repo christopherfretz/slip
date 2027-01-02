@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use slip_exec::admission::{Config, GIB};
 use slip_exec::jobserver::{self, Kind, Pool};
-use slip_exec::pool::{self, JobExtra, Options, PoolError, Summary, WorkerCommand};
+use slip_exec::pool::{self, Again, JobExtra, Options, PoolError, Summary, WorkerCommand};
 use slip_exec::process::{Sample, Sampler};
 use slip_exec::signals;
 use slip_exec::store::{Access, Store, StoreError};
@@ -124,6 +124,8 @@ enum Mode {
     Real,
     /// Every process has this resident size.
     Constant(u64),
+    /// As [`Mode::Real`], and at least this resident size.
+    AtLeast(u64),
     /// 1 MiB until the worker's log has a complete record of the scratch
     /// entries it created, this resident size from then on.
     AfterScratch { log: PathBuf, rss: u64 },
@@ -205,6 +207,10 @@ fn flat(size: u64) -> Sample {
     Sample { rss: size, hwm: size }
 }
 
+fn at_least(size: u64, real: Sample) -> Sample {
+    Sample { rss: real.rss.max(size), hwm: real.hwm.max(size) }
+}
+
 impl Sampler for FakeSampler {
     fn sample(&self, pid: u32) -> Sample {
         // The image first, then the reads, then the same image again: a check
@@ -227,6 +233,7 @@ impl Sampler for FakeSampler {
         match &self.mode {
             Mode::Real => slip_exec::process::ProcSampler.sample(pid),
             Mode::Constant(v) => Sample { rss: *v, hwm: *v },
+            Mode::AtLeast(v) => at_least(*v, slip_exec::process::ProcSampler.sample(pid)),
             Mode::Until { gate, rss } => flat(if gate.exists() { MIB } else { *rss }),
             Mode::AfterScratch { log, rss } => flat(if scratch_logged(log) { *rss } else { MIB }),
             Mode::AfterScratchBarrier { tmp, rss, gate, max_overlap_samples } => {
@@ -592,21 +599,28 @@ fn run_bounded_with(
     options: &Options,
     sampler: &Arc<FakeSampler>,
 ) -> Run {
-    let (obs, extra, worker, options, sampler) =
-        (obs.to_vec(), extra.clone(), worker.clone(), options.clone(), Arc::clone(sampler));
+    run_bounded_in(store, obs, phase, extra, worker, options, &Pool::none(), sampler)
+}
+
+/// [`run_bounded_with`] with the tokens of `tokens`.
+#[allow(clippy::too_many_arguments)]
+fn run_bounded_in(
+    store: Store,
+    obs: &[Observer],
+    phase: Phase,
+    extra: &JobExtra,
+    worker: &WorkerCommand,
+    options: &Options,
+    tokens: &Pool,
+    sampler: &Arc<FakeSampler>,
+) -> Run {
+    let (obs, extra, worker, options) =
+        (obs.to_vec(), extra.clone(), worker.clone(), options.clone());
+    let (tokens, sampler) = (tokens.clone(), Arc::clone(sampler));
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let result = pool::run_with(
-            &store,
-            &PLAN,
-            &obs,
-            phase,
-            1,
-            &extra,
-            &worker,
-            &options,
-            &Pool::none(),
-            &*sampler,
+            &store, &PLAN, &obs, phase, 1, &extra, &worker, &options, &tokens, &*sampler,
         );
         let _ = tx.send(Run { store, result });
     });
@@ -1040,6 +1054,75 @@ fn s5_2_worker_jobs_above_one() {
     assert_eq!(shard_of(&r.store, &obs[1]).outcome.message, "once");
 }
 
+/// The shard of observer 1 asks for another run.
+fn first_asks(shard: &Shard) -> Option<String> {
+    let of_it = |f: &FileRef| f.path == b"/d1/m.c";
+    shard.inputs.iter().flatten().any(of_it).then(|| "odd".to_owned())
+}
+
+/// `spec/landed/migrate/WP-1119.md` §1: the worker whose shard asks for another run gets no
+/// other job, though it could serve more and other jobs are pending.
+///
+/// The memory budget makes the order. Observer 0 runs until observer 3 has started, and has
+/// been sampled at 30 MiB before observer 1 answers. So the second run of observer 1 (50 MiB)
+/// has no room, and observers 2 and 3 (1 MiB) start before it, when its worker has no job.
+#[test]
+fn wp1119_a_worker_whose_shard_asks_gets_no_other_job() {
+    let dir = scratch("asks");
+    let file = |name: &str| dir.join(name).display().to_string();
+    let note = |name: &str| format!("note:{}", file(name));
+    let mut obs = vec![
+        observer(0, &[&note("holds"), &file("third")]),
+        observer(1, &[&note("odd"), &file("sampled")]),
+        observer(2, &[&note("second")]),
+        observer(3, &[&note("third")]),
+    ];
+    for (o, mib) in obs.iter_mut().zip([0, 49, 0, 0]) {
+        o.main.size = mib * MIB;
+    }
+    let mut opts = options(2, Config { estimate_per_byte: 1, ..config(64 * MIB, None) });
+    opts.worker_jobs = 16;
+    opts.again = Some(Again { asks: first_asks, most: 1 });
+    let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
+        gates: vec![dir.join("one"), dir.join("sampled")],
+        rss: Some(30 * MIB),
+        want_worker_exec: true,
+    });
+    let r = run_bounded(open(&dir), &obs, &fake_worker(16), &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_order(&s, &obs);
+    assert_eq!(s.statuses, [4, 0, 0, 0]);
+    let again: Vec<_> = s.again.iter().map(|a| (a.observer, a.times, a.still)).collect();
+    assert_eq!(again, [(obs[1].id, 1, true)]);
+
+    let by = |name: &str| -> Vec<u32> {
+        let text = fs::read_to_string(dir.join(name)).unwrap();
+        text.lines().map(|pid| pid.parse().unwrap()).collect()
+    };
+    let odd = by("odd");
+    assert_eq!(odd.len(), 2, "{odd:?}");
+    assert_ne!(odd[0], odd[1]);
+    for name in ["holds", "second", "third"] {
+        let one = by(name);
+        assert_eq!(one.len(), 1, "{name}: {one:?}");
+        assert!(!odd.contains(&one[0]), "{name} is judged by {one:?}, which {odd:?} has asked");
+    }
+}
+
+/// Observers 2 and 3 started between the two runs of observer 1: without that the test above
+/// says nothing.
+fn check_order(s: &Summary, obs: &[Observer]) {
+    let started = |i: usize| -> Vec<u64> {
+        records_of(&s.run, &obs[i]).iter().map(|j| j.queued_ns).collect()
+    };
+    let odd = started(1);
+    assert_eq!(odd.len(), 2, "{:?}", s.run.jobs);
+    for i in [2, 3] {
+        let one = started(i);
+        assert!(one.len() == 1 && odd[0] < one[0] && one[0] < odd[1], "{:?}", s.run.jobs);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // §6 through the pool
 
@@ -1241,6 +1324,117 @@ fn verify_estimates(store: Store, obs: &[Observer]) -> Vec<u64> {
     obs.iter().map(|o| records_of(&run, o)[0].estimate).collect()
 }
 
+/// [`observers`], where a behaviour can have arguments, after spaces.
+fn observers_with_arguments(behaviours: &[&str]) -> Vec<Observer> {
+    let of = |(i, b): (usize, &&str)| observer(i, &b.split(' ').collect::<Vec<_>>());
+    behaviours.iter().enumerate().map(of).collect()
+}
+
+/// A verify of `behaviours` under `budget`, each after a map that needed 40 MiB. A
+/// worker has the size that it really has, and at least 60 MiB.
+fn verify_after_maps(tag: &str, behaviours: &[&str], jobs: usize, budget: u64) -> Run {
+    let dir = scratch(tag);
+    let obs = observers_with_arguments(behaviours);
+    let store = open(&dir);
+    let maps: Vec<_> = obs.iter().map(|o| (o, 40 * MIB)).collect();
+    publish_peaks(&store, PLAN, Phase::Map, 1, &maps);
+    let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
+    let extra = JobExtra { post: Some(post), ..JobExtra::default() };
+    let sampler = FakeSampler::new(Mode::AtLeast(60 * MIB));
+    let opts = options(jobs, config(budget, None));
+    let worker = fake_worker(1);
+    let pool = Pool::none().with_jobs(jobs);
+    run_bounded_in(store, &obs, Phase::Verify, &extra, &worker, &opts, &pool, &sampler)
+}
+
+/// What a map's peak of 40 MiB gives a verify by rule 2, and with the ratio of 60 MiB.
+const BY_RULE_2: u64 = 130 * MIB;
+const LEARNED: u64 = 75 * MIB;
+
+/// §6 "Estimate": once 32 jobs of a verify completed, those that have not started are
+/// estimated with their largest ratio, and more of them run at once.
+#[test]
+fn s6_verify_learns_from_its_own_jobs() {
+    let behaviours = [&["sleep:40"; 35][..], &["sleep:1500"; 5]].concat();
+    let r = verify_after_maps("verify-learns", &behaviours, 8, 4 * BY_RULE_2);
+    let s = r.result.unwrap();
+    assert_eq!((s.statuses, s.ends[End::Completed as usize]), ([40, 0, 0, 0], 40));
+    let jobs = observers(&behaviours);
+    let estimates: Vec<_> = jobs.iter().map(|o| records_of(&s.run, o)[0].estimate).collect();
+    assert_eq!(estimates[..32], [BY_RULE_2; 32], "nothing is known yet");
+    // At most three others ran when the 32nd completed.
+    assert_eq!(estimates[35..], [LEARNED; 5]);
+    assert!(s.run.run.workers_max >= 5, "four have room by rule 2: {}", s.run.run.workers_max);
+}
+
+/// §6 "Estimate": fewer than 32 jobs teach nothing.
+#[test]
+fn s6_verify_of_32_jobs_keeps_rule_2() {
+    let r = verify_after_maps("verify-short", &["sleep:20"; 32], 1, 4 * BY_RULE_2);
+    let run = r.result.unwrap().run;
+    assert_eq!(run.jobs.iter().filter(|j| j.estimate == BY_RULE_2).count(), 32);
+}
+
+/// §6 "Estimate": a job that was killed is none of the 32, although its size is known.
+#[test]
+fn s6_verify_does_not_learn_from_a_killed_job() {
+    let behaviours = [&["sleep:20"; 31][..], &["alloc:88 5000", "ok"]].concat();
+    let r = verify_after_maps("verify-killed", &behaviours, 1, 80 * MIB);
+    let run = r.result.unwrap().run;
+    assert_eq!((run.jobs[31].end, run.jobs[31].shard.is_some()), (End::KilledMemory, true));
+    // Less than the 104 MiB of the constant: a ratio from it would lower the estimate.
+    assert!((80 * MIB..100 * MIB).contains(&run.jobs[31].peak_rss));
+    assert_eq!(run.jobs[32].estimate, BY_RULE_2);
+}
+
+/// §6 "Estimate": a later job that needs three times its map's peak raises the
+/// estimates of those after it, up to the constant.
+#[test]
+fn s6_verify_learns_from_a_late_job() {
+    let behaviours = [&["sleep:40"; 32][..], &["ok", "alloc:120", "ok", "ok"]].concat();
+    let r = verify_after_maps("verify-late", &behaviours, 1, 4 * BY_RULE_2);
+    let run = r.result.unwrap().run;
+    let estimates: Vec<_> = run.jobs.iter().map(|j| j.estimate).collect();
+    assert_eq!(estimates[32..], [LEARNED, LEARNED, BY_RULE_2, BY_RULE_2]);
+}
+
+/// §6 "Estimate": a job that rule 1 estimated keeps its estimate while the verify learns.
+#[test]
+fn s6_verify_learning_leaves_rule_1() {
+    let dir = scratch("verify-rule-1");
+    let obs = observers_with_arguments(&["sleep:40"; 36]);
+    let store = open(&dir);
+    let maps: Vec<_> = obs.iter().map(|o| (o, 40 * MIB)).collect();
+    publish_peaks(&store, PLAN, Phase::Map, 1, &maps);
+    publish_peaks(&store, PLAN, Phase::Verify, 1, &[(&obs[35], 200 * MIB)]);
+    let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
+    let extra = JobExtra { post: Some(post), ..JobExtra::default() };
+    let sampler = FakeSampler::new(Mode::AtLeast(60 * MIB));
+    let opts = options(1, config(4 * BY_RULE_2, None));
+    let pool = Pool::none().with_jobs(1);
+    let r =
+        run_bounded_in(store, &obs, Phase::Verify, &extra, &fake_worker(1), &opts, &pool, &sampler);
+    let run = r.result.unwrap().run;
+    assert_eq!((run.jobs[34].estimate, run.jobs[35].estimate), (LEARNED, 250 * MIB));
+}
+
+/// §6 "Estimate", "Pressure": a job that needs more than what the others taught is
+/// killed for pressure and runs again. That is no failure.
+#[test]
+fn s6_verify_that_learned_too_little_requeues() {
+    let behaviours = [&["sleep:40"; 33][..], &["sleep:2000", "alloc:120 1000"]].concat();
+    // Room for two with the learned estimate, and not for 60 MiB and 120 MiB.
+    let r = verify_after_maps("verify-overrun", &behaviours, 2, 170 * MIB);
+    let s = r.result.unwrap();
+    assert_eq!(s.statuses, [35, 0, 0, 0]);
+    let late = records_of(&s.run, &observers_with_arguments(&behaviours)[34]);
+    let ends: Vec<_> = late.iter().map(|j| (j.attempt, j.end)).collect();
+    assert_eq!(ends, [(1, End::KilledMemory), (1, End::Completed)]);
+    assert_eq!(late[0].estimate, LEARNED);
+    assert!(late[1].estimate > 220 * MIB, "2 × its last sample: {}", late[1].estimate);
+    assert_eq!(s.ends[End::KilledMemory as usize], 1);
+}
+
 /// The estimate of each of `obs` in a map phase over the records in `store`.
 fn map_estimates(store: Store, obs: &[Observer]) -> Vec<u64> {
     let sampler = FakeSampler::new(Mode::Real);
@@ -1259,7 +1453,7 @@ fn s6_estimate_of_a_verify_from_the_map() {
     let store = open(&dir);
     publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[0], 900 * MIB), (&obs[1], 900 * MIB)]);
     publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[0], 100 * MIB), (&obs[1], 40 * MIB)]);
-    assert_eq!(verify_estimates(store, &obs), [350 * MIB, 140 * MIB]);
+    assert_eq!(verify_estimates(store, &obs), [325 * MIB, 130 * MIB]);
 }
 
 /// §6 "Estimate" rule 1 before rule 2: a peak of the phase itself wins, also when
@@ -1285,7 +1479,7 @@ fn s6_estimate_falls_back_unit_by_unit() {
     publish_peaks(&store, PLAN, Phase::Verify, 1, &[(&obs[0], 80 * MIB), (&obs[1], 0)]);
     let map = [(&obs[0], 40 * MIB), (&obs[1], 40 * MIB), (&obs[2], 40 * MIB)];
     publish_peaks(&store, PLAN, Phase::Map, 2, &map);
-    assert_eq!(verify_estimates(store, &obs), [100 * MIB, 140 * MIB, 140 * MIB, MIB]);
+    assert_eq!(verify_estimates(store, &obs), [100 * MIB, 130 * MIB, 130 * MIB, MIB]);
 }
 
 /// §6 "Estimate" rule 1: a map takes map records only. A unit that the newest one
@@ -1341,7 +1535,7 @@ fn s6_estimate_from_the_newest_record_that_has_the_unit() {
     let own = records("newest-verify", Phase::Verify);
     assert_eq!(verify_estimates(own, &obs), [25 * MIB, 50 * MIB, 50 * MIB, MIB]);
     let other = records("newest-verify-from-map", Phase::Map);
-    assert_eq!(verify_estimates(other, &obs), [70 * MIB, 140 * MIB, 140 * MIB, MIB]);
+    assert_eq!(verify_estimates(other, &obs), [65 * MIB, 130 * MIB, 130 * MIB, MIB]);
 }
 
 /// §6.1 "Estimate": the newest 8 records of a phase are read, and no older one.

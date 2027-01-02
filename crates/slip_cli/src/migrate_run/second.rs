@@ -45,7 +45,7 @@ use decides::Decides;
 pub(super) use digests::Kind as DigestKind;
 pub(super) use digests::{Digested, TextClass, TextRows, Use, row_json as digest_row_json};
 use digests::{Digests, Records, Table};
-pub(super) use over::{Over, Overruled, Refusing};
+pub(super) use over::{Bar, Over, Overruled, Refusing};
 
 /// The count of [`Said::reading_only`] in the summary.
 const READING_ONLY: &str = "front_end_reading_only";

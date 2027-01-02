@@ -5,7 +5,7 @@ whole result. It then does one of two things. It publishes a patch in which ever
 or it publishes nothing and writes a list of causes. You resolve the causes with steps that Slip carries out or
 checks, and run again.
 
-Status: v0.18, 2027-01-01. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
+Status: v0.19, 2027-01-01. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
 of Step 1 was run as written on an open-source component that moves into a populated namespace (GCC 13,
 `-std=gnu++23`, `-DNDEBUG`). With 104 translation units it published with **no `stay` line**, after 4 renames
 by `slip rename`; with 168 it published with no `stay` line after the same renames and **one edit of the
@@ -162,6 +162,37 @@ A new run with the same `OUT` begins both files anew: copy them as above. A run 
 store (a bad line of the steps file, for example, or a store that another run holds) writes neither, and the
 files that are there are then of an earlier run. Only `migrate run` writes them. `slip rename` says the same
 lines for its own steps and writes no file.
+
+### What each step is
+
+A run is a row of steps, and every second of it is in one of them. In the order of a run:
+
+| Step | What it does | Where the work is |
+|---|---|---|
+| `steps file` | reads your decisions and checks each line | top process |
+| `store` | opens the store for this run alone | top process |
+| `database` | reads the compilation database | top process |
+| `compilers` | finds out which compiler each command of the database runs, and asks each one about itself | the compilers |
+| `survey` | parses every unit once and records what it declares and what it names | workers |
+| `survey, placements: …`, `survey, with placements` | with `--placement-assumptions`, as in the command above: works out where moved declarations are placed, and parses again with that known | workers |
+| `fold <n>` | **one decision, made from all the facts at once:** what moves, what stays by a rule or by your `stay` lines, and what is tied to what | top process |
+| `plan <n>` | writes, for each unit, the edits that the decision needs | workers |
+| `reduce <n>` | brings the units' edits of one file together into one set | top process |
+| `plain map` | **the "before" picture:** the resolved program of the unchanged source, once in a run | workers |
+| `image <n>` | writes the edited files into the image | top process |
+| `judgment <n>` | parses every reader in the image and compares its resolved program with the "before" picture | workers |
+| `list <n>` | makes the items from what the judgment refused | top process |
+| `publication` | writes the patch, if every reader is accepted | top process |
+
+A step with `, read` behind its name is the top process taking in what the workers of the step returned.
+
+**What the numbers tell.** `judgment 2` after `judgment 1` is the search: other spellings for the places
+that were refused, judged again. **A new `fold` is more than that: the decision itself had to change**,
+because a judgment or a plan showed that something cannot move, or cannot stay, as decided; `plan`,
+`reduce` and `image` with the same number follow it. The `plain map` is not made again. A run that ends
+with `list <n>` and no `publication` ended with its list; one that ends with `publication` published.
+On a large run `survey`, `plan 1`, `plain map` and each `judgment` are the long steps, and the first
+`judgment` is the one that needs the most memory.
 
 ## Step 2: read the list
 

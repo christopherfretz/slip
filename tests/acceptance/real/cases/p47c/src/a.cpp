@@ -1,0 +1,24 @@
+#include "tables.h"
+#include <map>
+
+namespace legacy { namespace proj { namespace db {
+
+namespace {
+std::map<int, int (*)()> registry;
+struct Entry { Entry(int code, int (*f)()) { registry[code] = f; } };
+}
+
+#define MAP_ROW(T, CODE)                         \
+namespace                                        \
+{                                                \
+    Entry entry_##T(CODE, &tables::Pick<tables::T##Row>::get); \
+}
+
+#include "mapping.h"
+
+#undef MAP_ROW
+
+int lookup(int code) { return registry[code](); }
+
+} } }
+int main() { return legacy::proj::db::lookup(2) - 2; }

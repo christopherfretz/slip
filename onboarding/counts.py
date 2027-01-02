@@ -90,7 +90,7 @@ STOPS = words("""
     base_verified budget budget_exhausted conflicts continue fold_error gate_rejected
     incomplete_verification judgments_disagreed map_incomplete max_pins max_rounds no_rounds
     nothing_to_propose pass_abandoned pin_none published reader_not_accepted reader_retry_disagreed
-    readers_worse
+    readers_worse macro_locals_split
     refusal_free regression_without_difference rejected residue rounds_without_judgment
     rq_unemitted stuck unattributed_ownership unattributed_ownership_and_spelling
     unattributed_spelling unattributed_split unresolved_ownership unresolved_refutation
@@ -100,6 +100,7 @@ RULES = words("- S1 S2 S3 S4 S5 S6 S7 S8 S1g PhysicalFriend stop hold")
 ARMS = words("""
     abandoned adl base block_scope declared_only dependency dependent_to_primary
     explicit_instantiation fold friend_first frozen guide h_dep h_ent h_imp h_named h_op
+    macro_local macro_local_user
     h_reach h_ro member opening ordinary_lookup other outside_only physical_friend pin
     policy primary_specialization primary_to_dependent rebuilt_opening rung_zero shared_text
     shared_write stay_not_honoured tie unexplained unit_text unnamed_positional unrecorded
@@ -320,6 +321,7 @@ LIST_KINDS = words("""
     compiled/not_compared digest_different digest_unknown digest_disagrees
     cross_check_failed cross_check_unanswered name_text opening_not_written unit_unknown
     lookup_unknown ordinary_lookup_unknown extract_refused stay_spreads place_read_two_ways
+    macro_locals_split
     unit_not_parsed parse_expected_namespace_name sema_standalone_tag_qualifier
     sema_template_implicit_instantiate_undefined parse_expected_unqualified_id
     Changed Removed Added Indeterminate DerivedChanged DerivedIndeterminate DerivedOnlyPre

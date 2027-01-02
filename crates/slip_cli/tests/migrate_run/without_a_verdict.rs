@@ -16,13 +16,15 @@ const FAIL_R2: &str = "SLIP_HARNESS_FAIL_R2";
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 /// The shape of `wp584_steps_reach_the_spelling_every_reader_accepts`: `acme::` is ambiguous
 /// at the call, so its reader accepts the second spelling.
-const AMBIGUOUS: &str = "namespace legacy { int k(){return 7;} }\n\
+pub(super) const AMBIGUOUS: &str = "namespace legacy { int k(){return 7;} }\n\
     namespace other { namespace acme { int k(); } }\n\
     using namespace other;\n";
-const CALL: &str = "int g(){return legacy::k();}\n";
-const MAIN: &str = "int b(); int c();\nint main(){return g()+b()+c();}\n";
-const B: &str = "namespace legacy { int one(){return 1;} }\nint b(){return legacy::one();}\n";
-const C: &str = "namespace legacy { int two(){return 2;} }\nint c(){return legacy::two();}\n";
+pub(super) const CALL: &str = "int g(){return legacy::k();}\n";
+pub(super) const MAIN: &str = "int b(); int c();\nint main(){return g()+b()+c();}\n";
+pub(super) const B: &str =
+    "namespace legacy { int one(){return 1;} }\nint b(){return legacy::one();}\n";
+pub(super) const C: &str =
+    "namespace legacy { int two(){return 2;} }\nint c(){return legacy::two();}\n";
 /// The one unit of a program in which every reader is lost.
 const ALONE: &str = "int main(){return g();}\n";
 const UNITS: &[&str] = &["m.cpp", "b.cpp", "c.cpp"];
@@ -40,18 +42,18 @@ pub(super) fn given(command: &mut Command) {
 }
 
 /// `of`, with R2 failing for the unit `named`.
-fn failing<T>(named: Option<&'static str>, of: impl FnOnce() -> T) -> T {
+pub(super) fn failing<T>(named: Option<&'static str>, of: impl FnOnce() -> T) -> T {
     NAMED.set(named);
     let out = of();
     NAMED.set(None);
     out
 }
 
-struct Ran {
-    root: case_scratch::Scratch,
-    code: i32,
-    said: String,
-    summary: Value,
+pub(super) struct Ran {
+    pub root: case_scratch::Scratch,
+    pub code: i32,
+    pub said: String,
+    pub summary: Value,
 }
 
 fn run(
@@ -69,7 +71,7 @@ fn run(
 }
 
 impl Ran {
-    fn control(&self) -> &Value {
+    pub fn control(&self) -> &Value {
         control(&self.summary)
     }
 
@@ -83,13 +85,13 @@ impl Ran {
         units.map(|unit| get_str(unit, "state").unwrap()).collect()
     }
 
-    fn list(&self) -> Value {
+    pub fn list(&self) -> Value {
         let text = fs::read(self.root.join("rounds/conflicts.json"));
         json::parse(&text.unwrap_or_else(|_| panic!("no list: {}", self.said))).unwrap()
     }
 
     /// Nothing is written, and the list has the item of `c.cpp` and no other.
-    fn waits_for_c(&self) {
+    pub fn waits_for_c(&self) {
         let stop = get_str(&self.summary, "stop_reason");
         assert_eq!((self.code, stop), (1, Some("conflicts")), "{}", self.said);
         for file in ["final.patch", "vfs.json", "declared"] {
@@ -127,7 +129,7 @@ impl Ran {
     }
 
     /// The image is published, and its program returns what that of the sources does.
-    fn published(&self, standard: &str) {
+    pub fn published(&self, standard: &str) {
         let stop = get_str(&self.summary, "stop_reason");
         assert_eq!((self.code, stop), (0, Some("refusal_free")), "{}", self.said);
         assert_eq!(get_field(&self.summary, "why_stopped"), None);

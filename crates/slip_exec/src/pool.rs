@@ -52,6 +52,9 @@ use crate::worker::{
 };
 use crate::{progress, signals};
 
+mod verify_ratio;
+use verify_ratio::{Ratio, VerifyRatio};
+
 /// `--observer-timeout` by default (§5.4).
 pub const DEFAULT_OBSERVER_TIMEOUT: Duration = Duration::from_hours(1);
 
@@ -106,7 +109,27 @@ pub struct Options {
     /// Optional coordinator executable identity hint sent once to each new
     /// worker before its first job (WP-482, §5.2).
     pub image_identity: Option<ImageIdentity>,
+    /// Which shards are no answer, so that the job runs again (WP-1119).
+    pub again: Option<Again>,
 }
+
+/// A job whose shard `asks` for it runs again, each time in a process that has run no
+/// job, at most `most` times more. Nothing of such a shard is kept. The last one is the
+/// job's, whatever it says (`spec/landed/migrate/WP-1119.md`).
+#[derive(Debug, Clone, Copy)]
+pub struct Again {
+    /// What was not the same, for the log.
+    pub asks: fn(&Shard) -> Option<String>,
+    pub most: u64,
+}
+
+impl PartialEq for Again {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.asks, other.asks) && self.most == other.most
+    }
+}
+
+impl Eq for Again {}
 
 impl Options {
     /// `jobs` and `admission` with every other parameter at its default.
@@ -120,6 +143,7 @@ impl Options {
             tool_slip: String::new(),
             tool_kiln: String::new(),
             image_identity: None,
+            again: None,
         }
     }
 }
@@ -137,6 +161,18 @@ pub struct Summary {
     /// The final shard of each observer given to [`run`], in that order
     /// (plan order).
     pub outcomes: Vec<ObserverOutcome>,
+    /// The observers that ran again ([`Options::again`]), in that order.
+    pub again: Vec<RanAgain>,
+}
+
+/// An observer whose job ran again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RanAgain {
+    pub observer: Digest,
+    /// How often, after its first run.
+    pub times: u64,
+    /// Its last shard asks for it too.
+    pub still: bool,
 }
 
 /// What one observer's final shard says (WP-018).
@@ -380,6 +416,8 @@ enum Finish {
         cpu_ns: u64,
         peak_rss: u64,
         verify: Option<VerifyWork>,
+        /// Why its job is to run again, and the process that says so.
+        asks: Option<(String, u32)>,
     },
     /// The worker answered `Failed`.
     Failed(String),
@@ -394,6 +432,10 @@ struct JobState {
     /// The final shard's status and the first line of its message, once
     /// there is one.
     status: Option<(Status, String)>,
+    /// How often it ran again ([`Options::again`]).
+    again: u64,
+    /// The process of the last shard that asked for it.
+    asked_by: Option<u32>,
 }
 
 struct Coordinator<'a> {
@@ -414,6 +456,8 @@ struct Coordinator<'a> {
     tx: Sender<Event>,
     active: Arc<Active>,
     admission: Admission,
+    /// What the jobs of this phase need for their map's peak, if it is a verify.
+    verify_ratio: VerifyRatio,
     state: Vec<JobState>,
     workers: Vec<Worker>,
     next_serial: u64,
@@ -520,7 +564,8 @@ pub fn run_with(
     let started_unix_ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
-    let previous = previous_peaks(store, plan_id, observers, phase)?;
+    let Previous { peaks, of_map } = previous_peaks(store, plan_id, observers, phase)?;
+    let map_peaks = observers.iter().map(|o| of_map.get(&o.id).copied()).collect();
     let (tx, rx) = mpsc::channel();
     let active = ActiveGuard::register(tx.clone(), crate::store::tmp_dir_of(store));
     let mut c = Coordinator {
@@ -539,7 +584,8 @@ pub fn run_with(
         worker_jobs: options.worker_jobs.max(1),
         tx,
         active: Arc::clone(&active.0),
-        admission: Admission::new(options.admission, &previous, observers),
+        admission: Admission::new(options.admission, &peaks, observers),
+        verify_ratio: VerifyRatio::new(map_peaks, VERIFY_FROM_MAP),
         state: vec![JobState { attempt: 1, ..JobState::default() }; observers.len()],
         workers: Vec::new(),
         next_serial: 0,
@@ -566,11 +612,19 @@ pub fn run_with(
 /// What a map's peak is multiplied by for a verify before
 /// [`admission::estimate`] adds its quarter, as a fraction: together the factor
 /// `F` of `spec/exec.md` §6 "Estimate", which has the measurement.
-const VERIFY_FROM_MAP: (u64, u64) = (14, 5);
+const VERIFY_FROM_MAP: Ratio = Ratio { times: 13, over: 5 };
 
 /// How many run records of a phase are read for the peaks, the newest first
 /// (`spec/exec.md` §6.1 "Estimate").
 const PEAK_RECORDS: usize = 8;
+
+/// What the run records say of a phase's observers before it starts.
+struct Previous {
+    /// The peak resident size to expect of each.
+    peaks: HashMap<Digest, u64>,
+    /// The peak in the map of each one that `peaks` has from there.
+    of_map: HashMap<Digest, u64>,
+}
 
 /// The peak resident size to expect of each of `observers` in `phase` (§6
 /// "Estimate"): its newest peak in the plan's records of `phase`; for a verify,
@@ -581,15 +635,15 @@ fn previous_peaks(
     plan: &Digest,
     observers: &[Observer],
     phase: Phase,
-) -> Result<HashMap<Digest, u64>, PoolError> {
+) -> Result<Previous, PoolError> {
     let mut lacking: HashSet<Digest> = observers.iter().map(|o| o.id).collect();
-    let mut out = recorded_peaks(store, plan, phase, &mut lacking)?;
+    let mut peaks = recorded_peaks(store, plan, phase, &mut lacking)?;
+    let mut of_map = HashMap::new();
     if phase == Phase::Verify {
-        let (times, over) = VERIFY_FROM_MAP;
-        let map = recorded_peaks(store, plan, Phase::Map, &mut lacking)?;
-        out.extend(map.into_iter().map(|(o, peak)| (o, peak.saturating_mul(times) / over)));
+        of_map = recorded_peaks(store, plan, Phase::Map, &mut lacking)?;
+        peaks.extend(of_map.iter().map(|(o, &peak)| (*o, VERIFY_FROM_MAP.of(peak))));
     }
-    Ok(out)
+    Ok(Previous { peaks, of_map })
 }
 
 /// The run records of `phase` that the peaks are read from: the newest
@@ -791,7 +845,13 @@ impl Coordinator<'_> {
         };
         self.running += 1;
         self.workers_max = self.workers_max.max(self.running as u64);
-        let idle = self.workers.iter().position(Worker::idle);
+        let mut idle = self.workers.iter().position(Worker::idle);
+        if self.state[key].again > 0
+            && let Some(i) = idle.take()
+        {
+            // A new process, in the place of one that has run a job.
+            self.workers[i].input = None;
+        }
         let index = match idle {
             Some(i) => i,
             None => match self.spawn() {
@@ -819,6 +879,12 @@ impl Coordinator<'_> {
         };
         let w = &mut self.workers[index];
         attempt.first = w.served == 0;
+        if let (Some(before), now) = (self.state[key].asked_by, w.child.id()) {
+            let main = String::from_utf8_lossy(&observer.main.path);
+            self.progress.note(|| {
+                format!("{main} is judged in the new process {now}, after the process {before}")
+            });
+        }
         *w.log.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
         w.served += 1;
         if let Some(input) = &w.input {
@@ -980,12 +1046,18 @@ impl Coordinator<'_> {
                     return Ok(());
                 }
                 match self.check_shard(key, &shard) {
-                    Ok((status, message)) => {
+                    Ok((status, message, asks)) => {
+                        let w = &mut self.workers[i];
+                        let asks = asks.map(|why| (why, w.child.id()));
+                        if asks.is_some() {
+                            // Not reused: what it holds can be the reason.
+                            w.spent = true;
+                            w.input = None;
+                        }
                         let a = self.take_job(i);
-                        self.finish(
-                            a,
-                            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify },
-                        )?;
+                        let done =
+                            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify, asks };
+                        self.finish(a, done)?;
                     }
                     Err(why) => self.violation(i, &why),
                 }
@@ -1022,7 +1094,12 @@ impl Coordinator<'_> {
 
     /// The shard named by a `Done` is in the store, is a valid `SHRD` with
     /// that content id, for the job's observer, phase and round (§5.2).
-    fn check_shard(&self, key: JobKey, id: &Digest) -> Result<(Status, String), String> {
+    /// The last of the answer is why the job is to run again.
+    fn check_shard(
+        &self,
+        key: JobKey,
+        id: &Digest,
+    ) -> Result<(Status, String, Option<String>), String> {
         let observer = &self.observers[key].id;
         let bytes = match self.store.read_shard(&self.plan, self.phase, self.round, observer) {
             Ok(Some(b)) => b,
@@ -1033,7 +1110,8 @@ impl Coordinator<'_> {
         if shard.observer != *observer || shard.phase != self.phase || shard.round != self.round {
             return Err(format!("shard {id} is not for this observer, phase and round"));
         }
-        Ok((shard.outcome.status, first_line(&shard.outcome.message)))
+        let asks = self.options.again.and_then(|again| (again.asks)(&shard));
+        Ok((shard.outcome.status, first_line(&shard.outcome.message), asks))
     }
 
     /// A protocol violation (§5.2): treated as a crash of its job, if it
@@ -1189,15 +1267,14 @@ impl Coordinator<'_> {
         };
         // (requeue for a crash retry, message of a final failed shard)
         let (retry, failure) = match how {
-            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify } => {
+            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify, asks } => {
                 record.end = End::Completed;
                 record.shard = Some(shard);
                 record.verify = verify;
                 record.cpu_ns = cpu_ns;
                 record.peak_rss = a.peak.max(peak_rss);
-                self.state[key].status = Some((status, message));
                 self.store.remove_log(&self.plan, self.phase, self.round, &observer, a.number)?;
-                (false, None)
+                (self.ask_again(key, asks, (status, message)), None)
             }
             Finish::Failed(message) => {
                 let message = if message.is_empty() {
@@ -1248,10 +1325,53 @@ impl Coordinator<'_> {
                 record.peak_rss >> 20
             )
         });
+        let completed = record.end == End::Completed;
+        let peak = record.peak_rss;
         self.records.push(record);
         self.admission.finished(key, retry);
+        if completed {
+            self.learn(key, peak);
+        }
         drop(a.token);
         Ok(())
+    }
+
+    /// Whether job `key` runs again because its shard `asks` for it. If not, `said` is
+    /// what the job says.
+    fn ask_again(
+        &mut self,
+        key: JobKey,
+        asks: Option<(String, u32)>,
+        said: (Status, String),
+    ) -> bool {
+        let most = self.options.again.map_or(0, |again| again.most);
+        let state = &mut self.state[key];
+        state.asked_by = asks.as_ref().map(|(_, process)| *process);
+        let Some((why, _)) = asks.filter(|_| state.again < most) else {
+            state.status = Some(said);
+            return false;
+        };
+        state.again += 1;
+        state.attempt += 1;
+        let (k, main) = (state.again, String::from_utf8_lossy(&self.observers[key].main.path));
+        self.progress.note(|| {
+            format!(
+                "reader judged again: {main}, its pre-image digests were not the map's \
+                 ({why}; attempt {k})"
+            )
+        });
+        true
+    }
+
+    /// `key` completed with `peak`: where that changes what this verify has learned, the
+    /// jobs that have not started are estimated again (§6 "Estimate").
+    fn learn(&mut self, key: JobKey, peak: u64) {
+        if self.verify_ratio.completed(key, peak) {
+            self.admission.estimate_again(|job| self.verify_ratio.expected(job));
+            if let Some(line) = self.verify_ratio.line() {
+                self.progress.note(|| line);
+            }
+        }
     }
 
     /// A crashed attempt: retried once, then failed. Returns
@@ -1373,11 +1493,18 @@ impl Coordinator<'_> {
                 None => unreachable!("pool: a finished run left an observer without a shard"),
             }
         }
+        let again = self.state.iter().zip(self.observers).filter(|(s, _)| s.again > 0);
+        let again = again.map(|(s, o)| RanAgain {
+            observer: o.id,
+            times: s.again,
+            still: s.asked_by.is_some(),
+        });
+        let again = again.collect();
         let mut ends = [0u64; 5];
         for j in &run.jobs {
             ends[j.end as usize] += 1;
         }
-        Ok(Summary { run, run_path, statuses, ends, outcomes })
+        Ok(Summary { run, run_path, statuses, ends, outcomes, again })
     }
 
     /// The run did not finish (cancelled or an error): kills the workers,
