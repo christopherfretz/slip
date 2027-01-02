@@ -46,6 +46,31 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.23, 2027-01-02.** Update as above (the front end's revision is that of v0.22), rebuild, and use a new
+output directory with a new `--store`. **No option is new, removed or renamed, and no default changed.**
+
+What differs:
+
+- **The known defect of v0.22 is cured.** Two of your own files that no translation unit reads together,
+  one declaring `old::k` and the other a different `new::k`: the run now ends with a list, and the list has
+  one item `collision/declaration` (reason `ownership_merge`) for the name that moves. Its `message` names
+  the file of the other declaration, and its steps are `rename` and `stay`, as for a declaration in a file
+  that is not owned. Nothing is published. The defect was in every earlier version that judges with
+  `--outcome-digest only`. **If owned files of yours already declare names in the new root, run a result
+  that an earlier version published again with this one before you rely on it.**
+- **What it refuses more than it has to.** The rule goes by the name. Right code that is refused when both
+  files are owned and no unit reads both: the same alias in both roots (`using T = int;`), a concept of one
+  name and text, a class that is only forward-declared in both, and enumerators of one name in unnamed
+  enumerations. Each is one item with `rename` and `stay`. None is in our own trees, so we do not know how
+  many real code has: when you send back a list, say how many items have the reason `ownership_merge`
+  and what kinds of entity they name.
+- **One clash can show as two items.** Where some unit reads both names, one of them only as a
+  declaration, the list has the item of that unit (reason `digest_unknown`) and the item of the image
+  (`ownership_merge`) for the same two declarations. One `rename` or `stay` resolves both. The next
+  version lists one.
+
+Still without an end in the front end of this version: the records of v0.22's first point.
+
 **v0.22, 2027-01-02.** Update as above (**the front end's revision changed**: do not skip the
 `git submodule update` line), rebuild, and use a new output directory with a new `--store` (a store of an
 older version is not read as equal). **No option is new, removed or renamed, and no default changed.**
@@ -61,7 +86,7 @@ What differs:
 - **Items of open places name every reader.** `readers.all_readers` is in these items too (v0.21 had it
   in every other item).
 
-**A known defect of this version and of earlier ones (which is the first is being found out), with
+**A known defect of this version and of earlier ones, cured in v0.23 (above), with
 `--outcome-digest only`: a clash
 between two of your own files that no translation unit reads together is not seen.** If one owned file
 declares `old::k` and another owned file declares a different `new::k` (a function, a variable, a class),
@@ -71,7 +96,7 @@ that is *not* owned, the run refuses as it should (`collision/declaration`, `own
 definitions that the linker cannot merge (a plain variable, a function that is not inline) fail the link,
 so you see them; two inline functions, inline variables or class members are merged silently. **No step of
 this version finds the silent case**: the symbol after-check compares your objects with the libraries, not
-with each other. The next version refuses such an image by itself. If owned files of yours already declare
+with each other. v0.23 refuses such an image by itself. If owned files of yours already declare
 names in the new root, run a published result again with that version before you rely on it.
 
 **v0.21, 2027-01-02.** Update as above (the front end's revision is that of v0.20), rebuild, and use a new
