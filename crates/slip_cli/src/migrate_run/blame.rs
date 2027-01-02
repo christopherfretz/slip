@@ -362,6 +362,10 @@ impl Target {
         }
     }
 
+    fn unit(&self) -> Option<Digest> {
+        if let Self::Unit(key) = self { Some(*key) } else { None }
+    }
+
     fn name(&self) -> &'static str {
         match self {
             Self::Edited(_) => "edited",
@@ -639,9 +643,8 @@ impl<'a> Index<'a> {
         self.placed(d).0
     }
 
-    /// What an error is put on. With a kept name (WP-1126) come the places that the error
-    /// names beside it.
-    fn placed(&self, d: &Diagnostic) -> (Target, Option<Matches>) {
+    /// What an error is put on, and what its notes say.
+    fn placed(&self, d: &Diagnostic) -> (Target, Notes) {
         let mut found = Matches::default();
         for site in &d.sites {
             let path = &site.file.path;
@@ -684,13 +687,14 @@ impl<'a> Index<'a> {
             };
             self.add(&mut found, at, rank);
         }
+        let notes = Notes { movers: found.units.clone(), ..Notes::default() };
         // WP-1038: an error at a callee that kept its name and has another form is an error of
         // the name, unless a write is there too. The instantiation it comes from is no cause.
         if !found.edited.contains_key(&0)
             && let Some(at) = found.unchanged.get(&0)
             && let [name] = at.iter().filter(|at| self.names.contains(at)).collect::<Vec<_>>()[..]
         {
-            return (Target::Unedited(name.clone()), None);
+            return (Target::Unedited(name.clone()), notes);
         }
         // WP-1126: an error at a kept name with a late spelling is an error of the name. What the
         // notes of the error point to, a unit that moves or an import (rank 3), is no cause. A
@@ -699,9 +703,10 @@ impl<'a> Index<'a> {
             && let Some(at) = found.unchanged.get(&0)
             && let [name] = at.iter().filter(|at| self.kept.contains(at)).collect::<Vec<_>>()[..]
         {
-            return (Target::Unedited(name.clone()), Some(found));
+            let target = Target::Unedited(name.clone());
+            return (target, Notes { of_name: true, unit: found.resolve().unit(), ..notes });
         }
-        (found.resolve(), None)
+        (found.resolve(), notes)
     }
 
     /// WP-1038: the callee of the call around `at`, a place of the image, if it is written with
@@ -964,22 +969,17 @@ impl Signals {
     }
 }
 
-/// WP-1126: what the notes of an error say that is put on a kept name. The error is of that
-/// again once no late spelling of the name is left.
-#[derive(Debug, PartialEq)]
+/// What the notes of an error say. WP-1126: an error that is put on a kept name is of that again
+/// once no late spelling of the name is left. WP-1134: for any other error the list alone reads
+/// it, and who the error is put on does not depend on it.
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct Notes {
     /// The units that move and hold a note.
     pub movers: BTreeSet<Digest>,
-    /// The one that the error would be put on without the name.
+    /// The error is put on a kept name with a late spelling.
+    pub of_name: bool,
+    /// The unit that such an error would be put on without the name.
     pub unit: Option<Digest>,
-}
-
-impl Notes {
-    fn of(found: Matches) -> Self {
-        let movers = found.units.clone();
-        let unit = if let Target::Unit(key) = found.resolve() { Some(key) } else { None };
-        Self { movers, unit }
-    }
 }
 
 #[derive(Default)]
@@ -1006,7 +1006,7 @@ pub(super) struct Round {
     /// index in the evidence.
     pub diagnostic_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
     pub finding_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
-    /// The notes of the diagnostics that are put on a kept name, by the same index.
+    /// The notes of the diagnostics that name a unit that moves, by the same index.
     pub notes: BTreeMap<(Digest, usize), Notes>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
@@ -1183,8 +1183,10 @@ impl Round {
             })
         });
         for (ordinal, d) in diagnostics {
-            let (mut target, found) = index.placed(d);
-            self.notes.extend(found.map(|found| ((id, ordinal), Notes::of(found))));
+            let (mut target, notes) = index.placed(d);
+            if !notes.movers.is_empty() {
+                self.notes.insert((id, ordinal), notes);
+            }
             if let Target::Unit(key) = target
                 && let Some(tags) = self.tags.remove(&(id, ordinal))
             {
@@ -1844,14 +1846,20 @@ mod tests {
         assert_eq!(target(&survey, &without, &movers), Target::Unattributed);
         assert_eq!(target(&survey, &ladders, &movers), Target::Unedited(range(2)));
         // What the notes say is kept beside the name.
+        let of = |keys: &[Digest], of_name, unit| {
+            let movers = keys.iter().copied().collect();
+            Notes { movers, of_name, unit }
+        };
         let index = Index::new(&survey, &image, &ladders, &movers);
-        let notes = |error| index.placed(error).1.map(Notes::of);
-        let movers_of =
-            |keys: &[Digest], unit| Notes { movers: keys.iter().copied().collect(), unit };
-        assert_eq!(notes(&one), Some(movers_of(&[KEY, other], None)));
+        assert_eq!(index.placed(&one).1, of(&[KEY, other], true, None));
         let only = BTreeSet::from([KEY]);
         let index = Index::new(&survey, &image, &ladders, &only);
-        assert_eq!(index.placed(&one).1.map(Notes::of), Some(movers_of(&[KEY], Some(KEY))));
+        assert_eq!(index.placed(&one).1, of(&[KEY], true, Some(KEY)));
+        // WP-1134: it is kept without a late spelling too, and then no unit comes with it.
+        let index = Index::new(&survey, &image, &without, &movers);
+        assert_eq!(index.placed(&one), (Target::Unattributed, of(&[KEY, other], false, None)));
+        let index = Index::new(&survey, &image, &without, &only);
+        assert_eq!(index.placed(&one), (Target::Unit(KEY), of(&[KEY], false, None)));
         // The same error beside the name is no error of it.
         let beside = diag(&[(Kind::Caret, 6), (Kind::Declaration, 10)]);
         let index = Index::new(&survey, &image, &ladders, &movers);
