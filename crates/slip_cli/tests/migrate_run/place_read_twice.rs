@@ -183,11 +183,13 @@ fn wp1132_a_local_reading_beside_two_others_is_published() {
 }
 
 /// One reading names the variable of the namespace and the other a member. The line is right
-/// in both without an edit, but the unit has one claim there, which the member cannot confirm.
-/// It is refused, as it was before a place could have more than one reading.
+/// in both without an edit, but the unit has one claim there, which the member cannot confirm:
+/// the records say that the name finds another entity. The outcome digest of each reader is
+/// equal, which settles such a place (WP-1128), so the image is published. Before that rule it
+/// was refused.
 #[test]
-fn gap_wp1132_one_reading_of_the_namespace_and_one_of_a_member() {
-    run("one-of-the-namespace", 5).refused();
+fn wp1132_one_reading_of_the_namespace_and_one_of_a_member_is_published() {
+    run("one-of-the-namespace", 5).published(1).prints("1 7 8\n");
 }
 
 /// A class that stays in the old namespace reads `legacy::Info`, and one of the new namespace the
