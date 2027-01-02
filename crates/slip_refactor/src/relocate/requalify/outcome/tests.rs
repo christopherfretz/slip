@@ -516,6 +516,51 @@ fn wp982_the_table_tells_a_stringized_place_from_a_spelled_text() {
     assert!(!with.tells_places(&without) && !without.tells_places(&with));
 }
 
+/// What the digest says of `before` and `after`, each the text of a unit, read as the judge
+/// reads them.
+fn of_texts(tag: &str, before: &str, after: &str) -> OutcomeDigest {
+    let scratch = Scratch::in_test_root_or_temp(tag).unwrap();
+    let [before, after] = [("before", before), ("after", after)].map(|(case, text)| {
+        let tree = Tree::new(&scratch, case, &[("m.cpp", text.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        (options.decl_extents_only, options.builtin_literals) = (true, true);
+        let (_, outcome) = tree.parse(&observer, &options, ReaderOutcome::plain).unwrap();
+        outcome.unwrap().unwrap()
+    });
+    before.compare(&after)
+}
+
+/// `spec/landed/migrate/WP-984.md` §1: where an `asm` statement is is no difference. A line
+/// above it, or a word before it in its line, leaves the unit equal. What it says is in the
+/// core.
+#[test]
+fn wp1144_the_line_of_an_asm_statement_is_no_difference() {
+    let text = "void f() { __asm__ __volatile__(\"nop\"); }\n";
+    for (tag, after) in [
+        ("line", text.replace("{ ", "{\n\n")),
+        ("column", text.replace("{ ", "{     ")),
+        ("above", format!("\n{text}")),
+    ] {
+        let said = of_texts(&format!("wp1144-{tag}"), text, &after);
+        assert_eq!((said.unit, &*said.reason), (UnitVerdict::Equal, ""), "{tag}: {said:?}");
+        assert_eq!((said.live.equal, said.rows.len()), (1, 0), "{tag}: {said:?}");
+    }
+    let said = of_texts("wp1144-template", text, &text.replace("nop", "nop;nop"));
+    assert_eq!(said.unit, UnitVerdict::Different, "{said:?}");
+}
+
+/// `spec/landed/migrate/WP-984.md` §1: an operand whose value is the line of the statement
+/// is another operand on another line. The program differs, so this is no gap.
+#[test]
+fn wp1144_an_operand_that_is_its_line_is_still_a_difference() {
+    let text = "void f() { __asm__ __volatile__(\"\" : : \"i\"(__builtin_LINE())); }\n";
+    let said = of_texts("wp1144-operand", text, &format!("\n{text}"));
+    assert_eq!(said.unit, UnitVerdict::EqualInCore, "{said:?}");
+    let [row] = &said.rows[..] else { panic!("{said:?}") };
+    assert_eq!(row.components.names(), ["position"], "{said:?}");
+}
+
 /// `spec/landed/migrate/WP-963.md` §3, `spec/landed/migrate/WP-982.md` §2: each row is told of
 /// a unit in which nothing differs but the texts of strings. With any other row the list
 /// ends.

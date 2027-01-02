@@ -143,9 +143,9 @@ p74b	gnu++23	-	3	-	published	-	-	ok
 p75	gnu++23	-	3	-	published	-	-	ok
 p75b	gnu++23	-	3	-	published	-	-	ok
 p75c	gnu++23	-	3	-	published	-	-	ok
-p75d	gnu++23	-	3	-	list	gap proof (digest_different)	step:stay	owed:WP-1144
-p75e	gnu++23	-	3	-	list	gap proof (digest_different)	step:stay	owed:WP-1144
-p75f	gnu++23	-	3	-	list	gap proof (digest_different)	step:stay	owed:WP-1144
+p75d	gnu++23	-	3	-	published	-	-	ok
+p75e	gnu++23	-	3	-	published	-	-	ok
+p75f	gnu++23	-	3	-	published	-	-	ok
 p75g	gnu++23	-	3	-	published	-	-	ok
 p76	gnu++23	-	3	-	published	-	-	ok
 p76b	gnu++23	-	3	-	published	-	-	ok
