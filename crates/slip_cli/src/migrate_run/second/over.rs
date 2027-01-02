@@ -10,7 +10,8 @@ use slip_model::Digest;
 use super::super::{Value, json_obj, json_u64};
 use super::{Answer, Covered, Digested, TextRows};
 
-/// What the digest says of one reader that verify refuses. It accepts nobody by
+/// What the digest says of one reader that verify refuses, or that it accepts and in which
+/// a name finds another entity ([`Self::by_records`]). It accepts nobody by
 /// itself: the list of the image knows what refuses the reader, and decides.
 #[derive(Clone, Debug)]
 pub struct Over {
@@ -25,6 +26,9 @@ pub struct Over {
     pub unconfirmed: Option<String>,
     /// The rows for whose texts the reader can be accepted ([`super::by_texts`]).
     pub texts: TextRows,
+    /// Verify refuses the reader. Else verify accepts it, and only a name that finds another
+    /// entity is against it (WP-1128).
+    pub by_records: bool,
 }
 
 impl Over {
