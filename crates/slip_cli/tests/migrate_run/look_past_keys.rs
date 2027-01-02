@@ -57,6 +57,37 @@ fn wp950_a_name_written_wrong_is_no_collision() {
     }
 }
 
+/// The same function is in the new place already. Its parameter names a specialization whose
+/// argument is the address of a `const` array, and the front end names the type of that array
+/// after the first that it evaluates (`docs/requests/KO2-type-in-the-value-of-a-const-array.md`).
+/// The image is parsed with `odr_uses`, which evaluates the `int[3]` of `S` first. So is the
+/// source that the key of the rule is read from: else the rule gives `h` another key than the
+/// image, and the collision is told as a name that Slip wrote wrong (WP-1135, WP-1140).
+#[test]
+fn wp1140_a_collision_whose_key_has_a_constant_is_a_collision() {
+    let parameter = "X<static_cast<const void *>(&t.m)>";
+    let taken = format!(
+        "struct S {{ int m[3]; }};\n\
+         template <class U> int f(U, S *s) {{ const int &n = s->m[1]; return n; }}\n\
+         template <auto P> struct X {{}};\n\
+         struct T {{ const int m[3]; }};\n\
+         extern const T t;\n\
+         const T t = {{{{4, 5, 6}}}};\n\
+         namespace neu {{ inline int h({parameter}) {{ return 7; }} }}"
+    );
+    let main = format!(
+        "namespace old {{ inline int h({parameter}) {{ return 8; }} }}\n\
+         int main() {{ return old::h({{}}) - 8; }}"
+    );
+    let (taken, main) = with(&taken, &main);
+    let root = test_root("wp1140-constant-in-a-key");
+    let (list, _) = listed(&root, &main, &[("dep/neu.h", &taken)], "c++20", &[]);
+    let [item] = items(&list) else { panic!("{list:?}") };
+    assert_eq!((of(item), get_str(item, "label")), (REDEFINED, Some("conflict")), "{list:?}");
+    assert_eq!(subjects(item).len(), 1, "{list:?}");
+    assert_eq!(get_field(item, "keys"), None, "{list:?}");
+}
+
 /// One piece of text can write more than the entity that is refused.
 #[test]
 fn wp950_the_subject_is_what_the_refused_declaration_declares() {
