@@ -245,32 +245,42 @@ const KO2: &str = "struct S { int m[3]; };\n\
     template <class T> int f(T, S *s) { const int &n = s->m[1]; return n; }\n\
     constexpr int a[3] = {1, 2, 3};\n";
 
+/// A constant pointer to the array of [`KO2`]. Its value has the type of the array that was
+/// evaluated first (`spec/landed/migrate/WP-1130.md` §2), so a parse without the option gives it
+/// another digest. The value of the array itself has one digest in both.
+const POINTER: &str = "constexpr const void *p = &a;\nconst void *q() { return p; }\n";
+
 /// `spec/landed/migrate/WP-1135.md` §1. The judge's parse evaluates `n` and so meets `int[3]`
-/// before `a`. The front end names the type in the value of `a` after the first, so the map
-/// has the judge's digests only if its parse evaluates `n` too.
+/// before `a`. The front end names that type in the value of a pointer to `a`, so the map has
+/// the judge's digests only if its parse evaluates `n` too. It did so in the value of `a` until
+/// WP-1130: the last reader alone shows the option.
 #[test]
 fn wp1135_a_reader_whose_const_array_the_judge_evaluates_second_has_a_verdict() {
     let reader = [KO2, C].concat();
     // The same reader without the template has no reference to evaluate.
     let plain = reader.replace(KO2.lines().nth(1).unwrap(), "");
-    for (tag, reader) in [("ko2", reader), ("ko2-plain", plain)] {
+    let pointer = [KO2, POINTER, C].concat();
+    for (tag, reader) in [("ko2", reader), ("ko2-plain", plain), ("ko2-pointer", pointer)] {
         let ran = run(tag, &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
         ran.published("c++17");
         assert_eq!((counted(&ran), again(&ran).len(), evidence(&ran).len()), (None, 0, 0));
     }
 }
 
-/// The whole program of the request, in the namespace that moves.
-fn moving() -> String {
+/// The whole program of the request with `more` after the array, in the namespace that moves.
+fn moving(more: &str) -> String {
     let uses = "int g(int i) { return a[i]; }\n}\nint c(){return legacy::g(1);}\n";
-    ["namespace legacy {\n", KO2, uses].concat()
+    ["namespace legacy {\n", KO2, more, uses].concat()
 }
 
+/// Of the two programs, the one with the pointer shows the option.
 #[test]
 fn wp1135_the_same_declarations_move() {
-    let ran = run("ko2-moves", &[("b.cpp", B), ("c.cpp", &moving())], None, &[]);
-    ran.published("c++17");
-    assert_eq!(counted(&ran), None);
+    for (tag, more) in [("ko2-moves", ""), ("ko2-pointer-moves", POINTER)] {
+        let ran = run(tag, &[("b.cpp", B), ("c.cpp", &moving(more))], None, &[]);
+        ran.published("c++17");
+        assert_eq!(counted(&ran), None);
+    }
 }
 
 /// A macro's body names a specialization whose argument is the address of a `const` array. With
@@ -315,15 +325,10 @@ fn units(ran: &Ran, args: &[&str]) -> (Option<i32>, String, String) {
     (out.status.code(), text(out.stdout), text(out.stderr))
 }
 
-/// The run of a program with the array of KO2 and a constant pointer to it, in the namespace
-/// that moves, and the key of the value of the pointer. That value has the type of the array
-/// that was evaluated first (`spec/landed/migrate/WP-1130.md` §2), so a parse without the option
-/// gives it another digest. The value of the array itself has one digest in both.
+/// The run of a program with the array of KO2 and [`POINTER`], in the namespace that moves, and
+/// the key of the value of the pointer.
 fn replayed(tag: &str) -> (Ran, String) {
-    let uses = "constexpr const void *p = &a;\nconst void *q() { return p; }\n\
-        int g(int i) { return a[i]; }\n}\nint c(){return legacy::g(1);}\n";
-    let reader = ["namespace legacy {\n", KO2, uses].concat();
-    let ran = run(tag, &[("b.cpp", B), ("c.cpp", &reader)], None, &[]);
+    let ran = run(tag, &[("b.cpp", B), ("c.cpp", &moving(POINTER))], None, &[]);
     assert_eq!(ran.code, 0, "{}", ran.said);
     let (code, listed, err) = units(&ran, &[]);
     assert_eq!(code, Some(0), "{err}");
@@ -436,8 +441,8 @@ fn wp1130_the_records_accept_an_edit_that_exchanges_two_evaluations() {
 /// the reader is refused although nothing of `p` changed. The cure is the front end's.
 #[test]
 fn gap_wp1130_a_pointer_that_designates_an_array_is_by_order() {
-    let more = "constexpr const void *p = &a;\nconst void *q() { return p; }\n";
-    let run = |tag, value| run(tag, &[("b.cpp", B), ("c.cpp", &exchange(value, more))], None, &[]);
+    let run =
+        |tag, value| run(tag, &[("b.cpp", B), ("c.cpp", &exchange(value, POINTER))], None, &[]);
     run("designated-no-exchange", NO_ARRAY).published("c++17");
 
     let ran = run("designated", AN_ARRAY);
