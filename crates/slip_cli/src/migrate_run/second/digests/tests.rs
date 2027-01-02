@@ -6,7 +6,7 @@ use slip_verify::run::migration::{JudgedRow, RowClass};
 
 use super::super::settle_by_digest;
 use super::super::tests::{observer as made_observer, over_of};
-use super::super::{OpenRows, Opened, Over, Overruled, Refusing, Said, Verdict};
+use super::super::{Bar, OpenRows, Opened, Over, Overruled, Refusing, Said, Verdict};
 use super::*;
 
 fn observer(main: &str) -> Observer {
@@ -628,7 +628,7 @@ fn wp979_an_overruled_reader_is_a_part_of_its_own() {
     let row = Refusing { kind: "Changed".into(), entity: "old::f()".into() };
     let mut over = Overruled::default();
     over.accepted.insert(overruled, ("/s/b.cpp".into(), BTreeSet::from([row])));
-    over.refused.insert(refused, ("/s/c.cpp".into(), "a bar".into()));
+    over.refused.insert(refused, ("/s/c.cpp".into(), "a bar".into(), Bar::Row));
     let mut said = Said {
         readers: 3,
         asked: BTreeSet::from([by_records, refused]),

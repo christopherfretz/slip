@@ -221,6 +221,14 @@ pub(super) fn no_list(lines: &[WaiverStep]) -> Option<String> {
     Some(named(line, "stale: the judge accepts every reader, so there is no such item"))
 }
 
+/// The error of a line about a row that is no item, since the outcome digest of each of its
+/// readers is equal (`spec/landed/migrate/WP-1127.md` §3).
+pub(super) fn under_an_equal_digest(line: &WaiverStep) -> String {
+    let why = "stale: the outcome digest of each reader of the row is equal, so the row is no \
+               item of the list and needs no line";
+    named(line, why)
+}
+
 fn named(line: &WaiverStep, why: &str) -> String {
     format!(
         "migrate run: `{} {}` in line {} of the steps file: {why}; nothing is published",

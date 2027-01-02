@@ -164,9 +164,15 @@ fn left(
 /// Nothing is published. The list of a run with these files.
 #[track_caller]
 fn list_of(name: &str, files: &[(&str, &str)]) -> Value {
+    list_by(ONE_PASS, name, files)
+}
+
+/// [`list_of`] with another judge.
+#[track_caller]
+fn list_by(judge: &[&str], name: &str, files: &[(&str, &str)]) -> Value {
     let root = test_root(&format!("wp1045-{name}"));
     let rounds = root.join("rounds");
-    let options = [ONE_PASS, &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let options = [judge, &["--rounds-dir", rounds.to_str().unwrap()]].concat();
     let (code, said, summary) =
         run_to_end(&root, "40", MAIN, "", files, (&options, "c++23"), |_| ());
     let stop = get_str(&summary, "stop_reason");
@@ -301,6 +307,8 @@ fn wp1045_a_use_behind_the_block_is_no_item_of_the_directive() {
 /// alone, and the last image does not parse at the second directive. That refusal makes its item.
 /// `b.cpp` refuses the first directive for its records alone: a directive has no binding answer
 /// (section 2 of the spec), so nothing says `not_confirmed` of it.
+/// Where the digest alone judges, that of `b.cpp` is equal and the other name keeps it refused, so
+/// the rows of the directive are counted and are no item (WP-1127).
 #[test]
 fn wp1045_a_directive_at_file_scope_is_an_item_by_its_own_refusal() {
     let u = format!(
@@ -309,20 +317,29 @@ fn wp1045_a_directive_at_file_scope_is_an_item_by_its_own_refusal() {
     );
     let b = format!("#include \"dep/part.h\"\n{B}");
     let files = [("inst.h", OWN), ("dep/part.h", LONG), ("u.h", &*u), ("b.cpp", &*b)];
-    let list = list_of("file-use", &files);
-    let found: Vec<_> = items(&list)
-        .iter()
-        .map(|item| (at(item).1, what(item)[1], short(readers(item)), rows(item, "tried").len()))
-        .collect();
-    let reader = |name: &str| vec![name.to_string()];
+    let found = |list: &Value| -> Vec<_> {
+        let of = |item| {
+            let readers = short(readers(item)).join(" ");
+            (at(item).1, what(item)[1].to_owned(), readers, rows(item, "tried").len())
+        };
+        items(list).iter().map(of).collect()
+    };
+    let row = |line, kind: &str, reader: &str, tried| (line, kind.into(), reader.into(), tried);
     let expected = [
-        (4, "sema_no_member", reader("m.cpp"), 3),
-        (6, "denotes_other", reader("b.cpp"), 1),
-        (3, "using_directive", reader("b.cpp"), 1),
+        row(4, "sema_no_member", "m.cpp", 3),
+        row(6, "denotes_other", "b.cpp", 1),
+        row(3, "using_directive", "b.cpp", 1),
     ];
-    assert_eq!(found, expected, "{list:?}");
+    let first = ["--judged-control", "--outcome-digest", "first"];
+    let list = list_by(&first, "file-use-first", &files);
+    assert_eq!(found(&list), expected, "{list:?}");
     let first = &rows(&items(&list)[2], "tried")[0];
     assert_eq!(strings(first, "refuted_by"), ["Added", "Removed"], "{first:?}");
+
+    let list = list_of("file-use", &files);
+    assert_eq!(found(&list), expected[..2], "{list:?}");
+    let under = get_field(&list, "rows_under_an_equal_digest").unwrap();
+    assert_eq!(["readers", "rows"].map(|key| get_u64(under, key)), [Some(1), Some(2)]);
 }
 
 /// `b.cpp` finds a name of the part that stays through the directive, so the new name alone is
