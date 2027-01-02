@@ -156,3 +156,12 @@ p82b	gnu++23	-	3	-	published	-	-	ok
 p83	gnu++23	-	3	-	list	conflict collision/binding (denotes_other)	step:rerun	decision
 p83b	gnu++23	-	3	-	published	-	-	ok
 p84	gnu++23	-	3	-	published	-	-	ok
+p85	gnu++23	-	1	-	published	-	-	ok
+p85b	gnu++23	-	1	-	published	-	-	ok
+p85c	gnu++23	-	1	-	published	-	-	ok
+p85d	gnu++23	-	1	-	published	-	-	ok
+p86	gnu++23	-	1	-	published	-	-	ok
+p86b	gnu++23	-	1	-	published	-	-	ok
+p86c	gnu++23	-	1	-	published	-	-	ok
+p87	gnu++23	-	3	-	list	conflict collision/binding (denotes_other)	step:rerun	decision
+p87b	gnu++23	-	1	-	published	-	-	ok

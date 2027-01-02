@@ -541,4 +541,106 @@ mod tests {
         )
         .expect("snippet parses");
     }
+
+    /// The `fixed` entries of `acme::j()`, which is in the owned `main.cpp`, and of `acme::k()`,
+    /// which is in the read-only `dep.h`, where `Options::existing` has both, under a rule for
+    /// each pair of `renames`: the name, the test that put it there, and the rule of
+    /// [`super::Fixed::moved`].
+    fn fixed_of_existing(renames: &[(&str, &str)]) -> Vec<(String, FixedAs, Option<u64>)> {
+        let files = [
+            ("dep.h", "namespace acme { void k(); }\n"),
+            ("main.cpp", "#include \"dep.h\"\nnamespace acme { void j(); }\n"),
+        ];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let name = |name: &str| Name::Identifier(name.as_bytes().to_vec());
+        let rule = |&(from, to): &(&str, &str)| Rule {
+            kind: KeyKind::Namespace,
+            parent: Parent::Root,
+            name: name(from),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: name(to),
+        };
+        let rules = RuleTable::new(renames.iter().map(rule).collect()).unwrap();
+        let ownership = slip_model::transform::Ownership {
+            owned: vec![b"/s".to_vec()],
+            readonly: vec![b"/s/dep.h".to_vec()],
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let path = |f| {
+                    let named = p.path(f).map(|s: &str| format!("/s/{s}").into_bytes());
+                    named.unwrap_or_default()
+                };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let lists = |read_only, existing: &[slip_model::Digest]| {
+                    let options = Options {
+                        rules: &rules,
+                        read_only,
+                        existing,
+                        existing_local: &[],
+                        existing_openings: &[],
+                        detail: Detail::None,
+                        names: false,
+                        rule_use: true,
+                        owned_lists: false,
+                        symbols: None,
+                        reach_net: false,
+                        tokens: &[],
+                    };
+                    crate::digest(&input, &options).fixed
+                };
+                // Where no file is owned each entity has its own key.
+                let all = lists(ReadOnly::EVERY_FILE, &[]);
+                let mut existing: Vec<_> = all.iter().map(|f| f.key).collect();
+                existing.sort();
+                existing.dedup();
+                assert_eq!(existing.len(), 2, "{all:?}");
+                let files = crate::ReadOnlyFiles::new(Some(&ownership), p.sm, &path);
+                let fixed = lists(ReadOnly::files(&files), &existing);
+                let mut out: Vec<_> = fixed
+                    .into_iter()
+                    .map(|f| (f.name, f.as_, f.moved.map(|(_, rule)| rule)))
+                    .collect();
+                out.sort();
+                out
+            },
+        )
+        .expect("snippet parses")
+    }
+
+    /// WP-1154, `spec/landed/migrate/WP-1152.md` §2: an entity of a file that is not owned does
+    /// not say what its key would be were it not in the list, so no reader's comparison makes it
+    /// `made`.
+    #[test]
+    fn wp1154_only_an_owned_entity_can_have_moved() {
+        let want = [("acme::j()", Some(0)), ("acme::k()", None)];
+        let want = want.map(|(name, moved)| (name.to_owned(), FixedAs::M, moved));
+        assert_eq!(fixed_of_existing(&[("acme", "legacy")]), want);
+    }
+
+    /// The same of an entry that is there for another test: a rule gives `neu::j` the key of
+    /// `acme::j()`, and the entry for that stays `fixed`.
+    #[test]
+    fn wp1154_only_an_entry_of_what_a_rule_would_move_can_have_moved() {
+        let found = fixed_of_existing(&[("acme", "legacy"), ("neu", "acme")]);
+        let of = |as_| {
+            let entry = found.iter().find(|(name, is, _)| name == "acme::j()" && *is == as_);
+            entry.unwrap_or_else(|| panic!("{found:?}")).2
+        };
+        // The table has the rule for the shorter name first.
+        assert_eq!((of(FixedAs::T), of(FixedAs::M)), (None, Some(1)));
+    }
 }
