@@ -1232,6 +1232,42 @@ mod tests {
         assert_eq!(reported.mover_units, [F]);
     }
 
+    /// WP-1132 (`spec/landed/migrate/WP-1132.md`): a reader that names two entities at a place
+    /// has an obligation for each. Each is carried into a later judgment under its own key.
+    #[test]
+    fn wp1132_a_later_judgment_asks_for_every_entity_of_a_place_read_twice() {
+        use slip_model::overlay::{Content, Obligation, OverlayFile, SpellingRole};
+        let reader = Digest([9; 32]);
+        let image = |keys: [Digest; 2]| {
+            let content = Content { size: 20, content: F };
+            let (path, spans) = (b"/line.inc".to_vec(), vec![]);
+            let role = |spelling| SpellingRole {
+                spelling,
+                observer: reader,
+                role: 2,
+                pre_lo: 4,
+                pre_hi: 8,
+                candidate_only: true,
+            };
+            Overlay {
+                edits: F,
+                files: vec![OverlayFile { path, pre: content, post: content, spans }],
+                spellings: keys.map(|key| Obligation { file: 0, lo: 4, hi: 8, key }).into(),
+                heads: vec![],
+                spelling_roles: vec![role(0), role(1)],
+                residue: vec![],
+            }
+        };
+        // The pass before gave F the key NEW, which this one reads.
+        let base = Bank { overlay: Arc::new(image([F, G])), ..renamed().base.unwrap() };
+        let mut carried = Overlay { spellings: vec![], ..image([F, G]) };
+        carried.spelling_roles.clear();
+        carry_obligations(&base, &image([G, NEW]), &mut carried, &Creations::default()).unwrap();
+        carried.validate().unwrap();
+        assert_eq!(carried.spellings, image([F, G]).spellings);
+        assert_eq!(carried.spelling_roles, image([F, G]).spelling_roles);
+    }
+
     #[test]
     fn wp571_the_last_gate_knows_every_entity_the_passes_moved() {
         let only = |key| Frame { movers: BTreeSet::from([key]), ..frame() };
