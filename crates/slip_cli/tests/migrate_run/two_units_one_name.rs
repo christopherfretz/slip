@@ -37,7 +37,8 @@ fn run_from(tag: &str, from: &Path, steps: &str, judge: &[&str]) -> Ran {
         }
     }
     let files = fs::read_dir(&src).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
-    let mut units: Vec<_> = files.filter(|name| name.ends_with(".cpp")).collect();
+    let mut units: Vec<_> =
+        files.filter(|name| Path::new(name).extension() == Some("cpp".as_ref())).collect();
     units.sort();
     let named: Vec<_> = units.iter().map(String::as_str).collect();
     let db = write_cdb(&src, oracle::oracle().as_command_word(), &named);
@@ -291,7 +292,7 @@ fn wp1154_without_the_digest_alone_the_row_stays_beside_the_item() {
         let found = run_from(&format!("functions-{tag}"), &sources, "", judge).refused();
         let said = |item| [what(item)[0], what(item)[1], get_str(item, "message").unwrap()];
         let mut all: Vec<_> = found.iter().map(said).collect();
-        all.sort();
+        all.sort_unstable();
         assert_eq!(all, FIVE, "{tag}: {all:#?}");
     }
 }
@@ -341,7 +342,7 @@ fn wp1154_limit_right_code_that_is_refused() {
 fn wp1154_limit_a_read_only_declaration_has_two_items() {
     let found = collisions(&run("limit-read-only"));
     let mut kinds: Vec<_> = found.iter().map(|item| what(item)[1]).collect();
-    kinds.sort();
+    kinds.sort_unstable();
     assert_eq!(kinds, ["digest_unknown", "ownership_merge"]);
     let both = [["legacy::k()", "subject", "moves"], ["acme::k()", "other", "read_only"]];
     for item in &found {
