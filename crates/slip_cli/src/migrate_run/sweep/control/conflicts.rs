@@ -524,6 +524,9 @@ struct Row {
     rivals: BTreeSet<Digest>,
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
+    /// WP-1134: the units that move and hold a note of the error. They are not in the id, and
+    /// their steps come last.
+    noted: BTreeSet<Digest>,
     /// The declaration that an error names.
     declared: Option<At>,
     /// The use of the macro that has the place in its body.
@@ -578,6 +581,7 @@ impl Row {
             rivals: BTreeSet::new(),
             enclosing: BTreeSet::new(),
             near: BTreeSet::new(),
+            noted: BTreeSet::new(),
             declared: None,
             used: None,
             nominees: BTreeSet::new(),
@@ -643,6 +647,13 @@ impl Row {
 }
 
 impl Row {
+    /// What stays can cure an error that no spelling of its name does (WP-1126). At a kept
+    /// name that has one the units of the notes are its subjects, else they are beside them.
+    fn take_notes(&mut self, notes: &blame::Notes) {
+        let of = if notes.of_name { &mut self.subjects } else { &mut self.noted };
+        of.extend(&notes.movers);
+    }
+
     /// The item is of a unit that the tool cannot judge, whatever single entity stays.
     fn stuck(&self) -> bool {
         self.kind == NO_VERDICT || self.cause.as_ref().is_some_and(|cause| cause.of_source)
@@ -683,6 +694,7 @@ struct Item {
     rivals: BTreeSet<Digest>,
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
+    noted: BTreeSet<Digest>,
     /// Where the macro is used that has the place in its body.
     uses: BTreeSet<At>,
     evidence: BTreeSet<Vec<u8>>,
@@ -698,6 +710,16 @@ struct Item {
 }
 
 impl Item {
+    /// Takes a unit that it has as a subject or as what it collides with out of the others, and
+    /// one around the place or of the notes out of those near it.
+    fn each_once(&mut self) {
+        let named = |key: &Digest| self.subjects.contains(key) || self.met.contains_key(key);
+        self.enclosing.retain(|key| !named(key));
+        self.noted.retain(|key| !named(key));
+        let beside = |key: &Digest| self.enclosing.contains(key) || self.noted.contains(key);
+        self.near.retain(|key| !named(key) && !beside(key));
+    }
+
     /// The field of an item for a refused reader, if a line of the steps file was
     /// `unchecked` for it (WP-1007).
     fn unchecked(&self, unchecked: bool) -> Option<(&'static str, Value)> {
@@ -852,6 +874,7 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 rivals: BTreeSet::new(),
                 enclosing: BTreeSet::new(),
                 near: BTreeSet::new(),
+                noted: BTreeSet::new(),
                 uses: BTreeSet::new(),
                 evidence: BTreeSet::new(),
                 said: BTreeMap::new(),
@@ -881,13 +904,12 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 item.rivals.extend(row.rivals);
                 item.enclosing.extend(row.enclosing);
                 item.near.extend(row.near);
+                item.noted.extend(row.noted);
                 item.uses.extend(row.used);
                 item.evidence.insert(row.evidence);
                 item.records.insert(row.record);
             }
-            let named = |key: &Digest| item.subjects.contains(key) || item.met.contains_key(key);
-            item.enclosing.retain(|key| !named(key));
-            item.near.retain(|key| !named(key) && !item.enclosing.contains(key));
+            item.each_once();
             item
         })
         .collect();
@@ -1604,9 +1626,9 @@ impl Judged<'_> {
         let refusal = self.m.verdict.emitted.get(&reader);
         if reason == "diagnostic" {
             row.error = about.map(|about| about.number);
-            // WP-1126: what stays can cure an error that no spelling of its name does.
-            let notes = row.error.and_then(|number| self.m.notes.get(&(reader, number)));
-            row.subjects.extend(notes.into_iter().flat_map(|notes| &notes.movers));
+            if let Some(notes) = row.error.and_then(|number| self.m.notes.get(&(reader, number))) {
+                row.take_notes(notes);
+            }
             if !nothing {
                 row.class = Class::Spelling;
             }
@@ -1904,6 +1926,13 @@ impl Judged<'_> {
         row.rivals = BTreeSet::from([mover, other]);
         let declared = self.p.survey.declared(file).filter(|m| m.key == mover);
         row.at = declared.map(|m| m.lo).min().map(|lo| self.at(file, lo));
+        // No reader is in the item, so nothing else says where the other one is (WP-1129).
+        if let Some((file, line, column)) = place_of(issue.evidence.get("fixed")) {
+            let file = self.root.shown(file.as_bytes());
+            let (name, shown) = (word("name").unwrap_or_default(), String::from_utf8_lossy(file));
+            row.message = format!("{}: `{name}` is declared in {shown} too", issue.cause);
+            row.declared = Some(At::Line(file.to_vec(), line, column));
+        }
         Some(row)
     }
 
@@ -2114,8 +2143,13 @@ impl Judged<'_> {
 
     /// The entities that the resolutions of an item are about: its subjects and
     /// what they collide with, and where none of them moves, the movers around the
-    /// place too.
-    fn sides(&self, item: &Item, names: &Names, told: &BTreeMap<Digest, Told>) -> Vec<Side> {
+    /// place too. Beside them are the movers that the notes of an error name (WP-1134).
+    fn sides(
+        &self,
+        item: &Item,
+        names: &Names,
+        told: &BTreeMap<Digest, Told>,
+    ) -> (Vec<Side>, Vec<Side>) {
         // What stays for an opening is to move, though not in this image.
         let kept = is_of_kept(&item.row.kind);
         let moves = |key: &&Digest| kept || self.image.1.contains(key) || self.space(key).is_some();
@@ -2143,7 +2177,8 @@ impl Judged<'_> {
             // The key of a file-local one depends on where the tree is.
             subjects.sort_by_cached_key(|key| self.subject_order(item, key));
         }
-        subjects.into_iter().chain(item.met.keys()).chain(around).map(side).collect()
+        let sides = subjects.into_iter().chain(item.met.keys()).chain(around).map(side).collect();
+        (sides, item.noted.iter().map(side).collect())
     }
 
     /// In an item of the digest the subjects of the witness are first: the first step that is
@@ -2219,8 +2254,12 @@ impl Judged<'_> {
         let (stuck, gap) = self.stuck(item);
         let goes_on = self.untried.goes_on && !untried.is_empty();
         let rerun = goes_on.then(|| resolutions::rerun(untried, self.untried.judges));
-        let of_class = if stuck { Vec::new() } else { rules.of(cause) };
-        (rerun.into_iter().chain(of_class).collect(), gap)
+        let mut steps: Vec<_> = rerun.into_iter().collect();
+        if !stuck {
+            steps.extend(rules.of(cause));
+            rules.add_noted(cause, &mut steps);
+        }
+        (steps, gap)
     }
 
     /// The spellings that the search judged.
@@ -2406,7 +2445,10 @@ impl Judged<'_> {
         };
         let around = in_order(&item.enclosing, "enclosing").chain(in_order(&item.near, "near"));
         let met = item.met.iter().map(|(key, met)| (*key, ("other", Some(met))));
+        // One that is around the place too is told as that.
+        let noted = item.noted.difference(&item.enclosing).copied().collect();
         let listed = in_order(&item.subjects, "subject").chain(met);
+        let listed = listed.chain(in_order(&noted, "subject"));
         let entities = listed.chain(around.take(AROUND));
         let entities = entities.map(|(key, role)| self.entity(&key, role, told)).collect();
         let omitted = (item.enclosing.len() + item.near.len()).saturating_sub(AROUND);
@@ -2414,13 +2456,9 @@ impl Judged<'_> {
         let (tried, untried) = (self.tried(item, texts), self.untried(item));
         let held = self.held_by(item, texts);
         let class = item.row.class.name();
-        let cause = Cause {
-            id: &item.id,
-            class,
-            sides: self.sides(item, rules.names, told),
-            evidence: &evidence,
-            equal: item.equal,
-        };
+        let (sides, noted) = self.sides(item, rules.names, told);
+        let cause =
+            Cause { id: &item.id, class, sides, noted, evidence: &evidence, equal: item.equal };
         let (resolutions, gap) = self.steps(item, rules, &cause, &untried);
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let mut fields = vec![
@@ -3173,6 +3211,13 @@ fn in_words(local: bool, name: Option<&str>) -> String {
         (true, None) => "a file-local entity".into(),
         (false, None) => "an entity without a name".into(),
     }
+}
+
+/// The file, the line and the column of a place in the evidence of an issue, if it has one.
+fn place_of(at: Option<&Value>) -> Option<(&str, u64, u64)> {
+    let number = |key| at?.get(key)?.as_u64().filter(|n| *n != 0);
+    let file = at?.get("file")?.as_str().filter(|file| !file.is_empty())?;
+    Some((file, number("line")?, number("column")?))
 }
 
 fn issue_text(issue: &Issue) -> String {

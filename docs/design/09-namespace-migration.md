@@ -128,6 +128,20 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
 
 - `--db`, one or more: every command is an observer. Two databases are
   two configurations; nothing else distinguishes them (§9.4).
+  What no command declares is not seen. If a library that is built elsewhere has an
+  `acme::Node` and `legacy::Node` moves, the run publishes two classes of one name
+  (`spec/landed/migrate/WP-1018.md` §4). Give the run the library's own commands, or
+  one file more that includes its headers, which nothing has to link. A command that the
+  front end does not take, such as one with `-fopenmp`, does not help, and the run says
+  that it was not read. Use the one file then:
+
+  ```
+  // library_headers.cc
+  #include "library/graph.h"
+  #include "library/node.h"
+  // its entry in a compile_commands.json, which can be a second --db
+  { "directory": "/src", "file": "library_headers.cc", "arguments": ["c++", "-std=c++20", "-I.", "-c", "library_headers.cc"] }
+  ```
 - `--owned`, `--readonly`, `--rebuilt`: `spec/edits.md` §2.1, unchanged.
 - `--from`, `--to`: one rule per run. `--to` may name a namespace no
   observer declares.

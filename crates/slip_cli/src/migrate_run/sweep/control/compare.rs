@@ -28,9 +28,9 @@ pub(super) struct Measured {
     /// of all of them is equal, no other reader names the place, and its text is the first one
     /// (WP-1128).
     pub settled: BTreeMap<Site, BTreeSet<Digest>>,
-    /// What the notes of each error at a kept name say ([`blame::Round::notes`]).
+    /// What the notes of each error say that name a moving unit ([`blame::Round::notes`]).
     pub notes: BTreeMap<(Digest, usize), blame::Notes>,
-    /// The moving units that a rejection names without a site, and why. Those of `notes` are
+    /// The moving units that a rejection names without a site, and why. [`blame::Notes::unit`] is
     /// here too: only the stay after a search reads this, and then no spelling has cured what
     /// the last image still has (WP-1126).
     pub units: BTreeMap<Digest, &'static str>,
