@@ -1,7 +1,9 @@
 # Kiln request KO2 — the type in the recorded value of a `const` array is that of the array the evaluator met first
 
 - Filed by: WP-1119
-- Read at Kiln `4e74e6cc8194` (Slip's pin)
+- Status: answered for the value of an array, by Kiln's WP-7012; stands for the type that a pointer designates ("The
+  answer")
+- Read at Kiln `4e74e6cc8194`; the answer at `af9825978045` (Slip's pin)
 - Kiln text: `ByteImage::ty` (`kiln_ast/src/consts/value.rs:592`): "The aggregate's canonical, cv-unqualified type", and
   above it that the form is canonical so "that equal values have equal images"; `spec/ast.md` §29.6, of `odr_uses`: the
   option turns a recording on.
@@ -57,7 +59,27 @@ in every run until WP-1135. The outcome digest writes the same type (`kiln_sema/
 The edit of a migration can also exchange the two evaluations, and then a unit that did not change reads as changed. Both only refuse: no wrong
 acceptance is known.
 
-Since WP-1135 a run makes the map with `odr_uses` too, so Slip no longer compares across the option there. The request stands for the exchanged
-evaluations (`gap_wp1135_an_edit_exchanges_two_evaluations`).
+Since WP-1135 a run makes the map with `odr_uses` too, so Slip no longer compares across the option there.
 
-Slip has no workaround for those: it does not repair the type.
+Slip has no workaround: it does not repair the type.
+
+## The answer
+
+The recorded type is as it was: `ByteImage::ty` is one of the array types that differ in the qualifiers of their elements, and which one can depend on
+the order. Kiln's `consts::record_type` gives the bounds and the innermost element without its top-level qualifiers, the same for all of them. Kiln's outcome
+digest writes that for the type of an aggregate value, and so does Slip's digest (WP-1130, `spec/landed/migrate/WP-1130.md` §1). The exchanged evaluations have a
+verdict (`wp1130_an_edit_that_exchanges_two_evaluations_has_a_verdict`).
+
+**What stands.** `Scalar::Pointer::designated` of a constant `void *` that points to an array has the same dependence, and both digests write it as it is
+recorded: it is part of the name of a template argument, and two template parameter objects can differ in nothing else. In
+
+```cpp
+struct S { int m[3]; };
+constexpr S s = {{1, 2, 3}};
+constexpr int a[3] = {1, 2, 3};
+constexpr const void *p = &a;
+```
+
+the value of `p` has `int[3]`, and with the second and third line exchanged `const int[3]`. An edit that exchanges them refuses a unit that did not change
+(`gap_wp1130_a_pointer_that_designates_an_array_is_by_order`). Expected: the type of the object that the pointer was made from, whatever was evaluated
+before.

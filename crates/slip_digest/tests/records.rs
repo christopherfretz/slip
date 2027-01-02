@@ -704,6 +704,7 @@ fn sweep_side_with<R: Send>(
         defines: &defines,
         undefines: &[],
         subst_keys_off: false,
+        odr_uses: false,
     };
     let got = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
