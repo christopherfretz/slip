@@ -276,7 +276,9 @@ impl Engine<'_, '_> {
         m.frame.restore(self.p);
         self.front_end.nowhere.extend(m.front_end.nowhere.keys().cloned());
         let mut names = Names::new();
-        for at in refuted(m) {
+        let mut refuted = refuted(m);
+        refuted.retain(|at| !self.withheld.contains(at));
+        for at in refuted {
             // A place where nothing was asked is looked at only while a text stands. It is
             // a place of its name all the same.
             let stands = self.front_end.stands(self.p.ladders.sites.get(&at), &at).is_some();

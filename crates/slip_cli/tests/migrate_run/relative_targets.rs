@@ -307,8 +307,8 @@ fn wp1045_a_use_behind_the_block_is_no_item_of_the_directive() {
 /// alone, and the last image does not parse at the second directive. That refusal makes its item.
 /// `b.cpp` refuses the first directive for its records alone: a directive has no binding answer
 /// (section 2 of the spec), so nothing says `not_confirmed` of it.
-/// Where the digest alone judges, that of `b.cpp` is equal and the other name keeps it refused, so
-/// the rows of the directive are counted and are no item (WP-1127).
+/// Where the digest alone judges, the use in `b.cpp` finds `f(long)` in that image as it did. Its
+/// digest is equal, so neither the name nor the rows of its directives are an item (WP-1128).
 #[test]
 fn wp1045_a_directive_at_file_scope_is_an_item_by_its_own_refusal() {
     let u = format!(
@@ -337,9 +337,11 @@ fn wp1045_a_directive_at_file_scope_is_an_item_by_its_own_refusal() {
     assert_eq!(strings(first, "refuted_by"), ["Added", "Removed"], "{first:?}");
 
     let list = list_of("file-use", &files);
-    assert_eq!(found(&list), expected[..2], "{list:?}");
+    assert_eq!(found(&list), expected[..1], "{list:?}");
+    assert_eq!(get_u64(&list, "decided_by_digest_over_records"), Some(1), "{list:?}");
+    // The reader is accepted, so no row of it is under something else.
     let under = get_field(&list, "rows_under_an_equal_digest").unwrap();
-    assert_eq!(["readers", "rows"].map(|key| get_u64(under, key)), [Some(1), Some(2)]);
+    assert_eq!(["readers", "rows"].map(|key| get_u64(under, key)), [Some(0), Some(0)]);
 }
 
 /// `b.cpp` finds a name of the part that stays through the directive, so the new name alone is

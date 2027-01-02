@@ -168,7 +168,17 @@ impl Driver {
         let refused = refused_by_verify(report, (basis.fold, basis.tracks), verdict);
         let none = BTreeMap::new();
         let inputs = evidence.inputs.as_ref().unwrap_or(&none);
-        let refused = (checked, &refused, verdict);
+        // WP-1128: where the digest judges, a name that finds another entity is for it to
+        // settle, also in a reader that verify accepts.
+        let finds: BTreeSet<Digest> = if super::second::digest_judges(basis.args.outcome_digest) {
+            let found = report.migration_refuted_bindings().into_values();
+            let accepted =
+                |id: &Digest| !refused.contains(id) && !verdict.undecided.contains_key(id);
+            found.flat_map(BTreeMap::into_keys).filter(accepted).collect()
+        } else {
+            BTreeSet::new()
+        };
+        let refused = (checked, [&refused, &finds], verdict);
         second.compare(&mut self.images, basis, image, inputs, round, refused)?;
         self.images.note_undecided_rows(image.0, report);
         Ok(())

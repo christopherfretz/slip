@@ -11,7 +11,10 @@
     "first": [
       "MAIN"
     ],
-    "witness": "MAIN"
+    "witness": "MAIN",
+    "all_readers": [
+      "MAIN"
+    ]
   },
   "place": {
     "file": "MAIN",

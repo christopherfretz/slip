@@ -49,7 +49,7 @@ fn wp1050_no_text_of_the_image_is_read_without_a_compiler() {
             (Digest([9; 32]), &overlay, &BTreeSet::new()),
             &BTreeMap::new(),
             1,
-            (&report, &BTreeSet::new(), &mut verdict),
+            (&report, [&BTreeSet::new(); 2], &mut verdict),
         );
         assert!(answer.is_ok(), "{}", answer.err().map_or(String::new(), |e| format!("{e:?}")));
     });

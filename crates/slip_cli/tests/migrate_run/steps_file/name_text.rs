@@ -3,6 +3,7 @@
 use super::super::case_scratch;
 use super::super::emitted_images::ABSENT;
 use super::super::emitted_rows::clang_for_images;
+use super::super::wp1088_directive_under_the_judge::judgments;
 use super::*;
 use std::collections::BTreeSet;
 
@@ -576,5 +577,35 @@ fn wp1146_an_image_that_is_refused_for_itself_leaves_the_reader_accepted() {
             assert_eq!(accepted(&list), (Some(2), Some(1)), "{list:?}");
         }
         assert_eq!(waived(&summary_of(&root)).0, [1, 1]);
+    }
+}
+
+/// §1, with WP-1128: in one unit the digest settles a name that finds another declaration, and
+/// the line accepts another unit. The end accepts both, so the search ends on the first image.
+/// Without the line nothing is published.
+#[test]
+fn wp1146_the_search_ends_on_an_image_that_the_line_and_a_settled_name_accept() {
+    let main = "#include \"res.h\"\nusing namespace legacy;\nusing namespace legacy::inner;\n\
+                int main() { Here h; Int i; Other o; return i.v + o.i.v; }\n";
+    let res = "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy { struct Here {};\n\
+               namespace inner { using Int = acme::Int; struct Other { Int i; }; } }\n";
+    let dep = "#pragma once\nnamespace acme { struct Int { int v = 0; }; }\n";
+    let job = JOB.replace("int main()", "int job()");
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp1146-settled-{standard}"));
+        let mut program = program(&root, standard, ONLY, main);
+        let more = [("dep/dep.h", dep), ("res.h", res), ("job.cpp", &*job)];
+        program.files.extend(more.map(|(path, text)| (path, text.to_owned())));
+        let items = program.refused("");
+        assert_eq!(items.iter().map(mains).collect::<Vec<_>>(), [["job.cpp"]]);
+        assert_eq!(what(&items[0]), CLASS);
+
+        let (out, summary) = program.published(LINE);
+        assert_eq!(judgments(&summary), 1, "{out}");
+        assert_eq!(waived(&summary).0, [1, 1]);
+        let told = rows(&summary, "overruled_records").iter();
+        let told: Vec<_> = told.map(|by| get_str(by, "reader").unwrap()).collect();
+        assert!(matches!(told[..], [main] if main.ends_with("/m.cpp")), "{out}");
+        assert_eq!(program.values(), [0, 0]);
     }
 }

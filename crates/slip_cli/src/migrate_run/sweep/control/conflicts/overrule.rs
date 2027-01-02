@@ -17,6 +17,16 @@ const IMAGE: &str = "the image is refused for more than its readers";
 /// records that refuse it.
 pub(super) type InCore = (Digest, TextClass, BTreeSet<Refusing>);
 
+/// Whether an image of this plan can be published for its digests. No plan that looks past a
+/// collision is, none with a gap (WP-992), and no image with stays that nobody declared
+/// (WP-980, WP-1123).
+pub fn can_publish(p: &Projection, basis: &Basis<'_>, plan: &FoldOutput) -> bool {
+    p.trace.past.plans == 0
+        && basis.plan_gaps.is_empty()
+        && p.trace.gaps.is_empty()
+        && splits(p, basis, plan).next().is_none()
+}
+
 /// The rows of the records that are no items, since the outcome digest of their reader is
 /// equal (`spec/landed/migrate/WP-1127.md`).
 #[derive(Debug, Default)]
@@ -52,7 +62,7 @@ impl Judged<'_> {
     /// The result has those that refuse it, and is empty where rows are only left
     /// undecided. `Err` has what else speaks against it. `rows` are all that the list has of
     /// it.
-    fn by_proof(
+    pub(super) fn by_proof(
         &self,
         reader: Digest,
         rows: &[Row],
@@ -64,7 +74,14 @@ impl Judged<'_> {
         if lost || rows.is_empty() {
             return Ok(Err((Bar::Unspoken, LOST.into())));
         }
-        if let Some(row) = rows.iter().find(|row| row.class != Class::Proof) {
+        let over = verdict.over.get(&reader);
+        // WP-1128: where the digest judges and is equal, it answers what a name finds that
+        // finds another entity. One that differs by texts settles no name: the gate leaves
+        // the place refuted then, so the image could not be published.
+        let equal = over.is_some_and(|over| matches!(over.speaks(), Some(Ok(_))));
+        let names = self.digest_judges && equal;
+        let settled = |row: &Row| row.class == Class::Proof || names && row.class == Class::Binding;
+        if let Some(row) = rows.iter().find(|row| !settled(row)) {
             let why = format!("an item of class {}: {}", row.class.name(), row.message);
             return Ok(Err((Bar::Row, why)));
         }
@@ -72,18 +89,23 @@ impl Judged<'_> {
         let split = m.rows.of(reader).any(|(_, reason, ..)| reason == issues::SPLIT);
         // Of a reader in `emitted` verify itself says that it is accepted or that its rows
         // leave it open, so there is no more against it. An equal digest accepts it then.
-        let refused = verdict.over.contains_key(&reader);
+        // One in `over` that verify accepts is refused for a name alone (WP-1128).
+        let refused = over.is_some_and(|over| over.by_records);
         if split || refused && !m.by_rows.contains(&reader) {
             return Ok(Err((Bar::Unspoken, MORE.into())));
         }
-        // An equal digest does not accept such a reader where verify does not refuse it.
+        // Else nothing accepts such a reader where verify does not refuse it.
         let finds = m.found.iter().any(|found| found.reader == reader)
             || m.rows.of(reader).any(|(_, reason, ..)| reason == "binding");
-        if !refused && finds {
+        if !refused && finds && !names {
             return Ok(Err((Bar::Row, FINDS.into())));
         }
-        let (refusing, whole) = self.refusing(reader)?;
-        if refused && (!whole || refusing.is_empty()) {
+        let (mut refusing, whole) = self.refusing(reader)?;
+        // No finding says what such a name finds.
+        if names {
+            refusing.extend(rows.iter().filter_map(|row| self.finding_other(row)));
+        }
+        if refused && !whole || over.is_some() && refusing.is_empty() {
             return Ok(Err((Bar::Unspoken, UNLISTED.into())));
         }
         Ok(Ok(refusing))
@@ -161,6 +183,15 @@ impl Judged<'_> {
         Ok(Spoken { over: out, by_texts, image_refused })
     }
 
+    /// Whether the digest accepts every refused reader of the image, with the line that accepts
+    /// a name's text, and nothing else holds the image back.
+    pub fn end_accepts(&self) -> Result<bool> {
+        let Spoken { over, by_texts, image_refused } = self.overruled(true)?;
+        let (refused, texts) = (self.refused(), by_texts.readers());
+        let is = |id: &Digest| over.is(*id) || texts.contains(id);
+        Ok(!image_refused && !refused.is_empty() && refused.iter().all(is))
+    }
+
     /// Takes from `rows` what verify's records find in a reader whose digest is equal, where
     /// the digest speaks for the reader and a row of it that no digest overrules, or the image
     /// alone, keeps it refused: there is nothing to act on in such a row. A name that finds
@@ -225,6 +256,13 @@ impl Judged<'_> {
                 out.for_texts.insert(id);
             }
         }
+    }
+
+    /// What is told of a name that finds another entity: that entity.
+    fn finding_other(&self, row: &Row) -> Option<Refusing> {
+        let (after, told) = row.told.as_ref().filter(|_| row.kind == DENOTES_OTHER)?;
+        let name = Some(told.name.clone()).filter(|name| !name.is_empty());
+        Some(Refusing { kind: row.kind.clone(), entity: self.words_of(after, name) })
     }
 
     /// Every row for which verify refuses `reader`: the ones that it left undecided do
