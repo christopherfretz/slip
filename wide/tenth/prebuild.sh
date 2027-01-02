@@ -11,8 +11,11 @@ find bin -type f -delete
 grep -rlZ --include=build.make --include=link.txt -F /usr/bin/g++-13 . | xargs -0 sed -i "s|/usr/bin/g++-13|$here/kiln-cxx.py|g"
 say "start"
 tm_build make -f CMakeFiles/Makefile2 -k --output-sync=target lib/all third-party/unittest/all > "$W/libs.log" 2>&1; say "make -k lib/all: exit $?"
-tm_build make -k --output-sync=target LLVMTestingSupport LLVMTestingAnnotations > "$W/testing.log" 2>&1; say "test support: exit $?"
-git ls-files . | xargs -d '\n' touch
+# Only through Makefile2: the top Makefile may run CMake again, which writes g++ 13 back into every rule and removes generated files.
+tm_build make -f CMakeFiles/Makefile2 -k --output-sync=target lib/Testing/Support/CMakeFiles/LLVMTestingSupport.dir/all \
+  lib/Testing/Annotations/CMakeFiles/LLVMTestingAnnotations.dir/all > "$W/testing.log" 2>&1; say "test support: exit $?"
+git ls-files . | xargs -d '\n' touch -c
+say "$(python3 -I "$here/who-made.py" "$B" "$W/calls.jsonl")"
 say "generated files of clang that differ from the commit: $(git diff --name-only -- . | wc -l)"
 python3 -I - "$W/calls.jsonl" <<'P' | tee -a "$W/steps.txt"
 import json, sys

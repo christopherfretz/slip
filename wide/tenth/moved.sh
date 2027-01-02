@@ -22,9 +22,12 @@ for h in "$here"/../ninth/hand/after/*.patch; do git -C "$T" apply --index "$h";
 git -C "$T" commit -qm "The edits after the move"
 date +%s > "$W/began"
 cd "$B"
-tm_build make -k --output-sync=target clang-tblgen > "$W/tblgen.log" 2>&1; say "clang-tblgen: exit $?"
-git ls-files . | xargs -d '\n' touch
-tm_build make -f CMakeFiles/Makefile2 -k --output-sync=target tools/clang/all > "$W/all.log" 2>&1; say "make -k tools/clang/all: exit $?"
+grep -rlZ --include=build.make --include=link.txt -F /usr/bin/g++-13 . | xargs -0 -r sed -i "s|/usr/bin/g++-13|$here/kiln-cxx.py|g"
+# Only through Makefile2: see prebuild.sh.
+mk() { tm_build make -f CMakeFiles/Makefile2 -k --output-sync=target "$@"; }
+mk tools/clang/utils/TableGen/CMakeFiles/clang-tblgen.dir/all > "$W/tblgen.log" 2>&1; say "clang-tblgen: exit $?"
+git ls-files . | xargs -d '\n' touch -c
+mk tools/clang/all > "$W/all.log" 2>&1; say "make -k tools/clang/all: exit $?"
 say "generated files that differ from the commit: $(git diff --name-only -- . | wc -l)"
 if [ -e bin/clang ] && [ "$(stat -Lc %Y bin/clang)" -ge "$(cat "$W/began")" ]; then
   say "bin/clang: linked"; bash "$here/../ninth/hello.sh" "$B" "$W"
@@ -35,7 +38,8 @@ if [ -e bin/clang ] && [ "$(stat -Lc %Y bin/clang)" -ge "$(cat "$W/began")" ]; t
   done
   say "hello in C++: $crash of 40 failed"; cd "$B"
 else say "bin/clang: not linked"; fi
-tm_build make -k --output-sync=target ClangUnitTests > "$W/tests.log" 2>&1; say "make -k ClangUnitTests: exit $?"
+mk tools/clang/unittests/CMakeFiles/ClangUnitTests.dir/all > "$W/tests.log" 2>&1; say "make -k ClangUnitTests: exit $?"
+say "$(python3 -I "$here/who-made.py" "$B" "$W/calls.jsonl")"
 k="${TEST_SLOTS:-$(tm_slots 1024)}"
 tm_fixed "$k" sh -c 'exec python3 -I "$@" "${TM_JOBS_SLOTS:-1}"' _ "$here/../ninth/run-tests.py" "$B" "$W/began" "$W/ran" "${TEST_SECONDS:-1200}" > "$W/tests.md" 2> "$W/tests.err"
 say "tests: $(head -1 "$W/tests.md")"
