@@ -57,7 +57,7 @@ use slip_model::transform::FileClass;
 use slip_model::{Digest, FileRef};
 
 use super::nsalias::moved_aliases;
-use super::retained::namespace_projection;
+use super::retained::{namespace_projection, respelling_projection};
 use super::rows::{Classifier, RowsOut};
 use super::rows_error;
 use super::world::{Side, World};
@@ -226,10 +226,16 @@ fn visibility_site(
 /// retained nominee even when U1 has no moved nomination to emit. Unless the
 /// plan writes its target or Kiln proves the written target still binds, pin
 /// the movers responsible for renaming its opening.
-pub(super) fn refuse_unwritten_moved_targets(
+///
+/// In a judged run such a target is written from the global namespace instead
+/// (WP-1145), where the projection shows that the written name does not name the
+/// nominee from its place in the image: as written it is no proposal, and the
+/// judge reads what the full name finds.
+pub(super) fn settle_unwritten_moved_targets(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     world: &mut World<'_>,
+    ns_cache: &mut NsCache<'_>,
     image: (&AfterImage, &DirectiveSites),
     sites: &Sites<'_, '_>,
     builder: &mut MigrateClaimBuilder,
@@ -244,6 +250,7 @@ pub(super) fn refuse_unwritten_moved_targets(
     let terminals = std::cell::OnceCell::new();
     let projection = std::cell::OnceCell::new();
     let old_root = rule.from.last().ok_or("migrate rule `from` is empty")?;
+    let judged = builder.judged;
     for (&d, (path, off)) in directive_sites {
         if world.side(d) != Side::M
             || after_image.get(&d).is_some_and(|a| {
@@ -271,13 +278,41 @@ pub(super) fn refuse_unwritten_moved_targets(
             }
             let view = projection.get_or_init(|| {
                 let [new_root] = rule.to.as_slice() else { return None };
-                let new_root = std::str::from_utf8(new_root).ok()?;
-                namespace_projection(unit, world, ast.symbols().intern(new_root))
+                let new_root = ast.symbols().intern(std::str::from_utf8(new_root).ok()?);
+                if !judged {
+                    return namespace_projection(unit, world, new_root);
+                }
+                // No edit reaches these, so their text has to find what it can.
+                let unwritten = directive_sites.keys().copied().filter(|d| {
+                    terminals.get(d).is_none_or(|&id| written_nomination(unit, id).is_none())
+                });
+                respelling_projection(unit, world, new_root)
+                    .map(|view| view.with_dangling_directives(unwritten))
             });
-            if view.as_ref().is_some_and(|v| {
-                v.split_directive_respelling(d, &written, false).ok().flatten()
-                    == Some(NsRef::Real(primary))
-            }) {
+            let found = |names: &[Symbol], rooted| {
+                view.as_ref()?.split_directive_respelling(d, names, rooted).ok()
+            };
+            let nominee = Some(NsRef::Real(primary));
+            let as_written = found(&written, false);
+            if as_written == Some(nominee) {
+                continue;
+            }
+            if judged
+                && as_written.is_some()
+                && let Some(full) = full_name(unit, ns_cache, primary)
+                && found(&full, true) == Some(nominee)
+            {
+                builder.push_replace(
+                    range.file,
+                    u64::from(range.lo),
+                    u64::from(range.hi),
+                    new_nomination(unit, &full),
+                    Vec::new(),
+                    tiers::T0,
+                    None,
+                    files,
+                )?;
+                builder.add_counter("m4.rq.udir.edits.full_name", 1);
                 continue;
             }
         }
@@ -841,6 +876,17 @@ fn new_nomination(unit: &Unit<'_>, path: &[Symbol]) -> Vec<Piece> {
             ]
         })
         .collect()
+}
+
+/// The names from the global namespace to `namespace`, if each has one.
+fn full_name(
+    unit: &Unit<'_>,
+    ns_cache: &mut NsCache<'_>,
+    namespace: DeclId,
+) -> Option<Vec<Symbol>> {
+    let ast = unit.ast();
+    let path = ns_cache.canonical_path(ast, namespace)?;
+    path.iter().map(|name| Some(ast.symbols().intern(std::str::from_utf8(name).ok()?))).collect()
 }
 
 /// Whether another written directive names its nominee through this one.

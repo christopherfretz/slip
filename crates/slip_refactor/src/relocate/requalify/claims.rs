@@ -2044,10 +2044,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let image = (&after_image, &withheld, &demoted, &dir_sites);
     let more = (&rooted_via, &fallen_unseen);
     write_directive_edits(image, more, &directives, builder, files, &mut counters)?;
-    udir::refuse_unwritten_moved_targets(
+    udir::settle_unwritten_moved_targets(
         unit,
         rule,
         &mut world,
+        &mut ns_cache,
         (&after_image, &dir_sites),
         &sites,
         builder,
