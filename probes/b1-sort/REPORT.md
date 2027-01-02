@@ -5,7 +5,7 @@ Not shown by steps 1 to 5 of the ladder; shown on OLD by step 1 with a second `u
 | | |
 |---|---|
 | OLD | `75084005111aeba347e24a9e5e1ae90ad9444147` |
-| NEW | `644fb3e3a1a672e56c5d677cf65395d1bef71fb5` (`origin/main`, the merge of WP-1135) |
+| NEW | `644fb3e3a1a672e56c5d677cf65395d1bef71fb5` (`origin/main` at the start, the merge of WP-1135). Main has since gained `566c32420ddd`: tests, texts and a comment, so it was not measured again |
 | CONTROL | NEW with the option withheld from the map (below); a trial build, not pushed |
 | Front end | the same pin in all three: `4e74e6cc819491efd8b818cfc5848adcfd3066a4` |
 | Boost | Debian's `libboost1.83-dev` 1.83.0-4.2, unpacked in a directory of its own and given with `-I` |
