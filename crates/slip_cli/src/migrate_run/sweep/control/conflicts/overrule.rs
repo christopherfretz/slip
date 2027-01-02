@@ -203,7 +203,12 @@ impl Judged<'_> {
             return UnderEqual::default();
         }
         let left = rows.iter().any(|row| !is_under(row));
-        if !left && self.reasons(&[], false, accepted).is_empty() && self.openings().is_empty() {
+        let of_image = || {
+            !self.reasons(&[], false, accepted).is_empty()
+                || !self.openings().is_empty()
+                || !accepted && !self.open_places(&[], false).is_empty()
+        };
+        if !left && !of_image() {
             return UnderEqual::default();
         }
         let mut out = UnderEqual::default();

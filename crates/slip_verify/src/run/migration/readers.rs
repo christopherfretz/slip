@@ -53,6 +53,11 @@ impl CandidateReaders {
         self.readers.iter()
     }
 
+    /// The readers, which places can share.
+    pub fn shared(&self) -> Arc<[Digest]> {
+        Arc::clone(&self.readers)
+    }
+
     pub fn values(&self) -> impl Iterator<Item = &CandidateReading> {
         (0..self.len()).map(|at| self.reading(at))
     }
