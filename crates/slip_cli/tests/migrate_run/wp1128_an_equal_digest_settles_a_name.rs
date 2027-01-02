@@ -283,6 +283,38 @@ int late() {{ return legacy::D{{}}.f(); }}
     }
 }
 
+/// Two names that would step together, each in a unit of its own. `Int i;` is settled, and
+/// `Value v;` is ambiguous in the other unit (WP-1126). Only that one gets a late spelling.
+#[test]
+fn wp1128_a_settled_name_is_held_back_while_another_name_steps() {
+    let dep = "#pragma once
+namespace neu { struct Int { int v = 0; }; struct Value { int v = 0; }; }
+";
+    let value = "#pragma once
+#include \"dep/dep.h\"
+namespace legacy { namespace flow { struct Value { int w = 0; }; } }
+";
+    let other = "#include \"value.h\"
+namespace {
+using namespace legacy;
+using namespace flow;
+int f() { Value v; return v.w; }
+}
+int other() { return f(); }
+";
+    let files = [("dep/dep.h", dep), ALIAS, ("value.h", value), ("o.cpp", other)];
+    for standard in STANDARDS {
+        for limit in MORE {
+            let ended = run("held", ALIAS_MAIN, &files, (standard, limit), &OPTIONS[1..]);
+            let Ended { tag, code, out, summary, patch, .. } = &ended;
+            assert_eq!((*code, judgments(summary)), (0, 2), "{tag}: {out}");
+            assert!(patch.contains("\n+int f() { neu::flow::Value v; return v.w; }\n"), "{patch}");
+            assert!(patch.contains("\n int main() { Here h; Int i; Other o;"), "{tag}: {patch}");
+            assert_eq!(ended.told(), [("m.cpp", vec!["neu::Int"])], "{tag}: {out}");
+        }
+    }
+}
+
 /// Nothing stays for an image that the end of the search accepts.
 #[test]
 fn wp1128_no_unit_stays_for_a_settled_name() {
