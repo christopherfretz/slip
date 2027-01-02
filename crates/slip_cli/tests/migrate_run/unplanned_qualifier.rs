@@ -290,8 +290,9 @@ fn a_wrong_guess_is_refused() {
             "digest_different h.h:6",
             "digest_unknown h.h:5",
         ];
-        let unused: &[&str] =
-            &["Changed h.h:7", "Removed h.h:5", "denotes_other h.h:7", "digest_unknown h.h:5"];
+        // Where nothing instantiates the call, its digest is equal, and that settles the name
+        // (WP-1128). The collision of the type still refuses the image.
+        let unused: &[&str] = &["Changed h.h:7", "Removed h.h:5", "digest_unknown h.h:5"];
         for (main, name, causes) in [(USED, "typed", used), (UNUSED, "typed-twin", unused)] {
             let ran = Program { name, main, ..typed }.run("", std);
             ran.lists(causes);

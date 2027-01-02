@@ -268,7 +268,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         pre_digests.map(|d| d.groups.iter().map(Group::sum).collect()).unwrap_or_default();
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
     let mut work = slip_model::VerifyWork::default();
-    let sides = outcome_digest::Sides::asked(params);
+    let sides = outcome_digest::Sides::asked(params, ladders);
     let walk = VerifyWalk {
         sides: sides.as_ref(),
         ladders,
@@ -578,7 +578,7 @@ fn compare_live(
             if let Some(t) = through.as_mut().filter(|t| t.body.needs_pre()) {
                 post.reparsed += 1;
                 let Some(answers) =
-                    t.body.equal_sums(observer, params, &pre, t.loaded.overlay())?
+                    t.body.equal_sums(observer, params, &pre, t.loaded.overlay(), walk.ladders)?
                 else {
                     return unverifiable_now(
                         post,
@@ -1062,7 +1062,7 @@ pub(crate) fn overlay_walk_parse_options<'a>(
 // WP-482's written_refs alone does not request declaration extents.
 // Check the effective recording before admitting either parse, including
 // a pre-image cache hit. An unavailable record is not a missing directive.
-fn directive_recording(
+pub(crate) fn directive_recording(
     options: &mut ParseOptions<'_>,
     ladder: bool,
     side: Side,
@@ -1100,6 +1100,20 @@ pub(crate) fn pre_image_parse_options(
     // never `decl_extents` (`image::parse_with`, WP-482).
     base.written_refs = true;
     parse_options_with_edits(declared, base, edits)
+}
+
+/// How a judgment parses the source: step 4, and the outcome digest when step 4 did not
+/// (WP-1135). `ladder`: with ladders, as every judgment of a run.
+fn source_options(
+    asked: Option<&outcome_digest::Sides<'_>>,
+    declared: &Declared,
+    edits: &[MarkableEdit],
+    ladder: bool,
+) -> Result<ParseOptions<'static>, String> {
+    let mut options = pre_image_parse_options(declared, edits);
+    directive_recording(&mut options, ladder, Side::Pre)?;
+    outcome_digest::Sides::recording(asked, &mut options);
+    Ok(options)
 }
 
 /// [`job_parse_options_for`] for an overlay job with `edits`: `written_refs`
@@ -1872,14 +1886,12 @@ fn pre_image(
     let has_ns_rule = has_namespace_rule(&params.declared);
     let entries: Vec<_> =
         pre.buffers.iter().map(|(path, bytes)| (path.as_slice(), Arc::clone(bytes))).collect();
-    let mut parse_opts = pre_image_parse_options(&params.declared, edits);
+    let mut parse_opts = source_options(asked, &params.declared, edits, ladder)?;
     parse_opts.overlay = &entries;
     parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
     // Macro bodies are compared by `written::recorded` rows, which need both
     // records of the original too (WP-549).
     parse_opts.decl_extents_only |= body.is_some_and(|(checks, _)| checks.any());
-    directive_recording(&mut parse_opts, ladder, Side::Pre)?;
-    outcome_digest::Sides::recording(asked, &mut parse_opts);
     let parsed = pre_cache::run(
         store,
         observer,

@@ -805,39 +805,44 @@ fn wp967_a_function_found_through_the_moved_using_declaration_is_the_same_choice
 
 /// The destination reaches two overloads through using-directives. The
 /// using-declaration of the old root names one of them. In `acme` it would answer
-/// the call alone and hide the other. In `hides-better` the hidden one is the
-/// better match, and the program with all of the old root renamed by hand gives 7
-/// in place of 6. In `hides-other` no value changes. The set is a smaller one in
-/// both, and that image is refused.
+/// the call alone and hide the other, which `second` has.
+fn hides(name: &'static str, second: &str, value: i32) -> Program {
+    let first = "template <class To, class From> bool isa(From &f) { return f.kind == To::K; }\n";
+    let dep = format!(
+        "#pragma once\nnamespace third {{\n{first}}}\nnamespace fourth {{\n{second}}}\n\
+         namespace acme {{ using namespace third; using namespace fourth; }}\n\
+         namespace acme {{ {OPT} }}\n"
+    );
+    let own = format!("using third::isa;\n{TOKEN}");
+    let program =
+        Program::new(name, "", &own, CALLS_ISA).with("dep/d.h", dep).called_by_c().value(value);
+    program.by_hand(ALL, Some(7));
+    program
+}
+
+/// The hidden one is the better match, and the program with all of the old root renamed by
+/// hand gives 7 in place of 6.
 #[test]
 fn wp967_a_moved_using_declaration_that_hides_an_overload_is_not_published() {
-    let dep = |first: &str, second: &str| {
-        format!(
-            "#pragma once\nnamespace third {{\n{first}}}\nnamespace fourth {{\n{second}}}\n\
-             namespace acme {{ using namespace third; using namespace fourth; }}\n\
-             namespace acme {{ {OPT} }}\n"
-        )
-    };
-    let plain = "template <class To, class From> bool isa(From &f) { return f.kind == To::K; }\n";
     let better =
         "template <class To, class From> bool isa(const From &f) { return f.kind != To::K; }\n";
-    let pointer =
-        "template <class To, class From> bool isa(const From *f) { return f->kind != To::K; }\n";
-    let own = format!("using third::isa;\n{TOKEN}");
-    // The one that takes a pointer gives the same code, so the digest has no item.
-    let differs: &[_] = &["denotes_other a.h:4", "digest_different dep/d.h:3"];
+    let causes = &["denotes_other a.h:4", "digest_different dep/d.h:3"];
     // `m.cpp` refutes the name in the image that `c.cpp` does not parse with. Its digest is equal,
     // so the place is the item, and the others are of the plan that looks past the collision.
-    let before = &["slot a.h:4"];
-    for (name, dep, value, causes) in [
-        ("hides-better", dep(plain, better), 6, differs),
-        ("hides-other", dep(plain, pointer), 7, &["denotes_other a.h:4"]),
-    ] {
-        let program =
-            Program::new(name, "", &own, CALLS_ISA).with("dep/d.h", dep).called_by_c().value(value);
-        program.by_hand(ALL, Some(7));
-        program.refused_with(ALL, before, causes, REFUSED);
-    }
+    hides("hides-better", better, 6).refused_with(ALL, &["slot a.h:4"], causes, REFUSED);
+}
+
+/// The hidden one takes a pointer, so the call never fits it. The name finds a smaller set and
+/// the call the same function: each digest is equal, and that settles the name (WP-1128).
+/// What is published gives 7 as before, with both compilers.
+#[test]
+fn wp1128_a_moved_using_declaration_that_hides_another_overload_is_published() {
+    let pointer =
+        "template <class To, class From> bool isa(const From *f) { return f->kind != To::K; }\n";
+    // Before `Opt` is declared to stay the image is refused for `c.cpp`, and the place is open.
+    let open =
+        (&["sema_no_member c.cpp:3", "sema_redefinition c.cpp:2", "slot a.h:4"][..], OPT_STAYS.1);
+    hides("hides-other", pointer, 7).passes(ALL, open, [USING_THIRD_MOVED, REFUSED]);
 }
 
 const CLOSER: &str = "template <class To> bool isa(const Token &f) { return f.kind != To::K; }\n";

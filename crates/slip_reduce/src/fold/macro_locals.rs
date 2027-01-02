@@ -64,8 +64,9 @@ impl MacroLocals {
     }
 
     /// The declarations of each call that has to stay now: a user stays whose text cannot
-    /// name them elsewhere. One with the names in owned text gets the path, so it is no
-    /// reason, also where no other user is.
+    /// name them elsewhere. One with the names in owned text alone is no reason, also where
+    /// no other user is: the path is written where that text takes one. Where it takes none,
+    /// the image parses only if the name is still found from the new namespace without a path.
     pub fn follow(&mut self, stays: &dyn Fn(&Digest) -> bool) -> Vec<Follower> {
         let mut out = Vec::new();
         for call in self.0.values_mut().filter(|call| !call.follows && !call.own) {

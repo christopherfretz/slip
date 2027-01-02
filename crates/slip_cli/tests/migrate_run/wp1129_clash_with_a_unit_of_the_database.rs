@@ -290,7 +290,7 @@ int main() { return neu::lib_value(); }
 /// KNOWN GAP. The front end does not take the command of the library's unit, for its option.
 /// Nothing reads what the unit declares, and its compiler says only that it reads no file that
 /// the image changes. So the image is published, and does not link. The run says that it did
-/// not read the command.
+/// not read the command, and how many there are.
 #[test]
 fn gap_wp1129_a_refused_command_declares_the_other_class() {
     let own = [
@@ -306,21 +306,75 @@ int main() { legacy::Node n; return n.print(); }
     let library = "namespace neu { struct Node { int print() const; }; }
 int neu::Node::print() const { return 1; }
 ";
-    let units = [("library.cc", library)];
-    let line = "slip: 1 command(s) of the database were not read: \
-                a clash with a name that they declare is not seen";
-    let lines = |ran: &Ran| ran.said.lines().filter(|l| *l == line).count();
-    let ran = run_flagged("refused", &units, &own, "", &[], "-fopenmp");
+    let units = [("library.cc", library), ("start.s", ".text\n")];
+    let lines = |ran: &Ran, commands: u64| {
+        let line = format!(
+            "slip: {commands} command(s) of the database were not read: \
+             a clash with a name that they declare is not seen"
+        );
+        let not_read = ran.said.lines().filter(|l| l.contains("were not read")).count();
+        (ran.said.lines().filter(|l| *l == line).count(), not_read)
+    };
+    let ran = run_flagged("refused", &units[..1], &own, "", &[], "-fopenmp");
     ran.published("namespace neu { struct Node { int print() const; }; }");
-    assert_eq!(lines(&ran), 1, "{}", ran.said);
+    assert_eq!(lines(&ran, 1), (1, 1), "{}", ran.said);
     assert_eq!(get_u64(&ran.summary, "not_read"), Some(1));
     two_definitions(&ran, &["m.cpp", "library.cc"], "neu::Node::print() const");
 
-    // One that `--only` leaves out is in the line for that, and is not counted twice.
+    // With a second one, of an assembler file. Clang does not say what it reads for that, so the
+    // image is published only with the option, and the status says so.
+    let option = format!("--allow-not-asked={}", oracle::oracle().as_command_word().display());
+    let ran = run_flagged("refused-two", &units, &own, "", &[&option], "-fopenmp");
+    assert_eq!(ran.code, 5, "{}", ran.said);
+    let patch = fs::read_to_string(ran.root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("\n+namespace neu { struct Node { int print() const; }; }\n"),
+        "{patch}"
+    );
+    assert_eq!(lines(&ran, 2), (1, 1), "{}", ran.said);
+    assert_eq!(get_u64(&ran.summary, "not_read"), Some(2));
+
+    // The line is of every run, also of one that compares no compiled code and asks no compiler.
+    let records = ["--judged-control", "--records-only"];
+    let ran = run_flagged("refused-records", &units, &own, "", &records, "-fopenmp");
+    assert_eq!(lines(&ran, 2), (1, 1), "{}", ran.said);
+    assert_eq!(get_u64(&ran.summary, "not_read"), Some(2));
+
+    // Those that `--only` leaves out are in the line for that, and are not counted twice.
     let ran = run_flagged("refused-left", &units, &own, "", &["--only=m.cpp"], "-fopenmp");
-    assert_eq!(lines(&ran), 0, "{}", ran.said);
+    assert_eq!(lines(&ran, 2), (0, 0), "{}", ran.said);
     assert_eq!(get_u64(&ran.summary, "not_read"), Some(0));
-    assert!(ran.said.contains("not compared: 1 reader(s) that --only"), "{}", ran.said);
+    assert!(ran.said.contains("not compared: 2 reader(s) that --only"), "{}", ran.said);
+}
+
+/// KNOWN GAP, a wrong publication that WP-1137 owns. The front end does not take the command of
+/// `library.cc`, and `--only` leaves it out, so its compiler is not asked which files it reads.
+/// It reads `res.h`, which the image changes, and it does not compile after the move. Today the
+/// image is published.
+#[test]
+fn gap_wp1129_only_leaves_out_a_refused_command_that_reads_a_changed_header() {
+    let own = [
+        ("res.h", "#pragma once\nnamespace legacy { struct Node { int print() const; }; }\n"),
+        (
+            "m.cpp",
+            "#include \"res.h\"
+int legacy::Node::print() const { return 0; }
+int main() { legacy::Node n; return n.print(); }
+",
+        ),
+    ];
+    let library = "#include \"res.h\"\nint use() { legacy::Node n; return n.print(); }\n";
+    let units = [("library.cc", library)];
+    let ran = run_flagged("only-reads", &units, &own, "", &["--only=m.cpp"], "-fopenmp");
+    ran.published("namespace neu { struct Node { int print() const; }; }");
+    let line = "not compared: 1 reader(s) that --only or --limit leaves out; \
+                a clash with what they declare is not seen";
+    assert_eq!(ran.said.lines().filter(|l| *l == line).count(), 1, "{}", ran.said);
+    for [before, after] in ran.programs(&["m.cpp", "library.cc"]) {
+        assert_eq!(before, Ok(0));
+        let said = after.unwrap_err();
+        assert!(said.contains("library.cc:2:") && said.contains("legacy"), "{said}");
+    }
 }
 
 /// KNOWN GAP. The other side is a namespace, and no list of a unit has one. The image is
@@ -341,6 +395,8 @@ int main() { return legacy::Node::f(); }
     let units = [("library.cc", "namespace neu { namespace Node { int f() { return 1; } } }\n")];
     let ran = run("namespace", &units, &own, "");
     ran.published("namespace neu { struct Node { static int f(); }; }");
+    // `library.cc` was read.
+    assert_eq!(get_u64(&ran.summary, "not_read"), Some(0));
     two_definitions(&ran, &["m.cpp", "library.cc"], "neu::Node::f()");
 }
 

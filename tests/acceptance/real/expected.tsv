@@ -94,6 +94,8 @@ p48i	gnu++23	-	3	-	published	-	-	ok
 p48j	gnu++23	-	3	-	published	-	-	ok
 p48k	gnu++23	-	3	-	published	-	-	ok
 p48l	gnu++23	-	3	-	published	-	-	ok
+p48m	gnu++23	-	3	-	published	-	-	ok
+p48n	gnu++23	-	3	-	published	-	-	ok
 p49	gnu++23	-	3	-	published	-	-	ok
 p49b	gnu++23	-	3	-	published	-	-	ok
 p50	gnu++23	-	3	-	published	-	-	ok
@@ -122,6 +124,9 @@ p59b	gnu++23	-	3	boost	published	-	-	ok
 p70	gnu++23	-	3	-	published	-	-	ok
 p70b	gnu++23	-	3	-	published	-	-	ok
 p70c	gnu++23	-	3	-	published	-	-	ok
+p70r	gnu++23	-	3	-	published	-	-	ok
+p70s	gnu++23	-	3	-	list	conflict change/name_text (name_text)	step:waive-class	decision
+p70t	gnu++23	-	3	-	list	conflict collision/binding (denotes_other)	step:rerun	decision
 p71	gnu++23	-	3	-	published	-	-	ok
 p71b	gnu++23	-	3	-	published	-	-	ok
 p72	gnu++23	-	3	-	list	gap proof (digest_different)	step:stay	decision
@@ -138,6 +143,10 @@ p74b	gnu++23	-	3	-	published	-	-	ok
 p75	gnu++23	-	3	-	published	-	-	ok
 p75b	gnu++23	-	3	-	published	-	-	ok
 p75c	gnu++23	-	3	-	published	-	-	ok
+p75d	gnu++23	-	3	-	list	gap proof (digest_different)	step:stay	owed:WP-1144
+p75e	gnu++23	-	3	-	list	gap proof (digest_different)	step:stay	owed:WP-1144
+p75f	gnu++23	-	3	-	list	gap proof (digest_different)	step:stay	owed:WP-1144
+p75g	gnu++23	-	3	-	published	-	-	ok
 p76	gnu++23	-	3	-	published	-	-	ok
 p76b	gnu++23	-	3	-	published	-	-	ok
 p80	gnu++23	-	3	boost	published	-	-	ok

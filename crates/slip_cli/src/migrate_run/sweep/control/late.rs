@@ -90,6 +90,14 @@ fn failed<'t>(
 }
 
 impl Engine<'_, '_> {
+    /// The places that keep what stands there: a text of the front end that `m` does not
+    /// refute, and a name that the digest settles (WP-1128).
+    fn holding(&self, m: &Measured) -> BTreeSet<Site> {
+        let mut holding = self.front_end.holding(m);
+        holding.extend(self.withheld.iter().cloned());
+        holding
+    }
+
     /// Half of the judgments of the run are for what goes on without a late
     /// spelling.
     pub(super) fn late_is_over(&self) -> bool {
@@ -103,7 +111,7 @@ impl Engine<'_, '_> {
             let step = self.steps.get(delta);
             step.is_none_or(|(at, _)| m.frame.sites.get(at).is_none_or(|l| !l.is_kept()))
         };
-        let holding = self.front_end.holding(m);
+        let holding = self.holding(m);
         self.late_is_over()
             && standing(m.frame.sites.iter()).any(|at| !holding.contains(at))
             && batch.iter().flat_map(|unit| &unit.deltas).any(other)
@@ -269,12 +277,13 @@ impl Engine<'_, '_> {
         without: &BTreeSet<Digest>,
     ) -> Result<Vec<VecDeque<Choice>>> {
         m.frame.restore(self.p);
-        let holding = self.front_end.holding(m);
+        let holding = self.holding(m);
         let written = standing(self.p.ladders.sites.iter()).filter(|at| !holding.contains(at));
         let written: Vec<_> = written.cloned().collect();
         let written = self.grouped(written)?;
         let mut out = Vec::new();
-        for (group, refused) in self.grouped(m.misnamed.iter().cloned())? {
+        let refused: Vec<_> = self.asking(&m.misnamed).cloned().collect();
+        for (group, refused) in self.grouped(refused)? {
             if without.contains(&group.1) {
                 continue;
             }
@@ -337,13 +346,14 @@ impl Engine<'_, '_> {
     /// unless a spelling cured another group.
     pub(super) fn back(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Result<Option<Unit>> {
         m.frame.restore(self.p);
-        let holding = self.front_end.holding(m);
+        let holding = self.holding(m);
         let written = standing(self.p.ladders.sites.iter()).filter(|at| !holding.contains(at));
         let written: Vec<_> = written.cloned().collect();
         if written.is_empty() {
             return Ok(None);
         }
-        let refused = self.grouped(m.failures.iter().cloned())?;
+        let refused: Vec<_> = self.asking(&m.failures).cloned().collect();
+        let refused = self.grouped(refused)?;
         let mut unit = Unit::default();
         for (group, places) in self.grouped(written)? {
             if !refused.contains_key(&group) {
