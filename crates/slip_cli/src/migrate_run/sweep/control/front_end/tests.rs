@@ -357,3 +357,49 @@ fn wp987_each_proposed_text_is_counted_once() {
     assert_eq!((uses.accepted, uses.unread), (0, 1));
     assert_eq!(uses.refuted_by_proved, BTreeMap::from([("Entity", 2)]));
 }
+
+/// WP-1147, `spec/landed/migrate/WP-1128.md` §1: the front end has a text for two names that
+/// the image refutes. The one that the digest settles gets none while it is held back.
+///
+/// Mutant: `refuted.retain(..)` by `withheld` removed in `next_of_front_end`.
+#[test]
+fn wp1147_a_settled_name_is_given_no_text_of_the_front_end() {
+    use super::super::tests::{READER, UNIT, at, kept_names, measured, with_unedited_of};
+    use crate::migrate_run::issues::tests::fold_with_movers;
+    crate::migrate_run::judge::tests::with_basis("wp1147-front-end", |basis| {
+        let mut args = basis.args.clone();
+        args.spelling_query = crate::args::SpellingQuery::Use;
+        // The reducer takes site ladders with the request of `migrate run` alone.
+        let (id, mut request) = (basis.request.0, basis.request.1.clone());
+        request.indivisible = true;
+        request.script.as_mut().unwrap().file = b"<migrate>".to_vec();
+        let fold = fold_with_movers(&[UNIT]);
+        let basis = Basis { args: &args, fold: &fold, request: (id, &request), ..*basis };
+        let offered_at = |settled: &[Site]| {
+            let p = kept_names();
+            let mut m = measured(&p, &[at(10), at(30)], &[]);
+            m.image = moved().0;
+            m.image.files[0] = OverlayFile {
+                path: b"/src/n.cpp".to_vec(),
+                pre: m.image.files[0].pre,
+                post: m.image.files[0].pre,
+                spans: vec![],
+            };
+            for lo in [10, 30] {
+                let said = answers(vec![Answer::Listed(list(lo, &paths(&["x"])))]);
+                m.front_end.at.insert(at(lo), said);
+            }
+            with_unedited_of(p, &basis, |engine, _| {
+                engine.late.groups.insert(at(10), Some((b"f".to_vec(), READER)));
+                engine.late.groups.insert(at(30), Some((b"g".to_vec(), UNIT)));
+                engine.withheld.extend(settled.iter().cloned());
+                engine.next_of_front_end(&m, &protocol::Ledger::default()).unwrap();
+                let steps = engine.front_end.steps.iter().map(|delta| engine.steps[delta].clone());
+                steps.collect::<BTreeMap<_, _>>()
+            })
+        };
+        let text = |lo, text: &[u8]| (at(lo), given(text).rung);
+        assert_eq!(offered_at(&[]), [text(10, b"x::f"), text(30, b"x::g")].into());
+        assert_eq!(offered_at(&[at(10)]), [text(30, b"x::g")].into());
+    });
+}
