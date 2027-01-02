@@ -1,7 +1,8 @@
 //! A store that an older binary wrote is refused (`spec/digest.md` §11). It
 //! does not say that a body of its image is in no unit (WP-611), and it has no
 //! digest for a reflection (WP-772). One of before WP-1144 has an outcome digest
-//! that says where an `asm` statement is.
+//! that says where an `asm` statement is, and one of before WP-1151 can have an older
+//! value of an initializer that reads through a constant array of pointers.
 use super::*;
 use slip_model::digests::{Digests, SCHEME};
 
@@ -127,6 +128,38 @@ fn wp1144_an_older_store_of_an_asm_statement_is_refused() {
     for scheme in [None, Some(35)] {
         let f = Fixture::new(&format!("wp1144-older-asm-{}", scheme.unwrap_or(0)));
         f.both("a.cpp", "int f(int v) { __asm__ __volatile__(\"nop\"); return v; }\n");
+        f.db(&["a.cpp"]);
+        let plan = f.parse();
+        let (observer, _) = f.observers(&plan)[0].clone();
+        let digests = f.shard(&plan, "map", 0, &observer).0.digests.unwrap();
+        if let Some(scheme) = scheme {
+            rewritten(&f, &plan, scheme, digests);
+        }
+        let mut s = Vec::new();
+        let out = f.verify(&plan, &image(&f, &mut s));
+        if scheme.is_none() {
+            assert_eq!(out.last_line(), "verdict verified", "{out:?}");
+        } else {
+            assert_eq!(out.last_line(), "verdict incomplete", "{out:?}");
+            assert!(out.stderr.contains("unknown digest scheme"), "{out:?}");
+        }
+    }
+}
+
+/// A store of scheme 36 is of a front end that could give another value to an initializer
+/// that reads a later object through a constant array of pointers (WP-1151). Nothing is
+/// compared with it, although both images are one text.
+#[test]
+fn wp1151_an_older_store_of_a_read_through_an_array_is_refused() {
+    let text = "struct S { const S *const *tab; int v; };\n\
+                inline extern const S a, b;\n\
+                static constexpr const S *tab[] = {&a, &b};\n\
+                inline const S a = {tab, 1 + (tab[0] == &a) * 10};\n\
+                inline const S b = {tab, 1 + tab[0]->v * 1000};\n\
+                int f() { return b.v; }\n";
+    for scheme in [None, Some(36)] {
+        let f = Fixture::new(&format!("wp1151-older-array-{}", scheme.unwrap_or(0)));
+        f.both("a.cpp", text);
         f.db(&["a.cpp"]);
         let plan = f.parse();
         let (observer, _) = f.observers(&plan)[0].clone();
