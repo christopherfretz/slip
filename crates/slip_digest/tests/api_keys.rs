@@ -35,8 +35,14 @@ fn with_input<R: Send>(
     f: impl FnOnce(&Input<'_>) -> R + Send,
 ) -> Result<(R, u32), String> {
     let snippet = slip_kiln::snippet::Snippet { files, main: files[0].0, include: &[""], std };
-    let extra =
-        slip_kiln::snippet::Extra { args, target, defines, undefines: &[], subst_keys_off: false };
+    let extra = slip_kiln::snippet::Extra {
+        args,
+        target,
+        defines,
+        undefines: &[],
+        subst_keys_off: false,
+        odr_uses: false,
+    };
     slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -2488,6 +2494,7 @@ fn wp237_fr1_class_explicit_inst_vs_own_explicit_inst_qualifiers() {
             defines: &[],
             undefines: &[],
             subst_keys_off: false,
+            odr_uses: false,
         };
         let (r, errors) = slip_kiln::snippet::parse_with_tables(&s, &extra, |p| {
             let ast = p.ast;
@@ -2562,6 +2569,7 @@ fn wp237_fr1_class_explicit_inst_vs_own_explicit_inst_qualifiers() {
         defines: &[],
         undefines: &[],
         subst_keys_off: false,
+        odr_uses: false,
     };
     let mt_quals: Vec<usize> = slip_kiln::snippet::parse_with_tables(&s, &extra, |p| {
         assert_eq!(p.errors, 0);
