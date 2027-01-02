@@ -648,6 +648,9 @@ pub struct WorkerArgs {
     /// `Params::spelling_query` of every verify job.
     pub spelling_query: SpellingQuery,
     pub migrate_pre: bool,
+    /// `--judged-map`: a judge compares its parses with the plain maps of this worker,
+    /// so they are made with the option of its parses (WP-1135).
+    pub judged_map: bool,
     /// `--symbols-from`, `--symbols-to`: [`RunArgs::symbols`].
     pub symbols: Option<(String, String)>,
     /// `--symbols-compilers`: [`RunArgs::symbols_compilers`].
@@ -1968,6 +1971,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-spelling-query",
             "--verify-spelling-ranges",
             "--migrate-pre",
+            "--judged-map",
             "--every-compile-run",
             "--every-compile-planned",
             "--rename-request",
@@ -1988,6 +1992,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-spelling-query",
             "--verify-spelling-ranges",
             "--migrate-pre",
+            "--judged-map",
             "--migrate-physical",
             "--migrate-judged",
         ],
@@ -2062,6 +2067,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_physical,
         migrate_judged,
         migrate_pre: values.flag("--migrate-pre"),
+        judged_map: values.flag("--judged-map"),
         symbols,
         symbols_compilers,
         verify_ladders: values.flag("--verify-ladders"),

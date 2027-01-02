@@ -16,7 +16,7 @@ use slip_model::outcome_digest::OutcomeDigest;
 use slip_model::{Counter, Phase, Shard, Status};
 use slip_refactor::relocate::requalify::{NoMove, ReaderOutcome, with_judged_move};
 
-use super::{Params, Side, first_difference, pre_image_parse_options, read_pre, show_path};
+use super::{Params, Side, first_difference, read_pre, show_path, source_options};
 
 /// What the reason of a digest that panicked starts with.
 pub(crate) const PANICKED: &str = "panicked: ";
@@ -29,6 +29,8 @@ type Outcome = Result<ReaderOutcome, NoMove>;
 pub(super) struct Sides<'a> {
     params: &'a Params,
     rule: &'a MigrateRule,
+    /// The judge parses both sides with ladders.
+    ladder: bool,
     dropped: Mutex<BTreeMap<String, u64>>,
     image: Mutex<Option<Outcome>>,
     source: Mutex<Option<Outcome>>,
@@ -45,11 +47,12 @@ fn take(at: &Mutex<Option<Outcome>>) -> Option<Outcome> {
 impl<'a> Sides<'a> {
     /// `None` for a job that is not asked. Only the judge of a migration asks,
     /// and it says the rule.
-    pub fn asked(params: &'a Params) -> Option<Self> {
+    pub fn asked(params: &'a Params, ladder: bool) -> Option<Self> {
         let rule = params.moved.as_ref().filter(|_| params.outcome_digest)?;
         Some(Self {
             params,
             rule,
+            ladder,
             dropped: Mutex::default(),
             image: Mutex::default(),
             source: Mutex::default(),
@@ -141,9 +144,8 @@ impl<'a> Sides<'a> {
         let pre = read_pre(store, job, params.pre)?.ok_or("no map shard")?;
         let entries: Vec<_> =
             pre.buffers.iter().map(|(path, bytes)| (path.as_slice(), Arc::clone(bytes))).collect();
-        let mut options = pre_image_parse_options(&params.declared, &[]);
+        let mut options = source_options(Some(self), &params.declared, &[], self.ladder)?;
         options.overlay = &entries;
-        Self::recording(Some(self), &mut options);
         let (shard, taken) = params.image.parse_unit(
             &job.observer,
             Side::Pre,

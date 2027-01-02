@@ -93,6 +93,7 @@ impl BodyChecks {
         params: &Params,
         pre: &Pre,
         overlay: &Overlay,
+        ladder: bool,
     ) -> Result<Option<Answers>, String> {
         let entries: Vec<_> = pre
             .buffers
@@ -103,6 +104,7 @@ impl BodyChecks {
         options.overlay = &entries;
         options.written = true;
         options.pp_record = true;
+        super::directive_recording(&mut options, ladder, Side::Pre)?;
         let (shard, answers) = params.image.parse_unit(
             observer,
             Side::Pre,
