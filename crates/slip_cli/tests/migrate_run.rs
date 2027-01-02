@@ -3207,5 +3207,7 @@ mod wp1129_clash_with_a_unit_of_the_database;
 #[path = "migrate_run/wp1134_step_for_the_mover.rs"]
 mod wp1134_step_for_the_mover;
 
+#[path = "migrate_run/zz_review_resident.rs"]
+mod zz_review_resident;
 #[path = "migrate_run/wp1145_directive_in_the_first_proposal.rs"]
 mod wp1145_directive_in_the_first_proposal;
