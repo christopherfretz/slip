@@ -1,7 +1,7 @@
 # A further run over a whole code base: what to set, what to watch, what to bring back
 
 For a code base on which a pass of [up-front.md](up-front.md) over **every** command already ran. This file
-is the next such run, with the tool of **v0.18 or later** (what v0.19, v0.20 and v0.21 add is in the [README](README.md)). Everything of [up-front.md](up-front.md) holds ("Rules",
+is the next such run, with the tool of **v0.18 or later** (what v0.19 to v0.22 add, and a known defect, is in the [README](README.md)). Everything of [up-front.md](up-front.md) holds ("Rules",
 "A whole code base: measure first", "The report"); this file adds what is particular to this run and
 repeats nothing else.
 

@@ -5,7 +5,7 @@ whole result. It then does one of two things. It publishes a patch in which ever
 or it publishes nothing and writes a list of causes. You resolve the causes with steps that Slip carries out or
 checks, and run again.
 
-Status: v0.21, 2027-01-02. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
+Status: v0.22, 2027-01-02. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
 of Step 1 was run as written on an open-source component that moves into a populated namespace (GCC 13,
 `-std=gnu++23`, `-DNDEBUG`). With 104 translation units it published with **no `stay` line**, after 4 renames
 by `slip rename`; with 168 it published with no `stay` line after the same renames and **one edit of the

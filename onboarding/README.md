@@ -46,6 +46,34 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.22, 2027-01-02.** Update as above (**the front end's revision changed**: do not skip the
+`git submodule update` line), rebuild, and use a new output directory with a new `--store` (a store of an
+older version is not read as equal). **No option is new, removed or renamed, and no default changed.**
+
+What differs:
+
+- **A translation unit that the front end could not read.** Constant objects that point at each other
+  through tables of addresses, as generated tables of records do, made the front end of v0.19 to v0.21 end
+  with a stack overflow or run for minutes; such a unit had no verdict. It is read now. Still without an
+  end, in this version: three or more constant records *in a namespace* that hold each other's addresses
+  directly (`const N a = {&b, &c, int(d)};` with `d` a constant of a floating type). If a unit of yours
+  does not end, send back the smallest such table; its cure is in the next front end.
+- **Items of open places name every reader.** `readers.all_readers` is in these items too (v0.21 had it
+  in every other item).
+
+**A known defect of this version and of earlier ones (which is the first is being found out), with
+`--outcome-digest only`: a clash
+between two of your own files that no translation unit reads together is not seen.** If one owned file
+declares `old::k` and another owned file declares a different `new::k` (a function, a variable, a class),
+and no unit includes both, the move makes them one name: each unit's outcome is equal, the run publishes,
+and the program links two definitions as one (or does not link). Where the other declaration is in a file
+that is *not* owned, the run refuses as it should (`collision/declaration`, `ownership_merge`). Two
+definitions that the linker cannot merge (a plain variable, a function that is not inline) fail the link,
+so you see them; two inline functions, inline variables or class members are merged silently. **No step of
+this version finds the silent case**: the symbol after-check compares your objects with the libraries, not
+with each other. The next version refuses such an image by itself. If owned files of yours already declare
+names in the new root, run a published result again with that version before you rely on it.
+
 **v0.21, 2027-01-02.** Update as above (the front end's revision is that of v0.20), rebuild, and use a new
 output directory with a new `--store`. **No option is new, removed or renamed, and no default changed.**
 
@@ -92,7 +120,7 @@ What a run does differently:
   translation unit reads twice, was still in v0.20; v0.21 cures it (above).
 - **Every reader of an item is in the JSON.** `conflicts.json` and each `conflicts.judgment-<n>.json` have
   `readers.all_readers`, sorted, beside the count and the first names. The text of a list is unchanged. The
-  items of open places do not have the key yet.
+  items of open places have the key from v0.22 on.
 - **A step for a mover that only the notes of an error name.** Where the move makes a call ambiguous or
   lets it find another function, and the name of the call has no other spelling, the item now offers
   `stay` for each moving declaration that a note of the error is at (marked `workaround`, after the item's
