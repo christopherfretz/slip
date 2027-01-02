@@ -79,6 +79,8 @@ struct Lab {
     batches: Vec<usize>,
     projected: usize,
     worse: Worse,
+    /// The image of each trial that was kept although readers got worse.
+    kept_worse: Vec<ImageId>,
 }
 
 /// [`Driver::ends_when_worse`].
@@ -111,6 +113,7 @@ impl Lab {
             batches: vec![],
             projected: 0,
             worse: Worse::Charges,
+            kept_worse: vec![],
         }
     }
     fn image(&self, bits: u32) -> Image {
@@ -125,7 +128,10 @@ impl Lab {
         Image { bits, files, id, settled: false }
     }
     fn go(&mut self) -> Outcome<Image, u32> {
-        run(self, self.image(0), (self.oracle)(0).into_keys().collect(), 100).unwrap()
+        self.within(100)
+    }
+    fn within(&mut self, budget: u64) -> Outcome<Image, u32> {
+        run(self, self.image(0), (self.oracle)(0).into_keys().collect(), budget).unwrap()
     }
 }
 
@@ -173,6 +179,10 @@ impl Driver for Lab {
     }
     fn ends_when_worse(&self) -> bool {
         self.worse == Worse::Ends
+    }
+    fn kept_worse(&mut self, trial: &Trial) {
+        assert!(trial.improved.len() > trial.regressed.len() && !trial.regressed.is_empty());
+        self.kept_worse.push(trial.image.unwrap());
     }
     fn refutes(&self, trial: &Judgment<u32>, _: &[Unit]) -> BTreeSet<UnitId> {
         (self.names)(trial.evidence).into_iter().map(|bit| unit(bit).deltas).collect()
@@ -2115,11 +2125,12 @@ fn rejects(file: u8, row: u32) -> Reader {
     reader(false, file, row)
 }
 
-/// `spec/landed/migrate/WP-1110.md` §1: a round that made readers worse is the last one, and no
-/// unit of it is projected alone. The search ends on its image if more readers gained by it than
-/// lost, whether the loss is a rejection or a missing verdict. It never publishes that image.
+/// `spec/landed/migrate/WP-1110.md` §1 and `WP-1157.md` §1: of a round that made readers worse no
+/// unit is projected alone, whether the loss is a rejection or a missing verdict. Its image is
+/// kept if more readers gained by it than lost, and the search goes on. Here it has nothing more
+/// to propose. Otherwise the search ends on the image before. Neither image is published.
 #[test]
-fn wp1110_a_round_that_makes_a_reader_worse_is_the_last() {
+fn wp1110_a_round_that_makes_a_reader_worse_is_kept_or_the_last() {
     let all = (1_u32 << 16) - 1;
     for worse in [rejects, without_a_verdict] {
         // The last one is a tie.
@@ -2127,11 +2138,13 @@ fn wp1110_a_round_that_makes_a_reader_worse_is_the_last() {
             let mut lab = a_round(harm, worse, |_| vec![]);
             let out = lab.go();
             let tag = format!("{harm:x} {kept}");
-            assert_eq!(
-                (out.stop, out.forward_stop),
-                (Stop::ReadersWorse, "readers_worse"),
-                "{tag}"
-            );
+            let end = if kept {
+                (Stop::Rejected, "nothing_to_propose")
+            } else {
+                (Stop::ReadersWorse, "readers_worse")
+            };
+            assert_eq!((out.stop, out.forward_stop), end, "{tag}");
+            assert_eq!(lab.seen.len(), 1 + usize::from(kept), "{tag}");
             // The one projection is that of the whole batch.
             assert_eq!((lab.projected, &*lab.batches, out.judgments), (1, &[][..], 2), "{tag}");
             let [round] = &out.generations[..] else { panic!("{tag}: {out:?}") };
@@ -2145,6 +2158,8 @@ fn wp1110_a_round_that_makes_a_reader_worse_is_the_last() {
             let batch: BTreeSet<_> = (0..16).map(|bit| unit(bit).deltas).collect();
             let (bits, accepted) = if kept { (all, batch) } else { (0, BTreeSet::new()) };
             assert_eq!((control.image.bits, &control.accepted), (bits, &accepted), "{tag}");
+            let told: Vec<_> = kept.then_some(control.id).into_iter().collect();
+            assert_eq!(lab.kept_worse, told, "{tag}");
             assert!(control.image.settled, "{tag}");
             assert_eq!(control.judgment.readers, (lab.oracle)(bits), "{tag}");
             assert_eq!((round.control, &round.accepted), (Some(control.id), &accepted), "{tag}");
@@ -2191,4 +2206,158 @@ fn wp1110_no_end_is_published_while_a_reader_is_rejected() {
             assert_eq!(out.stop == Stop::Published, harmed == 0 || harmed == 16, "{harmed}");
         }
     }
+}
+
+/// WP-1157. The step at the site `bit` that writes its first form, or the next one, with which
+/// the image has the bit no more.
+fn form(bit: u8, next: bool) -> Unit {
+    let write = if next { digest(0) } else { digest(1) };
+    Unit::one(Delta::Step { site: [bit; 32], write })
+}
+
+/// Readers 0 and 1 are cured by the bit of their number, and reader 2 accepts only an image
+/// without bit 2. The first round has all three bits. `next` are the rounds after it.
+fn cures_two_harms_one(next: Vec<Vec<Unit>>) -> Lab {
+    let oracle = |bits: u32| {
+        let answer = |i: u32| (digest(i), reader((bits >> i & 1 == 1) == (i < 2), i as u8, 0));
+        (0..3).map(answer).collect()
+    };
+    let first = (0..3).map(|bit| form(bit, false)).collect();
+    let mut lab = Lab::new(oracle, [vec![first], next].concat());
+    lab.files = std::array::from_fn(|i| i as u8);
+    lab.worse = Worse::Ends;
+    lab
+}
+
+/// `spec/landed/migrate/WP-1157.md` §1: the search goes on from the image of a round by which
+/// more readers gained than got worse. The next form at the site of the worse reader cures it,
+/// and that image is published. At a limit of two judgments there is no third, and nothing is.
+#[test]
+fn wp1157_the_search_goes_on_from_a_round_that_more_readers_gain_by() {
+    let mut lab = cures_two_harms_one(vec![vec![form(2, true)]]);
+    let out = lab.within(3);
+    assert_eq!((out.stop, out.forward_stop, out.judgments), (Stop::Published, "budget", 3));
+    let control = out.control.as_ref().unwrap();
+    assert_eq!((control.image.bits, control.rejected()), (0b011, Readers::new()));
+    let steps = [form(0, false), form(1, false), form(2, true)].map(|unit| unit.deltas);
+    assert_eq!(control.accepted, BTreeSet::from(steps));
+    // The second proposal is asked of the image of the round, whose worse reader is rejected.
+    let (bits, readers, _) = &lab.seen[1];
+    assert_eq!((*bits, readers[&digest(2)].accepted), (0b111, false));
+    let said = [Decision::Proposed, Decision::InTrial, Decision::Accepted, Decision::Withdrawn];
+    assert_eq!(story(&out, &form(2, false)), said.iter().collect::<Vec<_>>());
+    assert!(lab.batches.is_empty());
+    assert_eq!(lab.kept_worse, [lab.judged[1]]);
+
+    let mut lab = cures_two_harms_one(vec![vec![form(2, true)]]);
+    let out = lab.within(2);
+    assert_eq!((out.stop, out.forward_stop), (Stop::BudgetExhausted, "budget"));
+    assert_eq!(out.failure_readers, Readers::from([digest(2)]));
+    let control = out.control.as_ref().unwrap();
+    assert_eq!((control.image.bits, control.rejected()), (0b111, Readers::from([digest(2)])));
+}
+
+/// §1: a later round that no more readers gain by than get worse is still the last one. The
+/// search ends on the image of the round that was kept before it.
+#[test]
+fn wp1157_a_later_round_that_gains_no_more_ends_on_the_image_kept_before() {
+    for harmed in [1, 2] {
+        // The second round cures reader 2, and its bits 4 and up harm a reader each.
+        let harms: Vec<_> = (0..harmed).map(|i| unit(4 + i)).collect();
+        let mut lab = cures_two_harms_one(vec![[vec![form(2, true)], harms].concat()]);
+        let two = std::mem::replace(&mut lab.oracle, Box::new(|_| Answers::new()));
+        lab.oracle = Box::new(move |bits| {
+            let more = |i: u32| (digest(i), reader(bits >> i & 1 == 0, i as u8, 0));
+            two(bits).into_iter().chain((4..6).map(more)).collect()
+        });
+        let out = lab.go();
+        assert_eq!((out.stop, out.forward_stop), (Stop::ReadersWorse, "readers_worse"));
+        assert_eq!((out.judgments, lab.batches.len(), lab.kept_worse.len()), (3, 0, 1));
+        let control = out.control.as_ref().unwrap();
+        assert_eq!((control.image.bits, control.id), (0b111, lab.judged[1]));
+        assert_eq!(out.failure_readers, Readers::from([digest(2)]));
+        let end = Decision::Declined("readers_worse");
+        assert_eq!(story(&out, &form(2, true)).last(), Some(&&end));
+    }
+}
+
+/// A place with four forms: bits 0 to 3, of which the highest is what the image has. Each form
+/// harms the reader of its number. The round of each has two units more, which cure a reader.
+fn each_form_harms_another() -> Lab {
+    let oracle = |bits: u32| {
+        let form = (bits & 0xf).checked_ilog2();
+        let harmed = |i: u32| (digest(i), reader(form != Some(i), 0, 0));
+        let cured = |i: u32| (digest(i), reader(bits >> i & 1 == 1, i as u8, 0));
+        (0..4).map(harmed).chain((8..16).map(cured)).collect()
+    };
+    let round = |k: u8| vec![unit(k), unit(8 + 2 * k), unit(9 + 2 * k)];
+    let mut lab = Lab::new(oracle, (0..4).map(round).collect());
+    lab.files = std::array::from_fn(|i| if i < 8 { 0 } else { i as u8 });
+    lab.worse = Worse::Ends;
+    lab
+}
+
+/// §1: where each form of a place makes another reader worse and each round gains more, every
+/// round is kept. The search ends at its limit, or with nothing to propose, and never publishes.
+#[test]
+fn wp1157_forms_that_harm_one_reader_in_turn_end_at_the_limit_unpublished() {
+    for limit in 2..=6 {
+        let mut lab = each_form_harms_another();
+        let out = lab.within(limit);
+        let end = if limit < 6 {
+            (Stop::BudgetExhausted, "budget")
+        } else {
+            (Stop::Rejected, "nothing_to_propose")
+        };
+        assert_eq!((out.stop, out.forward_stop), end, "{limit}");
+        let rounds = (limit - 1).min(4);
+        assert_eq!((out.judgments, lab.kept_worse.len() as u64), (1 + rounds, rounds), "{limit}");
+        assert_eq!(&lab.kept_worse[..], &lab.judged[1..], "{limit}");
+        // The reader of the last form, and those that no round came to.
+        let left = (8 + 2 * rounds as u32..16).chain([rounds as u32 - 1]);
+        let left: Readers = left.map(digest).collect();
+        assert_eq!(out.control.as_ref().unwrap().rejected(), left, "{limit}");
+        assert_eq!(out.failure_readers, left, "{limit}");
+    }
+}
+
+/// §1, the guard: after a kept round, an end publishes only if no reader of its image is
+/// rejected. The ends are the limit, nothing to propose, and rounds without a judgment.
+#[test]
+fn wp1157_no_end_after_a_kept_round_publishes_a_rejected_reader() {
+    let idle: Vec<_> = (10..20).map(|bit| vec![form(bit, true)]).collect();
+    let cures = vec![form(2, true)];
+    let ends = [
+        (vec![], 100, "nothing_to_propose", Stop::Rejected),
+        (vec![], 2, "budget", Stop::BudgetExhausted),
+        (vec![cures.clone()], 2, "budget", Stop::BudgetExhausted),
+        (idle.clone(), 100, "rounds_without_judgment", Stop::Rejected),
+        (vec![cures.clone()], 3, "budget", Stop::Published),
+        ([vec![cures], idle].concat(), 100, "rounds_without_judgment", Stop::Published),
+    ];
+    for (next, limit, forward, stop) in ends {
+        let mut lab = cures_two_harms_one(next);
+        let out = lab.within(limit);
+        assert_eq!((out.forward_stop, out.stop), (forward, stop));
+        assert_eq!(lab.kept_worse.len(), 1, "{forward}");
+        let rejected = out.control.as_ref().unwrap().rejected();
+        assert_eq!(out.stop == Stop::Published, rejected.is_empty(), "{forward}");
+        assert_eq!(out.states.contains(&State::Publish), rejected.is_empty(), "{forward}");
+        assert_eq!(out.failure_readers, rejected, "{forward}");
+    }
+}
+
+/// §1: a kept round with a choice ([`Unit::whole`]) is one that the search can go back from, as
+/// after a trial that passed.
+#[test]
+fn wp1157_the_search_goes_back_from_a_kept_choice() {
+    let mut lab = cures_two_harms_one(vec![vec![form(2, true)]]);
+    lab.offers[0][0].whole = true;
+    lab.back_after = 2;
+    let out = lab.go();
+    assert_eq!((out.judgments, lab.kept_worse.len()), (2, 1));
+    let control = out.control.as_ref().unwrap();
+    assert_eq!((control.image.bits, control.id), (0, lab.judged[0]));
+    assert!(control.accepted.is_empty());
+    assert_eq!(out.stop, Stop::Rejected);
 }

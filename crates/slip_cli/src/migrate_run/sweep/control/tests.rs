@@ -190,6 +190,8 @@ fn with_engine_and<R>(
         front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
         turned: BTreeMap::new(),
+        numbers: BTreeMap::new(),
+        kept: Vec::new(),
         alone: BTreeMap::new(),
         withheld: BTreeSet::new(),
         ends_accepted: false,

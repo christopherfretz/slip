@@ -325,38 +325,36 @@ impl<D: Driver> Search<'_, D> {
             }
         }
         compare(&control.judgment, &judgment, batch.iter().any(withdraws), trial);
-        if trial.regressed.is_empty() {
-            self.out.states.push(State::Pass);
-            generation.untargeted += self.observe(&judgment);
-            let accepted = control.accepted.clone();
-            let files = self.driver.files(&image);
-            let lost = lost_by(&judgment, self.driver.files(&control.image), files);
-            self.out.ledger.commit(control, batch, &judgment, files, &lost);
-            self.driver.settled(&mut image);
-            let prior = replace(control, image, id, judgment);
-            if self.before.is_none() && batch.iter().any(|unit| unit.whole) {
-                self.before = Some((Control { accepted, ..prior }, self.advertised));
-            }
-            self.advertised = advertised;
-        } else {
+        let worse = !trial.regressed.is_empty();
+        if worse {
             self.out.states.push(State::Charge);
             if self.charge(control, batch, &image, &judgment, trial, halves)? {
                 return Ok(true);
             }
-            if trial.improved.len() > trial.regressed.len() {
-                generation.untargeted += self.observe(&judgment);
-                let files = self.driver.files(&image);
-                let lost = lost_by(&judgment, self.driver.files(&control.image), files);
-                self.out.ledger.commit(control, batch, &judgment, files, &lost);
-                self.driver.settled(&mut image);
-                exchange(control, image, id, judgment);
-                self.advertised = advertised;
-            } else {
+            if trial.improved.len() <= trial.regressed.len() {
+                self.out.stop = Stop::ReadersWorse;
                 let why = self.out.stop.as_str();
                 trial.declined = Some(why);
                 self.out.ledger.decline(batch, why);
+                return Ok(false);
             }
-            return Ok(false);
+        } else {
+            self.out.states.push(State::Pass);
+        }
+        generation.untargeted += self.observe(&judgment);
+        let accepted = control.accepted.clone();
+        let files = self.driver.files(&image);
+        let lost = lost_by(&judgment, self.driver.files(&control.image), files);
+        self.out.ledger.commit(control, batch, &judgment, files, &lost);
+        self.driver.settled(&mut image);
+        let next = if worse { exchange } else { replace };
+        let prior = next(control, image, id, judgment);
+        if self.before.is_none() && batch.iter().any(|unit| unit.whole) {
+            self.before = Some((Control { accepted, ..prior }, self.advertised));
+        }
+        self.advertised = advertised;
+        if worse {
+            self.driver.kept_worse(trial);
         }
         Ok(true)
     }
@@ -452,7 +450,7 @@ pub(super) fn replace<I, E>(
     exchange(control, image, id, judgment)
 }
 
-/// [`replace`] for an image that made a reader worse, on which the search ends.
+/// [`replace`] for an image that made readers worse and by which more gained.
 fn exchange<I, E>(
     control: &mut Control<I, E>,
     image: I,
@@ -468,8 +466,8 @@ fn changed_input(inputs: &BTreeSet<Vec<u8>>, a: &Files, b: &Files) -> bool {
 }
 
 impl<D: Driver> Search<'_, D> {
-    /// Find what made readers worse. False if the search ends instead
-    /// ([`Driver::ends_when_worse`]).
+    /// Find what made readers worse. False if the batch is not taken apart
+    /// ([`Driver::ends_when_worse`]): it is kept or declined whole.
     fn charge(
         &mut self,
         control: &Current<D>,
@@ -500,7 +498,6 @@ impl<D: Driver> Search<'_, D> {
             }
         }
         if batch.len() > 1 && self.driver.ends_when_worse() {
-            self.out.stop = Stop::ReadersWorse;
             return Ok(false);
         }
         // The proof for each unit alone: which readers of the failed trial

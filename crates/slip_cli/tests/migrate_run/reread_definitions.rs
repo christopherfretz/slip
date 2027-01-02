@@ -237,9 +237,9 @@ fn wp1048_a_refuted_batch_reads_no_reader_again_for_each_unit() {
         let summary = json::parse(&summary).unwrap();
         let round = &rows(&summary, "rounds")[0];
         let control = round.get("site_ladders").unwrap().get("judged_control").unwrap();
-        // The batch makes a reader worse, so it is the last one (WP-1110). No unit is looked
-        // at alone, and the list is of its image.
-        assert_eq!(get_str(control, "stop"), Some("readers_worse"), "{good}");
+        // The batch makes a reader worse and is kept, for more readers gain by it (WP-1157). No
+        // unit is looked at alone. No other form is left, and the list is of its image.
+        assert_eq!(get_str(control, "stop"), Some("rejected"), "{good}");
         let [generation] = rows(control, "generations") else { panic!("{control:?}") };
         let trials: Vec<_> = rows(generation, "trials")
             .iter()

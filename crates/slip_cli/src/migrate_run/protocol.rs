@@ -1,8 +1,9 @@
 //! Whole-image search, the forward stage (`spec/landed/migrate/WP-583.md`).
 //!
-//! The control is the last image in which no reader got worse, except at the end
-//! [`Stop::ReadersWorse`]. A reader got
-//! worse when the control accepted it and the trial rejects it. A reader that
+//! The control is the last image that was kept: one in which no reader got worse, or, with
+//! [`Driver::ends_when_worse`], one of several steps by which more readers gained than got
+//! worse. So a reader that an earlier control accepted can be rejected in a later one. A reader
+//! got worse when the control accepted it and the trial rejects it. A reader that
 //! stays rejected with other rows is only `changed`, since a step may fix one
 //! error and uncover the next. In the trial of a withdrawal a row that comes
 //! back counts as worse. What is published does not rest on that rule: the
@@ -185,13 +186,16 @@ pub trait Driver {
     fn refutes(&self, _trial: &Judgment<Self::Evidence>, _batch: &[Unit]) -> BTreeSet<UnitId> {
         BTreeSet::new()
     }
-    /// Whether a trial of several units that makes a reader worse ends the search, unless
-    /// [`Driver::refutes`] names one of them. Then no unit is projected alone and nothing is
-    /// split: the search ends on the image that more readers accept
-    /// (`spec/landed/migrate/WP-1110.md`).
+    /// Whether a trial of several units that makes a reader worse is kept or thrown away as it
+    /// is, unless [`Driver::refutes`] names one of them. Then no unit is projected alone and
+    /// nothing is split. If more readers gained than got worse, its image is the next control and
+    /// the search goes on (`spec/landed/migrate/WP-1157.md`). Otherwise the search ends on the
+    /// image before (`spec/landed/migrate/WP-1110.md`).
     fn ends_when_worse(&self) -> bool {
         false
     }
+    /// This trial made readers worse, more gained by it, and its image is the control now.
+    fn kept_worse(&mut self, _trial: &Trial) {}
     /// Ask only the current control and ledger for next steps and soft repairs.
     fn propose(
         &mut self,
@@ -249,8 +253,8 @@ pub enum Stop {
     ReaderRetryDisagreed,
     GateRejected,
     BudgetExhausted,
-    /// [`Driver::ends_when_worse`]. The control can be the image of that trial, and then it
-    /// rejects the readers that the trial made worse.
+    /// [`Driver::ends_when_worse`]: no more readers gained by the last trial than got worse. The
+    /// control is the image before it.
     ReadersWorse,
 }
 

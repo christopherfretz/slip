@@ -101,7 +101,7 @@ fn trials(root: &Path) -> Vec<[usize; 2]> {
 pub(super) fn check() {
     // With `--back-out` the report has the trials of the last search only, where what the
     // refuted units name stays.
-    // Without the option the search ends at the refuted batch (WP-1110, `worse.rs`).
+    // Without the option the search takes no refuted batch apart (WP-1110, `worse.rs`).
     for (good, bad, searched) in [(1, 1, [1, 0]), (2, 2, [2, 0]), (7, 1, [7, 0])] {
         let batch = good + bad;
         let tag = format!("{batch} units, {bad} refuted");
