@@ -745,3 +745,6 @@ mod wp1100;
 
 #[path = "outcome_digest/wp1144.rs"]
 mod wp1144;
+
+#[path = "outcome_digest/wp1151.rs"]
+mod wp1151;

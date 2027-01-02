@@ -3,8 +3,8 @@
 - Filed by: WP-1119
 - Status: answered for the value of an array, by Kiln's WP-7012; stands for the type that a pointer designates ("The
   answer")
-- Read at Kiln `4e74e6cc8194`; the answer at `af9825978045`, in Slip's pin since WP-1130 (the pin is `42ee45baba3e`
-  since WP-1144)
+- Read at Kiln `4e74e6cc8194`; the answer at `af9825978045`, in Slip's pin since WP-1130 (the pin is `ec7e39ff9c67`
+  since WP-1151)
 - Kiln text: `ByteImage::ty` (`kiln_ast/src/consts/value.rs:592`): "The aggregate's canonical, cv-unqualified type", and
   above it that the form is canonical so "that equal values have equal images"; `spec/ast.md` §29.6, of `odr_uses`: the
   option turns a recording on.
