@@ -4,6 +4,7 @@
 //! steps file.
 use super::wp463_ladders::rows;
 use super::*;
+use std::ffi::OsStr;
 
 const PROGRAMS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/migrate_run/place_read_twice");
 
@@ -70,6 +71,25 @@ impl Ran {
         let units: Vec<&str> = units.iter().map(String::as_str).collect();
         let (src, vfs) = (root.join("src"), root.join("vfs.json"));
         wp343_compile_image(program, &src, &vfs, &units, patch);
+        self
+    }
+
+    /// The program prints `expected`, from the sources and from the published image.
+    fn prints(self, expected: &str) -> Self {
+        let (src, program) = (self.root.join("src"), self.root.join("prog"));
+        let vfs = self.root.join("vfs.json");
+        let image: &[&OsStr] = &["-ivfsoverlay".as_ref(), vfs.as_os_str()];
+        for overlay in [&[], image] {
+            let mut compiler = oracle::oracle().link();
+            compiler.arg("-std=c++20").args(overlay);
+            compiler.args(self.units.iter().map(|unit| src.join(unit)));
+            let out = compiler.arg("-o").arg(&program).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{}: {said}\n{}", self.program, self.patch);
+            let out = proc::built(&program).output().unwrap();
+            let printed = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(printed, expected, "{} {overlay:?}\n{}", self.program, self.patch);
+        }
         self
     }
 
@@ -144,4 +164,28 @@ fn wp1132_a_dependent_callee_that_is_read_twice_is_published() {
 #[test]
 fn wp1132_a_file_that_one_unit_reads_twice_is_published() {
     run("section-twice-only", 1).published(1).adds("bool emitAdd(const neu::interp::Info &);");
+}
+
+/// A third class has a member of its own with the name, so its reading of the line makes no
+/// claim. The unit is then no reader of the place that is asked for it, and its outcome digest
+/// answers for the line: an offer of the two others would refuse the member.
+#[test]
+fn wp1132_a_member_reading_beside_two_others_is_published() {
+    run("beside-a-member", 5).published(1).prints("1 1 7 8\n");
+}
+
+/// The same with a nested type, a local variable and a template parameter for the member.
+#[test]
+fn wp1132_a_local_reading_beside_two_others_is_published() {
+    for program in ["beside-a-nested-type", "beside-a-local", "beside-a-parameter"] {
+        run(program, 5).published(1).prints("1 1 7 8\n");
+    }
+}
+
+/// One reading names the variable of the namespace and the other a member. The line is right
+/// in both without an edit, but the unit has one claim there, which the member cannot confirm.
+/// It is refused, as it was before a place could have more than one reading.
+#[test]
+fn gap_wp1132_one_reading_of_the_namespace_and_one_of_a_member() {
+    run("one-of-the-namespace", 5).refused();
 }
